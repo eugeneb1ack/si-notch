@@ -70,6 +70,9 @@ def event_from_hook(hook):
         "id": "codex-hook-" + uuid.uuid4().hex,
         "timestamp": time.time(),
     }
+    # Codex sends null explicitly for threads without a local rollout.
+    if "transcript_path" in hook and hook["transcript_path"] is None:
+        event["codex_hook_transcriptless"] = True
     cwd = hook.get("cwd")
     if isinstance(cwd, str) and os.path.isabs(cwd) and len(cwd.encode("utf-8")) <= 4096 and "\x00" not in cwd:
         event["cwd"] = cwd

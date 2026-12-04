@@ -40,6 +40,43 @@ final class CodexServiceSessionTests: XCTestCase {
         XCTAssertFalse(SessionCardContent(session: session).isMemoryService)
     }
 
+    @MainActor
+    func testTranscriptlessMemoryHooksCannotCreateLiveWork() throws {
+        let model = model()
+        defer { model.shutdown() }
+        let prompt = "## Memory Writing Agent: Phase 2 (Consolidation)\nYou are a Memory Writing Agent."
+        // Start and tool callbacks may arrive without the prompt, including after an app restart.
+        try sendHook(.sessionStarted, id: "memory", to: model)
+        try sendHook(.toolStarted, id: "already-running", to: model)
+        XCTAssertTrue(model.sessions.isEmpty)
+        try sendHook(.working, id: "memory", prompt: prompt, to: model)
+        try sendHook(.toolFinished, id: "memory", to: model)
+        XCTAssertTrue(model.store.sessions.isEmpty)
+        XCTAssertNil(model.providerReceipts["codex"])
+    }
+
+    @MainActor
+    func testOrdinaryTranscriptlessHookTurnStillTracksToolsAndCompletion() throws {
+        let model = model()
+        defer { model.shutdown() }
+        let id = "ephemeral-user"
+        try sendHook(.working, id: id, prompt: "Review memory changes", to: model)
+        XCTAssertEqual(model.store.sessions[id]?.status, .working)
+        try sendHook(.toolStarted, id: id, to: model)
+        XCTAssertEqual(model.store.sessions[id]?.currentTool, "Read")
+        try sendHook(.completed, id: id, to: model)
+        XCTAssertEqual(model.store.sessions[id]?.status, .completed)
+    }
+
+    @MainActor
+    private func sendHook(_ kind: AgentEventKind, id: String, prompt: String? = nil, to model: AppModel) throws {
+        let event = AgentEvent(sessionID: id, provider: "codex", kind: kind,
+            toolName: kind == .toolStarted ? "Read" : nil, firstPrompt: prompt)
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(event)) as? [String: Any])
+        payload["codex_hook_transcriptless"] = true
+        model.receive(try JSONSerialization.data(withJSONObject: payload)) { _ in }
+    }
+
     private let servicePrompt = "This is an app-generated request for a suggested next user message. The user did not write this message."
 
     @MainActor
