@@ -1,0 +1,1 @@
+- Fixed a stuck Working card after background memory consolidation.

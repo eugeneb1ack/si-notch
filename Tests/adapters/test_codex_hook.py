@@ -147,6 +147,17 @@ class CodexHookTests(unittest.TestCase):
         for field in ("title", "first_prompt", "message"):
             self.assertNotIn(field, event)
 
+    def test_explicit_null_transcript_is_forwarded_as_metadata(self):
+        payload = {"hook_event_name": "UserPromptSubmit", "session_id": "thread_123",
+                   "prompt": "Write a test"}
+        for name in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"):
+            with self.subTest(name=name):
+                event = hook_adapter.event_from_hook(dict(payload, hook_event_name=name, transcript_path=None))
+                self.assertIs(event["codex_hook_transcriptless"], True)
+                self.assertNotIn("transcript_path", event)
+        for hook in (payload, dict(payload, transcript_path=str(self.transcript))):
+            self.assertNotIn("codex_hook_transcriptless", hook_adapter.event_from_hook(hook))
+
     def test_invalid_session_and_unsafe_metadata_are_rejected(self):
         self.assertIsNone(hook_adapter.event_from_hook({"hook_event_name": "Stop", "session_id": "bad id"}))
         self.assertIsNone(hook_adapter.event_from_hook({"hook_event_name": "Other", "session_id": "thread_123"}))

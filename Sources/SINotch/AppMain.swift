@@ -375,6 +375,20 @@ final class AppModel: ObservableObject {
             guard let connectionOrigin = connectionOrigin(for: event, from: origin) else {
                 reply(json(["ok": false, "error": "connection_origin_conflict"])); return
             }
+            let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            let waitingForReply = raw["await_response"] as? Bool == true
+            if event.provider == "codex", !waitingForReply, raw["codex_hook_transcriptless"] as? Bool == true {
+                // Internal memory turns send a prompt hook but Codex excludes
+                // them from user Stop hooks and does not persist a rollout.
+                if event.kind == .working, CodexServiceSessionFilter.isMemoryRequest(event.firstPrompt) {
+                    event.isInternalSession = true
+                } else if event.kind != .working, store.sessions[event.sessionID] == nil {
+                    // A hook without a prompt or rollout cannot establish
+                    // whether a new session is a user task or internal work.
+                    reply(json(["ok": true, "disposition": "ignoredUnknown"]))
+                    return
+                }
+            }
             // Tool hooks continue during asynchronous questions. Only the
             // authoritative Desktop stream may resolve a displayed request.
             if event.provider == "codex", let request = codexInteractions[event.sessionID]?.first,
@@ -391,8 +405,6 @@ final class AppModel: ObservableObject {
             if event.provider.lowercased() == "pi", event.id?.hasPrefix("pi-file:") != true {
                 piObserver?.markHookObserved(sessionID: event.sessionID)
             }
-            let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-            let waitingForReply = raw["await_response"] as? Bool == true
             // Observers can identify a request without owning a response channel.
             // Such requests still reveal the common fallback, never action buttons.
             if !waitingForReply, event.id?.hasPrefix("interaction-submitted:") != true,
