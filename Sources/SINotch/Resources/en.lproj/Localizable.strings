@@ -759,3 +759,7 @@
 "crons.noJobs" = "No scheduled tasks";
 "crons.noVisibleJobs" = "No tasks from available sources";
 "crons.sourcesUnavailable" = "Couldn’t read all schedules: %@";
+
+"crons.filter.active" = "Active";
+"crons.filter.completed" = "Completed";
+"crons.filter.empty" = "No tasks in this category";

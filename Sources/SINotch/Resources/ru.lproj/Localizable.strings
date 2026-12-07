@@ -759,3 +759,7 @@
 "crons.noJobs" = "Нет заданий по расписанию";
 "crons.noVisibleJobs" = "В доступных источниках заданий нет";
 "crons.sourcesUnavailable" = "Не все расписания доступны: %@";
+
+"crons.filter.active" = "Активные";
+"crons.filter.completed" = "Завершены";
+"crons.filter.empty" = "В этой категории нет заданий";

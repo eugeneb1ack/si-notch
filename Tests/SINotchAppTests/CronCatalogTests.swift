@@ -59,6 +59,41 @@ final class CronCatalogTests: XCTestCase {
         XCTAssertTrue(catalog.unavailableHosts.isEmpty)
     }
 
+    @MainActor func testScheduleFiltersUseCurrentStateThenLastResult() async {
+        let catalog = CronCatalog()
+        func job(_ id: String, _ state: String, _ result: String, _ next: Double? = nil) -> ScheduleEntry {
+            .init(id: id, name: id, schedule: "", state: state, next: next, last: nil, timezone: "", result: result)
+        }
+        await catalog.refresh([.init(connection: nil, connected: true)]) { _ in
+            .init(version: 1, groups: [
+                .init(provider: "hermes", profile: "default", status: "ok", more: false, rows: [
+                    job("old-failure", "scheduled", "error", 5),
+                    job("active-later", "scheduled", "ok", 30),
+                    job("paused-last-failure", "paused", "failed"),
+                    job("completed", "completed", "ok"),
+                    job("completed-with-failure", "completed", "failed"),
+                    job("unexpected", "", "")
+                ]),
+                .init(provider: "codex", profile: "", status: "ok", more: false, rows: [
+                    job("active-sooner", "running", "failed", 20),
+                    job("explicit-failure", "failed", ""),
+                    job("disabled", "disabled", "")
+                ])
+            ])
+        }
+        func IDs(_ filter: ScheduleFilter) -> [String] {
+            catalog.filter = filter
+            return catalog.filteredSections.flatMap { $0.rows.map(\.id) }
+        }
+        XCTAssertEqual(IDs(.all).count, 9)
+        XCTAssertEqual(IDs(.active), ["active-sooner", "active-later"], "Filtering recalculates the next matching run across hosts")
+        XCTAssertEqual(Set(IDs(.attention)), ["old-failure", "explicit-failure", "completed-with-failure"])
+        XCTAssertEqual(Set(IDs(.paused)), ["paused-last-failure", "disabled"])
+        XCTAssertEqual(IDs(.completed), ["completed"])
+        XCTAssertEqual(catalog.filteredSections.map(\.provider), ["hermes"])
+        XCTAssertEqual(catalog.populatedSections.count, 2, "A UI filter must not delete source records")
+    }
+
     func testSavedSSHReaderCanFallBackWithoutHermesAndRejectsUnsafeHost() throws {
         let args = try RemoteHermesSetupClient.arguments(host: "demo", pythonPath: "~/missing/venv/bin/python", source: "print(1)", standalone: true)
         XCTAssertTrue(args.contains("StrictHostKeyChecking=yes"))
@@ -83,7 +118,7 @@ final class CronCatalogTests: XCTestCase {
         model.selectTab(.crons)
         model.expanded = false // No reads of real sources.
         model.expandedPanelWidth = 680
-        model.expandedPanelHeight = 500
+        model.expandedPanelHeight = 530
         var remote = RemoteSSHConnection(name: "Lane")
         remote.profiles = [.init(id: "demo", home: "/fixture", displayName: "Research",
                                  enabled: true, showSessionText: false, pluginInstalled: true, connectionId: nil)]
@@ -93,7 +128,11 @@ final class CronCatalogTests: XCTestCase {
                 .init(id: "demo-build", name: "Прогнать тесты перед релизом", schedule: "0 9 * * 1-5", state: "running",
                       next: date.date(from: "2026-12-08T06:00:00Z")?.timeIntervalSince1970, last: nil, timezone: "Europe/Moscow", result: ""),
                 .init(id: "demo-pr", name: "Собрать утренний обзор PR", schedule: "30 10 * * 1-5", state: "scheduled",
-                      next: date.date(from: "2026-12-08T07:30:00Z")?.timeIntervalSince1970, last: nil, timezone: "Europe/Moscow", result: "")
+                      next: date.date(from: "2026-12-08T07:30:00Z")?.timeIntervalSince1970, last: nil, timezone: "Europe/Moscow", result: ""),
+                .init(id: "demo-link", name: "Проверка ссылок в документации", schedule: "0 18 * * 1-5", state: "scheduled",
+                      next: date.date(from: "2026-12-08T15:00:00Z")?.timeIntervalSince1970,
+                      last: date.date(from: "2026-12-07T15:00:00Z")?.timeIntervalSince1970,
+                      timezone: "Europe/Moscow", result: "error")
             ]),
             .init(provider: "hermes", profile: "empty", status: "empty", more: false, rows: [])
         ])
@@ -103,7 +142,10 @@ final class CronCatalogTests: XCTestCase {
                 .init(id: "demo-ai", name: "Отобрать свежие AI-исследования", schedule: "0 20 * * 1-5", state: "scheduled",
                       next: date.date(from: "2026-12-08T17:00:00Z")?.timeIntervalSince1970, last: nil, timezone: "Europe/Moscow", result: ""),
                 .init(id: "demo-archive", name: "Сводка по ночным бэкапам", schedule: "15 7 * * *", state: "paused",
-                      next: nil, last: nil, timezone: "Europe/Moscow", result: "")
+                      next: nil, last: nil, timezone: "Europe/Moscow", result: ""),
+                .init(id: "demo-index", name: "Обновить индекс заметок", schedule: "8 декабря, 06:30", state: "completed",
+                      next: nil, last: date.date(from: "2026-12-08T03:30:00Z")?.timeIntervalSince1970,
+                      timezone: "Europe/Moscow", result: "ok")
             ])
         ])
         await model.cronCatalog.refresh([.init(connection: nil, connected: true), .init(connection: remote, connected: true)]) {
@@ -113,21 +155,31 @@ final class CronCatalogTests: XCTestCase {
         XCTAssertEqual(sections.map(\.provider), ["codex", "hermes"])
         XCTAssertEqual(sections.map(\.runningCount), [1, 0])
         model.cronCatalog.expanded = Set(sections.map(\.id))
-        let rect = NSRect(x: 0, y: 0, width: 680, height: 500)
-        let view = NSHostingView(rootView: IslandView(model: model).frame(width: rect.width, height: rect.height))
-        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.contentView = view
-        defer { window.close() }
-        view.layoutSubtreeIfNeeded()
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(rect.width) * 2,
-            pixelsHigh: Int(rect.height) * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        bitmap.size = rect.size
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        let image = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        try image.write(to: URL(fileURLWithPath: path))
+        let base = URL(fileURLWithPath: path)
+        let expected: [(ScheduleFilter, Int, CGFloat)] = [
+            (.all, 6, 720), (.active, 3, 500), (.attention, 1, 310),
+            (.paused, 1, 275), (.completed, 1, 295)
+        ]
+        for (index, (filter, count, height)) in expected.enumerated() {
+            model.cronCatalog.filter = filter
+            XCTAssertEqual(model.cronCatalog.filteredSections.flatMap(\.rows).count, count)
+            model.expandedPanelHeight = height
+            let rect = NSRect(x: 0, y: 0, width: 680, height: height)
+            let view = NSHostingView(rootView: IslandView(model: model).frame(width: rect.width, height: rect.height))
+            let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = view
+            defer { window.close() }
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(rect.width) * 2,
+                pixelsHigh: Int(rect.height) * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            bitmap.size = rect.size
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let image = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try image.write(to: base.deletingLastPathComponent().appendingPathComponent("SI-Notch-Crons-0\(index+1)-\(filter.rawValue).png"))
+        }
     }
 
     @MainActor func testRenderExpandedAndCollapsedNotchFromSyntheticSchedules() async throws {

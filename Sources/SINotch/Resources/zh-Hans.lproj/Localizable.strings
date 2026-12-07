@@ -759,3 +759,7 @@
 "crons.noJobs" = "没有计划任务";
 "crons.noVisibleJobs" = "可用来源中没有任务";
 "crons.sourcesUnavailable" = "无法读取部分计划：%@";
+
+"crons.filter.active" = "进行中";
+"crons.filter.completed" = "已完成";
+"crons.filter.empty" = "此分类暂无任务";

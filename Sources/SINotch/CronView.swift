@@ -7,7 +7,7 @@ struct CronView: View {
     @AppStorage("cronSortByName") private var byName = false
 
     private var displayedSections: [ScheduleSection] {
-        let sections = catalog.populatedSections
+        let sections = catalog.filteredSections
         guard byName else { return sections }
         return sections.sorted {
             let order = ($0.agent + " " + $0.host).localizedCaseInsensitiveCompare($1.agent + " " + $1.host)
@@ -33,7 +33,8 @@ struct CronView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            toolbar.padding(.horizontal, 22).padding(.vertical, 5)
+            filterBar.padding(.horizontal, 20)
+            toolbar.padding(.horizontal, 22).padding(.vertical, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if !catalog.unavailableHosts.isEmpty {
@@ -42,7 +43,7 @@ struct CronView: View {
                             .font(.caption2).foregroundStyle(NotchDesign.secondary)
                     }
                     if displayedSections.isEmpty && !catalog.updating {
-                        Label(L10n.tr(catalog.unavailableHosts.isEmpty ? "crons.noJobs" : "crons.noVisibleJobs"),
+                        Label(emptyTitle,
                               systemImage: "calendar")
                             .font(.caption).foregroundStyle(NotchDesign.secondary)
                             .frame(maxWidth: .infinity, minHeight: 62)
@@ -71,7 +72,7 @@ struct CronView: View {
                     }
                 }
                 .padding(.horizontal, 22).padding(.bottom, 12)
-            }
+            }.id(catalog.filter)
         }.task(id: Refresh(targets: targets, refresh: catalog.refreshID, visible: visible)) {
             guard visible else { return }
             let scope = targets
@@ -80,6 +81,33 @@ struct CronView: View {
                 do { try await Task.sleep(nanoseconds: catalog.refreshDelay()) } catch { return }
             }
         }
+    }
+
+    private var emptyTitle: String {
+        if catalog.filter != .all && !catalog.populatedSections.isEmpty { return L10n.tr("crons.filter.empty") }
+        return catalog.unavailableHosts.isEmpty ? L10n.tr("crons.noJobs") : L10n.tr("crons.noVisibleJobs")
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 4) {
+                ForEach(ScheduleFilter.allCases) { filter in
+                    Button { catalog.filter = filter } label: {
+                        Text(filter.title)
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1).fixedSize()
+                            .padding(.horizontal, 9).padding(.vertical, 6)
+                            .background(catalog.filter == filter ? .white.opacity(0.14) : .clear, in: Capsule())
+                            .foregroundStyle(catalog.filter == filter ? .white : NotchDesign.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(catalog.filter == filter ? .isSelected : [])
+                    .accessibilityIdentifier("cron-filter-" + filter.rawValue)
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var toolbar: some View {
@@ -125,7 +153,8 @@ struct CronView: View {
     }
 
     private func row(_ job: ScheduleEntry) -> some View {
-        let style = presentation(job.state)
+        let displayState = job.category == .attention && !["error", "failed"].contains(job.state) ? "error" : job.state
+        let style = presentation(displayState)
         return HStack(alignment: .top, spacing: 8) {
             glyph(style.icon, tint: style.color, size: 22)
             VStack(alignment: .leading, spacing: 4) {
@@ -133,8 +162,8 @@ struct CronView: View {
                     Text(job.name.isEmpty ? L10n.tr("crons.unnamed") : job.name)
                         .font(.system(size: 11, weight: .semibold)).lineLimit(2)
                     Spacer(minLength: 2)
-                    if !job.state.isEmpty {
-                        badge(stateLabel(job.state), icon: style.icon, tint: style.color)
+                    if !displayState.isEmpty {
+                        badge(stateLabel(displayState), icon: style.icon, tint: style.color)
                             .accessibilityIdentifier("cron-state-" + job.id)
                     }
                 }
