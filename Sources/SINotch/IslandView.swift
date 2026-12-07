@@ -126,8 +126,8 @@ struct IslandView: View {
     var expandedContent: some View {
         VStack(spacing: 0) {
             HStack {
-                if model.showAgents {
-                    Text(L10n.tr("agents.title")).font(.system(size: 11, weight: .medium)).foregroundStyle(NotchDesign.secondary)
+                if model.tab != .sessions {
+                    Text(model.tab == .crons ? L10n.tr("crons.title") : L10n.tr("agents.title")).font(.system(size: 11, weight: .medium)).foregroundStyle(NotchDesign.secondary)
                 } else if !model.sessions.isEmpty {
                     HStack(spacing: 6) {
                         if showCompanion { CompanionView(status: model.dominantStatus, size: 22) }
@@ -148,7 +148,8 @@ struct IslandView: View {
                 Label(error.text, systemImage: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(.red).padding(.horizontal, 22).padding(.bottom, 10)
             }
             VStack(spacing: 0) {
-                if model.showAgents { agentsList } else {
+                if model.tab == .crons { CronView(catalog: model.cronCatalog, connections: model.remoteConnections, visible: model.expanded) }
+                else if model.showAgents { agentsList } else {
                     if !model.showingHistory && (model.sessions.count > 3 || !model.search.isEmpty) {
                         TextField(L10n.tr("Поиск сессий"), text: $model.search).textFieldStyle(.plain).font(.system(size: 12)).padding(10).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal, 20).padding(.bottom, 10)
                     }
@@ -197,28 +198,29 @@ struct IslandView: View {
         VStack(spacing: 0) {
             Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 20)
             HStack(spacing: 4) {
-                navigationTab(title: L10n.tr("agents.sessions"), symbol: "list.bullet", agents: false)
-                navigationTab(title: L10n.tr("agents.title"), symbol: "terminal", agents: true)
+                navigationTab(title: L10n.tr("agents.sessions"), symbol: "list.bullet", tab: .sessions)
+                navigationTab(title: L10n.tr("crons.title"), symbol: "clock", tab: .crons)
+                navigationTab(title: L10n.tr("agents.title"), symbol: "terminal", tab: .agents)
             }.padding(.horizontal, 16).frame(height: 39)
         }
     }
-    func navigationTab(title: String, symbol: String, agents: Bool) -> some View {
+    func navigationTab(title: String, symbol: String, tab: IslandTab) -> some View {
         Button {
-            model.selectAgents(agents)
+            model.selectTab(tab)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                 Text(title)
-                if agents {
+                if tab == .agents {
                     Text(L10n.tr("agents.onlineCount", model.agents.filter { $0.state == .online }.count))
                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(NotchDesign.muted)
                         .help(L10n.tr("agents.presenceHelp"))
                 }
             }.font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).frame(height: 27)
-                .foregroundStyle(model.showAgents == agents ? .white : NotchDesign.secondary)
-                .background(model.showAgents == agents ? .white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .foregroundStyle(model.tab == tab ? .white : NotchDesign.secondary)
+                .background(model.tab == tab ? .white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(model.showAgents == agents ? .isSelected : [])
+        }.buttonStyle(.plain).accessibilityAddTraits(model.tab == tab ? .isSelected : [])
     }
     var agentsList: some View {
         VStack(spacing: 0) {
