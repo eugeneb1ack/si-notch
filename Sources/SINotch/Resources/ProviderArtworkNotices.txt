@@ -1,7 +1,23 @@
 Third-party provider artwork
 
 Artwork identifies compatible products only. Its use does not imply affiliation or endorsement.
-Source images were rasterized without redrawing. Logos and trademarks remain with their respective owners.
+Bundled source images were rasterized without redrawing. Logos and trademarks remain with their respective owners.
+
+Locally installed product icons (not in the SI Notch package)
+- Codex and Work: icon of the installed Codex application (com.openai.codex).
+- Cursor: icon of the installed Cursor application (com.todesktop.230313mzl4w4u92).
+  Official brand reference: https://cursor.com/brand
+- Claude Code: resources/claude-logo.png in the installed Anthropic.claude-code extension,
+  not Claude Desktop.
+  Official source: https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code
+  Trademark guidance: https://www.anthropic.com/legal/trademark-guidelines
+- Gemini CLI: assets/icon.png in the installed Google.gemini-cli-vscode-ide-companion extension,
+  not the general Gemini app.
+  Official source: https://marketplace.visualstudio.com/items?itemName=Google.gemini-cli-vscode-ide-companion
+  CLI brand reference: https://geminicli.com/brand-kit/
+  Product-icon guidance: https://partnermarketinghub.withgoogle.com/brands/google/branding-guidelines/how-to-show-googles-brand/
+These icons are displayed without altering the artwork. No extension is loaded or downloaded;
+when the matching local icon is absent, SI Notch displays plain initials or a neutral glyph.
 
 pi
 https://github.com/earendil-works/pi-website/blob/2f5e410b97474d0a34ec2500aa1aa58d6c3f992c/src/logo.svg
@@ -54,6 +70,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 opencode
+https://opencode.ai/brand
 https://github.com/anomalyco/opencode/tree/0d7e0e79a0785551109b3820c2de9dfc0102df7d/services/site/public/brand/files
 
 MIT License

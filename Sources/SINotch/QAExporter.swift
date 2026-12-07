@@ -1203,6 +1203,8 @@ enum QAExporter {
                 if language == "en" {
                     try await captureHosted(ProviderColorGallery(model: delegate.model), name: "provider-colors",
                                             language: language, size: NSSize(width: 1100, height: 560))
+                    try await captureHosted(SessionProviderGallery(model: delegate.model), name: "session-provider-narrow",
+                                            language: language, size: NSSize(width: 360, height: 520))
                 }
                 delegate.model.selectedID = "qa-provider-custom"
                 delegate.model.inject(["event": "working", "session_id": "qa-provider-custom", "provider": "custom",
@@ -1392,6 +1394,36 @@ enum QAExporter {
                 Spacer(minLength: 0)
             }
             .padding(24).background(.black).foregroundStyle(.white).preferredColorScheme(.dark)
+        }
+    }
+
+    private struct SessionProviderGallery: View {
+        @ObservedObject var model: AppModel
+
+        var body: some View {
+            let samples: [(String, AgentStatus, String, String?)] = [
+                ("codex", .working, "Check the deliberately long title at minimum window width", "GPT-6.2 Astra"),
+                ("hermes", .idle, "Review the overnight queue", "GPT-6.2 Sol"),
+                ("pi", .completed, "Summarize the small regression", "Qwen"),
+                ("claude", .failed, "Inspect a failed offline build", "Claude"),
+                ("Unlisted runner", .ended, "Archive the synthetic session", nil)
+            ]
+            VStack(spacing: 2) {
+                ForEach(samples, id: \.0) { provider, status, title, modelName in
+                    SessionCard(session: fixture(provider, status, title, modelName), model: model)
+                }
+                Spacer(minLength: 0)
+            }.padding(16).background(.black).foregroundStyle(.white).preferredColorScheme(.dark)
+        }
+
+        private func fixture(_ provider: String, _ status: AgentStatus, _ title: String, _ modelName: String?) -> AgentSession {
+            var session = AgentSession(id: "qa-badge-\(provider)", provider: provider, title: title,
+                projectPath: provider == "codex" ? "/tmp/synthetic-project-with-a-deliberately-long-filename" : nil,
+                status: status)
+            session.modelName = modelName
+            if provider == "codex" { session.reasoningEffort = "xhigh" }
+            if provider == "hermes" { session.connectionID = "qa-remote-lane"; session.connectionName = "Lane (fixture)" }
+            return session
         }
     }
 

@@ -9,11 +9,32 @@ final class SessionCardContentTests: XCTestCase {
         store.apply(AgentEvent(sessionID: "work", provider: "codex", kind: .working,
             title: "Review a document", isWorkSession: true))
         store.apply(AgentEvent(sessionID: "work", provider: "codex", kind: .toolStarted, toolName: "terminal"))
-        XCTAssertEqual(SessionCardContent(session: store.sessions["work"]!).providerName, "Work")
+        let work = SessionCardContent(session: store.sessions["work"]!)
+        XCTAssertEqual(work.providerName, "Work")
+        XCTAssertEqual(work.providerID, "work")
         XCTAssertEqual(ProviderStyle(provider: "work").symbol, "briefcase")
         store.apply(AgentEvent(sessionID: "codex", provider: "codex", kind: .working, title: "Discuss Work"))
         XCTAssertEqual(SessionCardContent(session: store.sessions["codex"]!).providerName, "Codex")
     }
+    func testAgentIdentityDoesNotDependOnConnectionOrModel() {
+        for (provider, expectedID, expectedName) in [
+            ("codex", "codex", "Codex"), ("Hermes-Agent", "hermes", "Hermes"),
+            ("pi-coding-agent", "pi", "Pi"), ("claude_code", "claude", "Claude Code"),
+            ("Custom Runner", "custom runner", "Custom Runner")
+        ] {
+            var session = AgentSession(id: provider, provider: provider, title: "Check badge")
+            session.modelName = "GPT-6.2 Astra"
+            let local = SessionCardContent(session: session)
+            session.connectionID = "lane-qa"
+            session.connectionName = "Lane (fixture)"
+            let remote = SessionCardContent(session: session)
+            XCTAssertEqual(local, remote)
+            XCTAssertEqual(remote.providerID, expectedID)
+            XCTAssertEqual(remote.providerName, expectedName)
+            XCTAssertEqual(remote.modelName, "GPT-6.2 Astra")
+        }
+    }
+
     func testModelAndReasoningAreAvailableBeforeSelectionAndRespectIndependentHeightBudgets() {
         var session = AgentSession(id: "s", provider: "hermes", title: "Check metadata")
         session.modelName = "  model-name  "
