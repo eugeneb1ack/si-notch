@@ -7,4 +7,4 @@
 - Matching agent artwork in Crons, Sessions, Agents, and setup. Includes upstream marks for Hermes, Pi, OpenCode, and GitHub Copilot, locally installed app icons where applicable, and built-in alternatives.
 
 ### Full Screen and Fill
-- Filling the desktop no longer hides the notch just because an ordinary window reaches the display edges. True Full Screen still hides the notch and can be revealed on purpose by hovering, with independent behavior per display.
+- Filling the desktop no longer hides the notch just because an ordinary window reaches the display edges. True Full Screen hides the notch even when macOS shows the menu bar or clears its fullscreen flag. Hover to reveal the notch temporarily.
