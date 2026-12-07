@@ -320,8 +320,6 @@ struct SessionCard: View {
     var needsAgentResponse: Bool {
         [.waiting, .approval].contains(session.status) && session.lastEventID?.hasPrefix("interaction-submitted:") != true
     }
-    var displayProvider: String { session.provider.lowercased() == "codex" && session.isWorkSession == true ? "work" : session.provider }
-    var providerStyle: ProviderStyle { ProviderStyle(provider: displayProvider) }
     var content: SessionCardContent {
         SessionCardContent(session: session, displayTitle: model.displayTitle(session),
                            displayMessage: session.lastMessage.map { model.displayMessage(session, $0) }, statusLabel: session.status.label)
@@ -329,21 +327,27 @@ struct SessionCard: View {
     var body: some View {
         let _ = appLanguage
         let info = content
+        let providerStyle = ProviderStyle(provider: info.providerID)
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .top, spacing: 7) {
                 Button { model.activateSession(session) } label: {
-                    HStack(alignment: .top, spacing: 11) {
-                        Circle().fill(session.status.tint).frame(width: 6, height: 6).padding(.top, 5)
+                    HStack(alignment: .top, spacing: 9) {
+                        ProviderBadge(provider: info.providerID)
+                            .overlay(alignment: .bottomTrailing) {
+                                Circle().fill(session.status.tint)
+                                    .frame(width: 6, height: 6)
+                                    .padding(1.5)
+                                    .background(.black, in: Circle())
+                                    .offset(x: 2.5, y: 2.5)
+                                    .accessibilityHidden(true)
+                            }
                         VStack(alignment: .leading, spacing: 5) {
                             Text(info.primaryTitle).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(.white.opacity(0.94))
                                 .lineLimit(selected ? 3 : 2).fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 6) {
-                                HStack(spacing: 4) {
-                                    ProviderGlyph(provider: displayProvider, size: 12)
-                                    Text(info.providerName).lineLimit(1)
-                                }
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(providerStyle.color)
+                                Text(info.providerName).lineLimit(1)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(ProviderStyle(provider: ProviderArtwork.badgeID(for: info.providerID)).color)
                                 if showProject, let project = info.projectName, !info.projectIsTitle {
                                     Text("·").foregroundStyle(NotchDesign.muted)
                                     Label(project, systemImage: "folder").lineLimit(1).truncationMode(.middle)

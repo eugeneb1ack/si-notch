@@ -4,6 +4,7 @@ import SINotchCore
 /// Display-only projections of supplied session metadata. Missing data stays missing.
 struct SessionCardContent: Equatable {
     let primaryTitle: String
+    let providerID: String
     let providerName: String
     let shortID: String
     let projectName: String?
@@ -18,7 +19,9 @@ struct SessionCardContent: Equatable {
     let isMemoryService: Bool
 
     init(session: AgentSession, displayTitle: String? = nil, displayMessage: String? = nil, statusLabel: String? = nil) {
-        providerName = session.provider.lowercased() == "codex" && session.isWorkSession == true ? "Work" : Self.providerName(session.provider)
+        let rawID = ProviderArtwork.canonical(session.provider)
+        providerID = rawID == "codex" && session.isWorkSession == true ? "work" : rawID
+        providerName = providerID == "work" ? "Work" : Self.providerName(session.provider)
         modelName = Self.singleLine(session.modelName, limit: 256)
         reasoningEffort = Self.singleLine(session.reasoningEffort, limit: 128)
         isMemoryService = session.provider.lowercased() == "codex" &&
@@ -64,7 +67,7 @@ struct SessionCardContent: Equatable {
     }
 
     static func providerName(_ rawValue: String) -> String {
-        switch rawValue.lowercased() {
+        switch ProviderArtwork.canonical(rawValue) {
         case "codex": "Codex"
         case "pi": "Pi"
         case "claude": "Claude Code"

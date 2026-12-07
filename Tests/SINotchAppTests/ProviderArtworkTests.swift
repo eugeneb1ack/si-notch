@@ -2,6 +2,16 @@ import XCTest
 @testable import SINotch
 
 final class ProviderArtworkTests: XCTestCase {
+    func testBadgeResolvesAliasesAndNeutralFallback() {
+        for (provider, expected) in [("codex", "codex"), ("hermes-agent", "hermes"),
+                                     ("pi-coding-agent", "pi"), ("Claude_Code", "claude"), ("work", "work"),
+                                     ("codex-compatible", "custom"), ("", "custom")] {
+            XCTAssertEqual(ProviderArtwork.badgeID(for: provider), expected)
+        }
+        XCTAssertEqual(ProviderStyle(provider: ProviderArtwork.badgeID(for: "unrecognized")).symbol,
+                       ProviderStyle(provider: "custom").symbol)
+    }
+
     @MainActor func testOfficialArtworkLoadsInBothAppearancesAndUntrustedProvidersStayLocal() {
         for id in ["pi", "hermes", "opencode", "copilot"] {
             for light in [false, true] {

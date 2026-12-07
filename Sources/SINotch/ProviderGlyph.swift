@@ -69,6 +69,20 @@ struct ProviderGlyph: View {
     }
 }
 
+/// The wider badge is shared by the session and cron headers. Unknown agents
+/// get a neutral surface, not another provider's artwork or brand colors.
+struct ProviderBadge: View {
+    let provider: String
+
+    var body: some View {
+        let id = ProviderArtwork.badgeID(for: provider)
+        ProviderGlyph(provider: id, size: 20)
+            .frame(width: 30, height: 30)
+            .background(ProviderStyle(provider: id).color.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
+    }
+}
+
 @MainActor
 enum ProviderArtwork {
     nonisolated static func canonical(_ provider: String) -> String {
@@ -80,6 +94,14 @@ enum ProviderArtwork {
         case "pi-coding-agent", "pi_coding_agent": "pi"
         case "open-code": "opencode"
         default: provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+    }
+
+    nonisolated static func badgeID(for provider: String) -> String {
+        let id = canonical(provider)
+        return switch id {
+        case "codex", "work", "pi", "claude", "opencode", "hermes", "gemini", "copilot", "cursor": id
+        default: "custom"
         }
     }
 
