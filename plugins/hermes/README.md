@@ -2,6 +2,8 @@
 
 # si-notch for Hermes
 
+The beta includes a read-only [schedule browser and metadata helper](../../docs/crons.md).
+
 Show Hermes tasks in your Mac's notch: session state, tools, subagents, optional assistant text, token usage and separate profile availability. Works locally on the Mac or through an existing SSH connection.
 
 Plugin **1.17**, bundled with **si-notch 0.4.39**. Use Python 3.10+ from the existing Hermes installation. The plugin needs no pip packages, model credentials, TCP listener or additional service. Remote use also requires trusted key-based SSH login and Unix-socket forwarding. [Revision and verification](REVISION.md).
