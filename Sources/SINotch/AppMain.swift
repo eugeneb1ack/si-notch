@@ -2,15 +2,23 @@ import AppKit
 import Combine
 import SwiftUI
 import Carbon
+import OSLog
 import ServiceManagement
 import SINotchCore
 import SINotchTransport
+#if SI_NATIVE_LIVE_ACTIVITY
+import WidgetKit
+#endif
 
 @main
 struct SINotchMain {
     static func main() {
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--install-update" {
             exit(UpdateInstaller.run(receipt: URL(fileURLWithPath: CommandLine.arguments[2])))
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--export-live-companions" {
+            do { try LiveCompanionArtwork.export(to: URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)); return }
+            catch { fputs("Cannot export companion artwork: \(error.localizedDescription)\n", stderr); exit(1) }
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -126,6 +134,65 @@ final class AppModel: ObservableObject {
 
     var sessionFilter: SessionFilter { SessionFilter(directories: defaults.string(forKey: "blockedDirectories") ?? "", promptPrefixes: defaults.string(forKey: "blockedPromptPrefixes") ?? "") }
     var sessions: [AgentSession] { store.orderedSessions.filter { AgentConnection.isTask($0) && !sessionFilter.hides(path: $0.projectPath, firstPrompt: $0.firstPrompt) } }
+    let sessionPresentation: SessionPresentation
+    enum LivePanelPhase: Equatable { case hidden, open, closing }
+    @Published private(set) var livePanelPhase: LivePanelPhase = .hidden
+    private var livePanelPointerEntered = false
+    var canExpandNotch: Bool {
+        presentationPolicy?.isFullScreen != true &&
+            (sessionPresentation.allowsNotch || (sessionPresentation.mode == .liveActivity && livePanelPhase == .open))
+    }
+    var canDrawPanel: Bool {
+        presentationPolicy?.isFullScreen != true &&
+            (sessionPresentation.allowsNotch || (sessionPresentation.mode == .liveActivity && livePanelPhase != .hidden))
+    }
+    @discardableResult
+    func admitLivePanel() -> Bool {
+        guard sessionPresentation.mode == .liveActivity, presentationPolicy?.isFullScreen != true else { return false }
+        if livePanelPhase != .open { livePanelPointerEntered = false }
+        livePanelPhase = .open
+        return true
+    }
+    func releaseLivePanel() {
+        livePanelPointerEntered = false
+        if livePanelPhase != .hidden { livePanelPhase = .hidden }
+    }
+    func recordPhysicalEntryIntoLivePanel() {
+        guard livePanelPhase == .open, expanded, canExpandNotch else { return }
+        livePanelPointerEntered = true
+    }
+    var refreshSessionPresentation: (() -> Void)?
+    var changeSessionPresentation: ((SessionSurfaceMode) -> Void)?
+    var retrySessionActivity: (() -> Void)?
+    var openLivePanel: (() -> Void)?
+    var utilityIsVisible: (() -> Bool)?
+    private(set) var systemActivity: SessionLiveController?
+    func attachSystemActivity(_ controller: SessionLiveController) {
+        systemActivity = controller
+        sessionPresentation.attach(controller)
+    }
+    private var presentationDiagnostics: [String: Any] {
+        var facts = presentationPolicy?.diagnostics ?? [:]
+        facts["mode"] = sessionPresentation.mode.rawValue
+        // ActivityKit registration is not proof of the macOS surface being
+        // visible (for example, in fullscreen or under menu-bar overflow).
+        facts["native_active"] = systemActivity?.running ?? false
+        facts["native_registered"] = systemActivity.map { !$0.isSystemSurfaceClear } ?? false
+        facts["utility_visible"] = utilityIsVisible?() ?? sessionPresentation.utilityStatusItemVisible
+        return facts
+    }
+
+    var liveSessionCounts: LiveSessionCounts {
+        guard !paused else { return .init(working: 0, attention: 0) }
+        return .project(sessions)
+    }
+    func revealLiveSessions() {
+        let counts = liveSessionCounts
+        search = ""
+        activeFilter = counts.attention > 0 ? "Внимание" : counts.working > 0 ? "В работе" : "Все"
+        presentationPolicy?.noteActivity()
+        selectTab(.sessions)
+    }
     var agents: [AgentConnection] {
         AgentConnection.project(detected: detectedHarnesses, sessions: store.orderedSessions,
             receipts: legacyProviderReceipts, running: runningAgentProviders, now: presenceNow, connections: connectionReceipts,
@@ -196,7 +263,7 @@ final class AppModel: ObservableObject {
     }
 
     func selectTab(_ value: IslandTab) {
-        setExpanded(true)
+        if canExpandNotch { setExpanded(true) }
         tab = value
         onLayout?()
     }
@@ -236,6 +303,7 @@ final class AppModel: ObservableObject {
 
     init(defaults: UserDefaults = .standard, soundPlayer: EventSoundPlayer? = nil) {
         self.defaults = defaults
+        self.sessionPresentation = SessionPresentation(defaults: defaults)
         self.quota = CodexQuotaController(defaults: defaults)
         self.remoteConnections = RemoteConnectionManager(defaults: defaults)
         self.soundPlayer = soundPlayer ?? EventSoundPlayer(defaults: defaults)
@@ -364,7 +432,7 @@ final class AppModel: ObservableObject {
                         "remote_connections": remoteConnections.connections.map { ["id": $0.id.uuidString, "name": $0.displayName,
                             "status": remoteConnections.state($0.id).statusName] },
                         "expanded": expanded, "expansion_history": expansionHistory,
-                        "presentation": presentationPolicy?.diagnostics ?? [:],
+                        "presentation": presentationDiagnostics,
                         "providers": providerReceipts.mapValues { $0.timeIntervalSince1970 },
                         "sessions": sessions.map { ["id": $0.id, "provider": $0.provider, "status": $0.status.rawValue,
                             "connection_id": $0.connectionID as Any? ?? NSNull(), "turn_id": $0.turnID as Any? ?? NSNull(),
@@ -625,6 +693,7 @@ final class AppModel: ObservableObject {
     }
 
     func tick(at monotonicNow: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        defer { refreshSessionPresentation?() }
         var changed = false
         let visibleBefore = sessions.map { $0.id }
         let now = Date()
@@ -803,6 +872,11 @@ final class AppModel: ObservableObject {
     }
     func json(_ object: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8) }
     func setExpanded(_ value: Bool, origin: IslandExpansionOrigin = .manual, reason: String? = nil) {
+        guard !value || (canExpandNotch && (origin == .manual || sessionPresentation.allowsNotch)) else { return }
+        if !value && livePanelPhase == .open {
+            livePanelPointerEntered = false
+            livePanelPhase = .closing
+        }
         cancelExpansionTimer()
         cancelRevealTimer()
         if value { expansionOrigin = origin }
@@ -827,7 +901,7 @@ final class AppModel: ObservableObject {
         }
         presentationPolicy?.expansionChanged(value, origin: origin)
         onLayout?()
-        if value && origin == .manual { focusPanel?() }
+        if value && origin == .manual && canExpandNotch { focusPanel?() }
     }
     private func cancelExpansionTimer() {
         expansionGeneration &+= 1
@@ -841,6 +915,7 @@ final class AppModel: ObservableObject {
         revealTimer = nil
     }
     func reveal(reason: String = "response-needed") {
+        guard sessionPresentation.allowsNotch && canExpandNotch else { return }
         if expanded, expansionOrigin != .automatic { return }
         setExpanded(true, origin: .automatic, reason: reason)
         guard pending.isEmpty, codexInteractions.isEmpty else { return }
@@ -855,7 +930,7 @@ final class AppModel: ObservableObject {
         }
     }
     func hover(_ inside: Bool) {
-        let inside = inside && containsHoverLocation(hoverLocation())
+        let inside = inside && canExpandNotch && containsHoverLocation(hoverLocation())
         guard pointerInside != inside else { return }
         pointerInside = inside
         cancelExpansionTimer()
@@ -901,7 +976,13 @@ final class AppModel: ObservableObject {
                                 delay: defaults.double(forKey: "hoverDelay"))
     }
     private var canCollapseAfterPointerLeave: Bool {
-        presentationPolicy?.canCollapseOnMouseLeave ??
+        // Do not interpret moving away from the separate system card as
+        // leaving Sessions. Ordinary hover-close applies after actual pointer
+        // movement through the visible expanded window, not its future frame.
+        if sessionPresentation.mode == .liveActivity {
+            guard livePanelPointerEntered, defaults.bool(forKey: "collapseOnMouseLeave") else { return false }
+        }
+        return presentationPolicy?.canCollapseOnMouseLeave ??
             (expanded && !pointerInside && pending.isEmpty && codexInteractions.isEmpty && !defaults.bool(forKey: "keepOpen"))
     }
     func activateSession(_ session: AgentSession) {
@@ -1010,8 +1091,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model: AppModel
     var panel: IslandPanel!
     var statusItem: NSStatusItem!
+    private var utilityStatusItemObservation: AnyCancellable?
+    private var reconciliationDemandObservation: AnyCancellable?
     private(set) var statusIconStyle: CompanionStyle?
     var settingsWindow: NSWindow?
+    private var allowLegacyOverlay = true
+    private var transientCloseWatchdog: Task<Void, Never>?
+    private var widgetHandoff: Task<Void, Never>?
+    private var widgetHandoffDeadline: Task<Void, Never>?
+    private var startupReopenDeadline: Task<Void, Never>?
+    private let liveLifecycleLog = Logger(subsystem: "io.github.eugeneb1ack.si-notch", category: "LiveActivityLifecycle")
+    private let liveHandoffLog = Logger(subsystem: "io.github.eugeneb1ack.si-notch", category: "LiveActivityHandoff")
+    private var deferredSessionsLink = false
     var settingsPresented = false
     private var settingsTab = 0
     private var settingsProvider = "codex"
@@ -1048,12 +1139,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // through the AppKit frame animation.
         host.sizingOptions = []
         host.onHover = { [weak model] inside in model?.hover(inside) }
+        host.onPhysicalMovementInsideWindow = { [weak model] in model?.recordPhysicalEntryIntoLivePanel() }
         host.onPointerMove = { [weak model] location in model?.hoverMovement(to: location) }
         model.hoverHitTest = { [weak host] location in host?.containsHoverPoint(location) ?? false }
         panel.contentView = host
         model.onLayout = { [weak self] in
+            self?.reconcileSessionActivity()
             self?.model.presentationPolicy?.refresh()
             self?.layout()
+        }
+        model.refreshSessionPresentation = { [weak self] in self?.reconcileSessionActivity() }
+        model.changeSessionPresentation = { [weak self] mode in self?.selectSessionSurface(mode) }
+        model.retrySessionActivity = { [weak self] in self?.reconcileSessionActivity(explicit: true) }
+        model.openLivePanel = { [weak self] in self?.openActivitySessions() }
+        model.sessionPresentation.onNotchVisibilityChanged = { [weak self] in self?.synchronizeSessionSurface() }
+        model.sessionPresentation.foregroundSnapshot = { [weak self] in
+            guard let self else { return (counts: .init(working: 0, attention: 0), foreground: false) }
+            return (self.model.liveSessionCounts, self.sessionActivityIsForeground)
         }
         model.openSettings = { [weak self] in self?.showSettings() }
         model.openUsage = { [weak self] id in
@@ -1071,9 +1173,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.setSettingsContent(tab: 10, provider: "hermes")
         }
         model.closeSettings = { [weak self] in self?.settingsWindow?.close() }
-        model.focusPanel = { [weak self] in self?.panel.makeKey() }
+        model.focusPanel = { [weak self] in
+            guard let self, self.model.canExpandNotch, self.panel.isVisible else { return }
+            self.panel.makeKey()
+        }
         installMainMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // There may be a surviving native activity while the process starts.
+        // Subscribe once the system state has been reconciled below.
+        statusItem.isVisible = false
         refreshStatusIcon()
         observers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
             object: nil, queue: .main) { [weak self] _ in
@@ -1090,6 +1198,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             QAInteractionSession.start(delegate: self, socket: CommandLine.arguments[i + 1], sessionID: CommandLine.arguments[i + 2])
             return
         }
+        #if SI_NATIVE_LIVE_ACTIVITY
+        if #available(macOS 27.3, *) {
+            let controller = SessionLiveController(backend: NativeSessionBackend(defaults: model.defaults))
+            model.attachSystemActivity(controller)
+        }
+        #endif
+        model.utilityIsVisible = { [weak self] in self?.statusItem?.isVisible ?? false }
+        utilityStatusItemObservation = model.sessionPresentation.$utilityStatusItemVisible.sink { [weak self] visible in
+            self?.refreshStatusIcon()
+            self?.statusItem?.isVisible = visible
+        }
         model.presentationPolicy = PresentationPolicy(defaults: model.defaults,
             state: { [weak self] in
                 guard let self else { return IslandPresentationState() }
@@ -1101,6 +1220,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             onAutoDismiss: { [weak model] in model?.setExpanded(false, origin: .automatic) },
             fullScreen: { [weak self] in self?.fullScreenWindowLevel() != nil },
             onFullScreenChange: { [weak self] in self?.fullScreenChanged($0) })
+        if let policy = model.presentationPolicy {
+            reconciliationDemandObservation = model.sessionPresentation.$mode
+                .combineLatest(model.$livePanelPhase)
+                .map { Self.requiresPeriodicPresentation(mode: $0.0, phase: $0.1) }
+                .removeDuplicates()
+                .sink { [weak policy] in policy?.setPeriodicReconciliationEnabled($0) }
+        }
         model.presentationPolicy?.start()
         model.start()
         UpdateBackgroundChecker.shared.start()
@@ -1126,14 +1252,258 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         })
         observers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in
             if self?.model.defaults.bool(forKey: "hideInFullScreen") == false { self?.fullScreenSpaceProbe.reset() }
-            self?.model.reconcileFilters(); self?.model.refreshCodexObserver(); self?.layout(); self?.rebuildMenu(); self?.installMainMenu(); self?.installShortcut()
+            self?.model.reconcileFilters(); self?.model.refreshCodexObserver(); self?.reconcileSessionActivity(); self?.layout(); self?.rebuildMenu(); self?.installMainMenu(); self?.installShortcut()
             self?.settingsWindow?.title = L10n.tr("si-notch · Настройки")
         } })
-        if CommandLine.arguments.contains("--settings") { showSettings() }
-        else if !model.defaults.bool(forKey: "agentDiscoveryPresented") {
+        let source = SessionActivityLaunch.source(event: NSAppleEventManager.shared().currentAppleEvent,
+            isDefault: (notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? NSNumber)?.boolValue == true,
+            hidden: NSApp.isHidden, arguments: CommandLine.arguments)
+        if deferredSessionsLink { deferredSessionsLink = false; openActivitySessions(activateFromWidget: true) }
+        else if CommandLine.arguments.contains("--settings") { showSettings() }
+        else if model.sessionPresentation.mode == .liveActivity {
+            liveLifecycleLog.info("Native activity startup: \(source.rawValue, privacy: .public)")
+            if source == .ordinaryOpen && !sessionActivityIsForeground {
+                requestNativeStartupForeground()
+            } else {
+                reconcileSessionActivity()
+            }
+        } else if source == .ordinaryOpen && !model.defaults.bool(forKey: "agentDiscoveryPresented") {
             model.defaults.set(true, forKey: "agentDiscoveryPresented")
             model.openIntegrations?()
         }
+    }
+
+    private func requestNativeStartupForeground() {
+        guard startupReopenDeadline == nil, model.sessionPresentation.mode == .liveActivity,
+              model.sessionPresentation.isSupported, model.systemActivity?.running == false else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.createsNewApplicationInstance = false
+        configuration.allowsRunningApplicationSubstitution = false
+        // LSUIElement does not activate a cold app on default open. A public
+        // foreground reopen targets the same now-running bundle. Suppress its
+        // one echo so this user action shows only the native indicator.
+        startupReopenDeadline = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.startupReopenDeadline = nil
+        }
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { [weak self] running, error in
+            Task { @MainActor in
+                guard let self else { return }
+                guard error == nil, running?.processIdentifier == getpid() else {
+                    self.startupReopenDeadline?.cancel()
+                    self.startupReopenDeadline = nil
+                    self.liveLifecycleLog.error("Native activity startup: foreground reopen failed")
+                    return
+                }
+                self.reconcileSessionActivity()
+            }
+        }
+    }
+
+    static func requiresPeriodicPresentation(mode: SessionSurfaceMode, phase: AppModel.LivePanelPhase) -> Bool {
+        mode != .liveActivity || phase != .hidden
+    }
+
+    // These entry points only navigate. Shell URLs cannot mutate any agent.
+    static func acceptsSessionsURL(_ url: URL) -> Bool {
+        let value = url.absoluteString
+        return value == "si-notch://sessions" || value == "si-notch://sessions/"
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard urls.contains(where: Self.acceptsSessionsURL) else { return }
+        routeWidgetSessions()
+    }
+
+    #if SI_NATIVE_LIVE_ACTIVITY
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard #available(macOS 27.3, *),
+              userActivity.activityType == NSUserActivityTypeLiveActivity else { return false }
+        routeWidgetSessions()
+        return true
+    }
+    #endif
+
+    private func routeWidgetSessions() {
+        guard model.presentationPolicy != nil else { deferredSessionsLink = true; return }
+        openActivitySessions(activateFromWidget: true)
+    }
+
+    private var sessionActivityIsForeground: Bool {
+        NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+    }
+
+    private func reconcileSessionActivity(explicit: Bool = false) {
+        guard model.sessionPresentation.mode == .liveActivity || model.sessionPresentation.status == .returningToNotch else { return }
+        model.sessionPresentation.reconcile(model.liveSessionCounts, foreground: sessionActivityIsForeground, explicit: explicit)
+    }
+    func applicationDidBecomeActive(_ notification: Notification) { reconcileSessionActivity() }
+    func applicationDidResignActive(_ notification: Notification) { reconcileSessionActivity() }
+    private func openActivitySessions(activateFromWidget: Bool = false) {
+        // LaunchServices can activate the host and bring its last Settings
+        // window forward before it delivers the widget URL. An Open Sessions
+        // action owns only the session panel, even if fullscreen blocks it.
+        if let settingsWindow, settingsPresented || settingsWindow.isVisible || settingsWindow.isMiniaturized {
+            settingsWindow.close()
+        }
+        model.presentationPolicy?.refresh()
+        guard model.presentationPolicy?.isFullScreen != true else { return }
+        if model.sessionPresentation.mode != .liveActivity {
+            model.revealLiveSessions()
+            return
+        }
+        // This is a user's explicit widget navigation, not a background event.
+        // Cooperatively focus the existing panel; never raise Settings or use
+        // ignoringOtherApps. Only the OS controls its Live Activity popover.
+        if activateFromWidget && !NSApp.isActive { NSApp.activate() }
+        if activateFromWidget {
+            if model.livePanelPhase == .open && model.systemActivity?.isSystemSurfaceClear == true {
+                if model.tab != .sessions { model.revealLiveSessions() }
+                return
+            }
+            // A currently open panel may have been reached through the
+            // shortcut rather than following a native card.
+            if model.livePanelPhase != .hidden { dismissTransientLivePanel(restoreNative: false) }
+            beginWidgetHandoff()
+            return
+        }
+        if model.livePanelPhase != .open || model.tab != .sessions { model.revealLiveSessions() }
+        openTransientLivePanel(activateFromWidget: activateFromWidget)
+    }
+
+    private func beginWidgetHandoff() {
+        guard widgetHandoff == nil, let priorIDs = model.sessionPresentation.prepareWidgetNavigation() else { return }
+        liveHandoffLog.info("Waiting for ActivityKit dismissal before showing Sessions")
+        widgetHandoff = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ready = await self.model.sessionPresentation.waitForWidgetNavigation(priorIDs)
+            guard !Task.isCancelled else { return }
+            self.model.presentationPolicy?.refresh()
+            guard !Task.isCancelled, ready, self.model.sessionPresentation.mode == .liveActivity,
+                  self.model.presentationPolicy?.isFullScreen != true else {
+                self.cancelWidgetHandoff()
+                return
+            }
+            self.widgetHandoff = nil
+            self.widgetHandoffDeadline?.cancel()
+            self.widgetHandoffDeadline = nil
+            self.model.revealLiveSessions()
+            self.openTransientLivePanel(activateFromWidget: true)
+        }
+        widgetHandoffDeadline = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            // Never stack the surfaces if the OS has not confirmed dismissal.
+            self.liveHandoffLog.error("ActivityKit dismissal did not settle; Sessions stayed closed")
+            self.cancelWidgetHandoff()
+        }
+    }
+
+    private func cancelWidgetHandoff(restoreNative: Bool = true) {
+        guard let handoff = widgetHandoff else { return }
+        widgetHandoff = nil
+        handoff.cancel()
+        widgetHandoffDeadline?.cancel()
+        widgetHandoffDeadline = nil
+        model.sessionPresentation.endSessionsPanel()
+        if restoreNative { reconcileSessionActivity() }
+    }
+
+    private func openTransientLivePanel(activateFromWidget: Bool = false) {
+        guard widgetHandoff == nil, model.presentationPolicy?.isFullScreen != true,
+              model.sessionPresentation.beginSessionsPanel() else { return }
+        let prior = model.livePanelPhase
+        guard model.admitLivePanel() else { model.sessionPresentation.endSessionsPanel(); return }
+        liveHandoffLog.info("Opening the existing Sessions panel")
+        transientCloseWatchdog?.cancel()
+        transientCloseWatchdog = nil
+        // Give the existing animator a transparent compact frame to start from.
+        // Reopening during collapse instead retargets from the current frame.
+        if prior == .hidden {
+            layout(allowAnimation: false)
+            guard model.canDrawPanel else { dismissTransientLivePanel(); return }
+            panel.orderFrontRegardless()
+        }
+        model.presentationPolicy?.noteActivity()
+        model.setExpanded(true)
+        if activateFromWidget && model.canExpandNotch {
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            model.focusPanel?()
+        }
+    }
+    private func selectSessionSurface(_ mode: SessionSurfaceMode) {
+        if model.sessionPresentation.mode != mode {
+            cancelWidgetHandoff(restoreNative: false)
+            dismissTransientLivePanel(restoreNative: false)
+        }
+        model.sessionPresentation.select(mode)
+        refreshStatusIcon()
+        reconcileSessionActivity(explicit: true)
+    }
+    private func synchronizeSessionSurface() {
+        guard panel != nil else { return }
+        let allowed = model.sessionPresentation.allowsNotch
+        guard allowed != allowLegacyOverlay else { return }
+        allowLegacyOverlay = allowed
+        if !allowed {
+            dismissTransientLivePanel()
+            frameAnimation?.stop()
+            frameAnimation = nil
+            panel.orderOut(nil)
+            panel.level = .statusBar
+            if let host = panel.contentView as? TrackingHost<IslandView> {
+                host.tracksHiddenHover = false
+                host.resetHover(requiringExit: false)
+            }
+            model.setExpanded(false, origin: .automatic)
+            model.hover(false)
+        }
+        // Keep the Space observer alive in both modes. It admits explicit
+        // desktop actions and immediately suppresses a panel on fullscreen entry.
+        model.presentationPolicy?.refresh(forceVisibilityUpdate: true)
+    }
+    private func dismissTransientLivePanel(restoreNative: Bool = true) {
+        transientCloseWatchdog?.cancel()
+        transientCloseWatchdog = nil
+        guard model.livePanelPhase != .hidden else { return }
+        frameAnimation?.stop()
+        frameAnimation = nil
+        // Restore while the app is still legitimately foreground. Make the
+        // fading surface fully transparent first; the two never draw together.
+        // Changing the model can synchronously order out the panel, so do not
+        // publish its closed phase or run layout before requesting restoration.
+        panel.alphaValue = 0
+        model.sessionPresentation.endSessionsPanel()
+        if restoreNative { reconcileSessionActivity() }
+        model.releaseLivePanel()
+        model.setExpanded(false, origin: .automatic)
+        model.hover(false)
+        panel.orderOut(nil)
+        panel.alphaValue = 1
+    }
+    private func finishLivePanelCollapse() {
+        if model.livePanelPhase == .closing { dismissTransientLivePanel() }
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        startupReopenDeadline?.cancel()
+        startupReopenDeadline = nil
+        model.sessionPresentation.cancelForegroundRetry()
+        cancelWidgetHandoff(restoreNative: false)
+        dismissTransientLivePanel(restoreNative: false)
+        guard let activity = model.systemActivity, activity.hasPendingWork else { return .terminateNow }
+        activity.stop()
+        // A stalled system service must not prevent logout or an app update.
+        var answered = false
+        let reply: @MainActor () -> Void = {
+            if !answered { answered = true; sender.reply(toApplicationShouldTerminate: true) }
+        }
+        Task { @MainActor in await activity.waitForWrites(); reply() }
+        Task { @MainActor in try? await Task.sleep(nanoseconds: 2_000_000_000); reply() }
+        return .terminateLater
     }
     func applicationWillTerminate(_ notification: Notification) { frameAnimation?.stop(); model.presentationPolicy?.stop(); fullScreenSpaceProbe.reset(); model.shutdown(); if let panelKeyMonitor { NSEvent.removeMonitor(panelKeyMonitor) }; if let hotKey { UnregisterEventHotKey(hotKey) }; if let eventHandler { RemoveEventHandler(eventHandler) } }
     private func fullScreenWindowLevel() -> Int? {
@@ -1152,7 +1522,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.screens.first
     }
     func layout(allowAnimation: Bool = true) {
-        guard let screen = selectedScreen() else { return }
+        let isLive = model.sessionPresentation.mode == .liveActivity
+        guard !isLive || model.canDrawPanel, let screen = selectedScreen() else { return }
+        if model.livePanelPhase == .closing && transientCloseWatchdog == nil {
+            // A display link stops ticking if this window becomes fully occluded.
+            transientCloseWatchdog = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.6))
+                guard !Task.isCancelled else { return }
+                self?.finishLivePanelCollapse()
+            }
+        }
         let geometry = NotchGeometry(screenFrame: screen.frame, topInset: screen.safeAreaInsets.top,
                                      auxiliaryTopLeftArea: screen.auxiliaryTopLeftArea,
                                      auxiliaryTopRightArea: screen.auxiliaryTopRightArea,
@@ -1208,36 +1587,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         targetScreenID = currentScreenID
         targetBelowMenu = menuMode
         targetExpanded = model.expanded
-        guard panel.frame != rect else { return }
+        guard panel.frame != rect else { finishLivePanelCollapse(); return }
         // A system reposition is not an animation origin. Reattach first so the
         // next hover expands down from the screen edge rather than from a gap.
         guard animate, abs(panel.frame.maxY - rect.maxY) < 0.5 else {
             panel.setFrame(rect, display: true, animate: false)
+            finishLivePanelCollapse()
             return
         }
         // Retain an explicitly cancellable animation so reversal, display changes,
         // and Reduce Motion start from the real current frame without a late snap.
         let animation = IslandWindowAnimator(window: panel, destination: rect,
             transition: transition, framesPerSecond: screen.maximumFramesPerSecond,
-            initialVelocity: velocity, onFrame: onAnimationFrame)
+            initialVelocity: velocity, onFrame: onAnimationFrame, onSettled: { [weak self] in self?.finishLivePanelCollapse() })
         frameAnimation = animation
         animation.start()
     }
     func applyIslandVisibility(_ visible: Bool) {
         let host = panel.contentView as? TrackingHost<IslandView>
-        host?.tracksHiddenHover = model.presentationPolicy?.currentDecision?.hiddenReason == .fullScreen
-        if visible {
-            let reveal = !panel.isVisible && model.presentationPolicy?.isFullScreen == true && model.expanded
-            if model.presentationPolicy?.isFullScreen == true && model.expanded {
-                let playerLevel = fullScreenWindowLevel() ?? 0
-                panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.statusBar.rawValue,
-                    min(Int(CGShieldingWindowLevel()) + 1, playerLevel + 1)))
+        host?.tracksHiddenHover = false
+        // No policy transition, hover, or explicit open may raise an overlay in
+        // a fullscreen space when the user opted to hide it there.
+        if visible && model.canDrawPanel {
+            // A transient Live panel is ordered by the explicit user route to
+            // let frame animation begin at the cutout rather than jump.
+            if model.sessionPresentation.allowsNotch {
+                layout(allowAnimation: false)
+                panel.orderFrontRegardless()
             }
-            if !reveal { layout(allowAnimation: false) }
-            panel.orderFrontRegardless()
-            if reveal { layout() }
         } else {
-            panel.orderOut(nil)
+            if model.livePanelPhase == .closing {
+                finishLivePanelCollapse()
+            } else {
+                panel.orderOut(nil)
+            }
             panel.level = .statusBar
             model.hover(false)
             if model.presentationPolicy?.currentDecision?.hiddenReason == .noSessions {
@@ -1248,18 +1631,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func fullScreenChanged(_ active: Bool) {
         // Entering a fullscreen Space must also dismiss an already-open panel.
-        // A pointer parked at the camera must leave and return before revealing.
+        // A pointer parked at the camera must not wake a hidden overlay.
+        if active {
+            cancelWidgetHandoff()
+            dismissTransientLivePanel()
+        }
         model.hover(false)
         model.setExpanded(false, origin: .automatic)
         (panel.contentView as? TrackingHost<IslandView>)?.resetHover(requiringExit: active)
     }
     func screenID(_ s: NSScreen) -> String { String(describing: s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "main") }
     func refreshStatusIcon() {
+        guard let button = statusItem?.button else { return }
         let style = CompanionStyle(rawValue: model.defaults.string(forKey: "companionStyle") ?? "") ?? .robot
-        guard let button = statusItem?.button, statusIconStyle != style else { return }
+        guard statusIconStyle != style else { return }
         button.image = StatusBarIcon.make(style: style)
         statusIconStyle = style
     }
+
     func windowDidMove(_ notification: Notification) {
         guard notification.object as? IslandPanel === panel, let targetPanelFrame,
               abs(panel.frame.maxY - targetPanelFrame.maxY) >= 0.5 else { return }
@@ -1307,12 +1696,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showSettings()
         setSettingsContent(tab: 9)
     }
-    @objc func toggleIsland() { let hidden = !panel.isVisible; model.presentationPolicy?.noteActivity(); model.setExpanded(hidden || !model.expanded) }
-    @objc func togglePause() { model.paused.toggle(); rebuildMenu() }
+    @objc func toggleIsland() {
+        model.presentationPolicy?.refresh()
+        guard model.presentationPolicy?.isFullScreen != true else { return }
+        if model.sessionPresentation.mode == .liveActivity {
+            if model.livePanelPhase == .open { model.setExpanded(false) }
+            else { openTransientLivePanel() }
+            return
+        }
+        guard model.canExpandNotch else { return }
+        let hidden = !panel.isVisible
+        model.presentationPolicy?.noteActivity()
+        model.setExpanded(hidden || !model.expanded)
+    }
+    @objc func togglePause() {
+        model.paused.toggle()
+        reconcileSessionActivity()
+        rebuildMenu()
+    }
     @objc func toggleQuiet() { model.defaults.set(!model.quiet, forKey: "quiet"); rebuildMenu() }
     @objc func clearFinished() { model.clearFinished() }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func showSettings() {
+        cancelWidgetHandoff()
         settingsPresented = true
         if settingsWindow == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -1333,11 +1739,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.presentationPolicy?.refresh(forceVisibilityUpdate: true)
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        let expectsForeground = SessionActivityLaunch.expectsForegroundOnReopen(NSAppleEventManager.shared().currentAppleEvent)
+        if expectsForeground, let echo = startupReopenDeadline {
+            echo.cancel()
+            startupReopenDeadline = nil
+            reconcileSessionActivity()
+            return false
+        }
+        if model.sessionPresentation.mode == .liveActivity {
+            if expectsForeground, widgetHandoff == nil { openActivitySessions() }
+            // Our flow has already handled the event. AppKit must not apply
+            // regular NSWindow reopening in addition to the transient panel.
+            return false
+        }
         showSettings()
         return true
     }
     func windowWillClose(_ notification: Notification) {
-        guard let closing = notification.object as? NSWindow, closing === settingsWindow else { return }
+        guard let closing = notification.object as? NSWindow else { return }
+        guard closing === settingsWindow else { return }
         settingsPresented = false
         // A retained NSHostingView keeps observing agent events and animating
         // companion previews after its window closes. Recreate it on demand.
@@ -1394,19 +1814,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
+@MainActor
+private protocol MotionTrackingSurface: AnyObject {
+    func refreshMotionMonitorDemand()
+}
+
 final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    // AppKit can leave the hosting view attached when its panel is ordered
+    // out. Notify it at our ordering boundary rather than waiting for detach.
+    private func refreshMotionMonitorDemand() {
+        (contentView as? any MotionTrackingSurface)?.refreshMotionMonitorDemand()
+    }
+    override func orderFrontRegardless() {
+        super.orderFrontRegardless()
+        refreshMotionMonitorDemand()
+    }
+    override func orderFront(_ sender: Any?) {
+        super.orderFront(sender)
+        refreshMotionMonitorDemand()
+    }
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        super.makeKeyAndOrderFront(sender)
+        refreshMotionMonitorDemand()
+    }
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        refreshMotionMonitorDemand()
+    }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         // Layout already bounds the panel to its display. AppKit's usable-area
         // constraint must not move this borderless overlay below the menu bar.
         frameRect
     }
 }
-final class TrackingHost<Content: View>: NSHostingView<Content> {
+struct IslandMotionMonitorRegistration {
+    var local: (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any?
+    var global: (NSEvent.EventTypeMask, @escaping (NSEvent) -> Void) -> Any?
+    var remove: (Any) -> Void
+
+    static let appKit = Self(
+        local: { NSEvent.addLocalMonitorForEvents(matching: $0, handler: $1) },
+        global: { NSEvent.addGlobalMonitorForEvents(matching: $0, handler: $1) },
+        remove: { NSEvent.removeMonitor($0) })
+}
+
+final class TrackingHost<Content: View>: NSHostingView<Content>, MotionTrackingSurface {
     var area: NSTrackingArea?
     var onHover: ((Bool) -> Void)?
     var onPointerMove: ((CGPoint) -> Void)?
+    var onPhysicalMovementInsideWindow: (() -> Void)?
     var pointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
     var pointerButtons: () -> Int = { NSEvent.pressedMouseButtons }
     var allowsHoverDuringDrag = false
@@ -1418,10 +1876,14 @@ final class TrackingHost<Content: View>: NSHostingView<Content> {
     }
     private var pointerIsInside = false
     var hiddenInteractionFrame: CGRect?
-    var tracksHiddenHover = false
+    var tracksHiddenHover = false {
+        didSet { if oldValue != tracksHiddenHover { refreshMotionMonitorDemand() } }
+    }
     private var requiresReentry = false
     private var localMotionMonitor: Any?
     private var globalMotionMonitor: Any?
+    private var motionVisibilityObservation: NSObjectProtocol?
+    var motionMonitorRegistration = IslandMotionMonitorRegistration.appKit
 
     func updateInteraction(frame: CGRect, shape: IslandSilhouette, preservingHover: Bool) {
         if !preservingHover {
@@ -1440,30 +1902,58 @@ final class TrackingHost<Content: View>: NSHostingView<Content> {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil, localMotionMonitor == nil {
-            // Both monitors are needed for our own and other apps' windows.
-            // Dragging another window through the notch must cancel opening.
-            let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
-            localMotionMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+        if let motionVisibilityObservation {
+            NotificationCenter.default.removeObserver(motionVisibilityObservation)
+            self.motionVisibilityObservation = nil
+        }
+        if let window {
+            motionVisibilityObservation = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.refreshMotionMonitorDemand() }
+            }
+        }
+        refreshMotionMonitorDemand()
+    }
+
+    func refreshMotionMonitorDemand() {
+        guard let window, window.isVisible || tracksHiddenHover else {
+            if localMotionMonitor != nil || globalMotionMonitor != nil {
+                removeMotionMonitors()
+                synchronizeHover()
+            }
+            return
+        }
+        // Both monitors are needed for our own and other apps' windows.
+        // Dragging another window through the notch must cancel opening.
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        if localMotionMonitor == nil {
+            localMotionMonitor = motionMonitorRegistration.local(events) { [weak self] event in
                 self?.synchronizeHover(motion: event)
                 return event
             }
-            globalMotionMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
+        }
+        if globalMotionMonitor == nil {
+            globalMotionMonitor = motionMonitorRegistration.global(events) { [weak self] event in
                 self?.synchronizeHover(motion: event)
             }
-        } else if window == nil { removeMotionMonitors() }
+        }
     }
+
     private func removeMotionMonitors() {
-        if let localMotionMonitor { NSEvent.removeMonitor(localMotionMonitor) }
-        if let globalMotionMonitor { NSEvent.removeMonitor(globalMotionMonitor) }
+        if let localMotionMonitor { motionMonitorRegistration.remove(localMotionMonitor) }
+        if let globalMotionMonitor { motionMonitorRegistration.remove(globalMotionMonitor) }
         localMotionMonitor = nil
         globalMotionMonitor = nil
         lastMotionTime = nil
     }
+
     deinit {
-        if let localMotionMonitor { NSEvent.removeMonitor(localMotionMonitor) }
-        if let globalMotionMonitor { NSEvent.removeMonitor(globalMotionMonitor) }
+        if let localMotionMonitor { motionMonitorRegistration.remove(localMotionMonitor) }
+        if let globalMotionMonitor { motionMonitorRegistration.remove(globalMotionMonitor) }
+        if let motionVisibilityObservation { NotificationCenter.default.removeObserver(motionVisibilityObservation) }
     }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let area { removeTrackingArea(area) }
@@ -1516,7 +2006,14 @@ final class TrackingHost<Content: View>: NSHostingView<Content> {
             if !inside { retainedHoverRegion = nil }
             onHover?(inside)
         }
-        if inside, moved { onPointerMove?(location) }
+        if inside, moved {
+            onPointerMove?(location)
+            if let event = motion,
+               [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged].contains(event.type),
+               let window, window.isVisible, contains(location, frame: window.frame, shape: interactionShape) {
+                onPhysicalMovementInsideWindow?()
+            }
+        }
     }
     override func mouseMoved(with event: NSEvent) { synchronizeHover(motion: event) }
     override func mouseEntered(with event: NSEvent) { synchronizeHover() }

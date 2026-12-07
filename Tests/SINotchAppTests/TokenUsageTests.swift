@@ -111,6 +111,45 @@ final class TokenUsageTests: XCTestCase {
         let mode = try FileManager.default.attributesOfItem(atPath: journal.appendingPathComponent("tokens.json").path)[.posixPermissions] as? Int
         XCTAssertEqual(mode, 0o600)
     }
+    func testIgnoredTailDoesNotRewriteCheckpointAndIsSafeToReplay() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("sessions"), journal = root.appendingPathComponent("journal")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let file = source.appendingPathComponent("session.jsonl")
+        func line(_ object: [String: Any]) throws -> Data {
+            var d = try JSONSerialization.data(withJSONObject: object); d.append(10); return d
+        }
+        func append(_ data: Data) throws {
+            let h = try FileHandle(forWritingTo: file); defer { try? h.close() }
+            try h.seekToEnd(); try h.write(contentsOf: data)
+        }
+        try line(row("session_meta", ["id": "session"])).write(to: file)
+        try append(line(row("event_msg", ["type": "task_started", "turn_id": "turn"])))
+        try append(line(row("event_msg", ["type": "token_count", "info": ["total_token_usage": counts(100, 10)]])))
+        var store = try UsageStore(directory: journal, roots: [("codex", source)])
+        store.scan(timeBudget: 2); try store.flush()
+        let saved = journal.appendingPathComponent("tokens.json")
+        let original = try Data(contentsOf: saved)
+        let originalInode = try XCTUnwrap(SessionFileMetadata(saved)).inode
+        let revision = store.presentationRevision
+        XCTAssertEqual(store.state.files.count, 1)
+        let previous = try XCTUnwrap(store.state.files.values.first).offset
+        try append(line(row("response_item", ["type": "function_call_output", "output": "ignored"])))
+        store.scan(timeBudget: 2); try store.flush()
+        XCTAssertGreaterThan(try XCTUnwrap(store.state.files.values.first).offset, previous)
+        XCTAssertEqual(store.presentationRevision, revision)
+        XCTAssertEqual(try Data(contentsOf: saved), original)
+        XCTAssertEqual(try XCTUnwrap(SessionFileMetadata(saved)).inode, originalInode)
+        // Fresh process rereads the uncommitted suffix, then saves the next
+        // real total once without duplicating the previously recorded cost.
+        store = try UsageStore(directory: journal, roots: [("codex", source)])
+        try append(line(row("event_msg", ["type": "token_count", "info": ["total_token_usage": counts(120, 20)]])))
+        store.scan(timeBudget: 2); try store.flush()
+        XCTAssertEqual(store.sessions.first?.counts?.total, 140)
+        XCTAssertNotEqual(try XCTUnwrap(SessionFileMetadata(saved)).inode, originalInode)
+    }
+
     func testHermesRequestsPersistDeduplicationAndChildIdentity() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

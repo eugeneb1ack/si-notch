@@ -1,0 +1,57 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        100000000000000000000001 /* Project */ = {
+            isa = PBXProject;
+            buildConfigurationList = 100000000000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            knownRegions = (en, ru, "zh-Hans");
+            mainGroup = 100000000000000000000003;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (100000000000000000000004);
+        };
+        100000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000005); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        100000000000000000000003 = {isa = PBXGroup; children = (100000000000000000000008, 100000000000000000000009, 100000000000000000000013, 100000000000000000000014, 100000000000000000000016, 100000000000000000000018, 10000000000000000000000A); sourceTree = "<group>"; };
+        100000000000000000000004 /* SessionWidget */ = {
+            isa = PBXNativeTarget; buildConfigurationList = 100000000000000000000006;
+            buildPhases = (10000000000000000000000B, 10000000000000000000000C);
+            buildRules = (); dependencies = (); name = SessionWidget; productName = SessionWidget;
+            productReference = 10000000000000000000000A; productType = "com.apple.product-type.app-extension";
+        };
+        100000000000000000000005 = {isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 27.3; SWIFT_VERSION = 5.0; }; };
+        100000000000000000000006 = {isa = XCConfigurationList; buildConfigurations = (100000000000000000000007); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        100000000000000000000007 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+            APPLICATION_EXTENSION_API_ONLY = YES;
+            CODE_SIGN_ENTITLEMENTS = SessionWidget.entitlements;
+            ENABLE_APP_SANDBOX = YES;
+            GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Info.plist;
+            PRODUCT_BUNDLE_IDENTIFIER = io.github.eugeneb1ack.si-notch.SessionWidget;
+            PRODUCT_NAME = SessionWidget; SKIP_INSTALL = YES;
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS = "SI_NATIVE_LIVE_ACTIVITY SI_WIDGET_EXTENSION";
+        }; };
+        100000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionWidget.swift; sourceTree = "<group>"; };
+        100000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/SINotch/NativeSessionActivity.swift; sourceTree = "<group>"; };
+        10000000000000000000000A = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = SessionWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+        10000000000000000000000B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (10000000000000000000000D, 10000000000000000000000E, 100000000000000000000015, 100000000000000000000017, 100000000000000000000019); runOnlyForDeploymentPostprocessing = 0; };
+        10000000000000000000000C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (10000000000000000000000F); runOnlyForDeploymentPostprocessing = 0; };
+        10000000000000000000000D = {isa = PBXBuildFile; fileRef = 100000000000000000000008; };
+        10000000000000000000000E = {isa = PBXBuildFile; fileRef = 100000000000000000000009; };
+        10000000000000000000000F = {isa = PBXBuildFile; fileRef = 100000000000000000000013; };
+        100000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = Resources/en.lproj/Localizable.strings; sourceTree = "<group>"; };
+        100000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = Resources/ru.lproj/Localizable.strings; sourceTree = "<group>"; };
+        100000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "Resources/zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+        100000000000000000000013 = {isa = PBXVariantGroup; children = (100000000000000000000010, 100000000000000000000011, 100000000000000000000012); name = Localizable.strings; sourceTree = "<group>"; };
+        100000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStatusView.swift; sourceTree = "<group>"; };
+        100000000000000000000015 = {isa = PBXBuildFile; fileRef = 100000000000000000000014; };
+        100000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/SINotch/NotchPalette.swift; sourceTree = "<group>"; };
+        100000000000000000000017 = {isa = PBXBuildFile; fileRef = 100000000000000000000016; };
+        100000000000000000000018 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/SINotch/LiveSessionSummary.swift; sourceTree = "<group>"; };
+        100000000000000000000019 = {isa = PBXBuildFile; fileRef = 100000000000000000000018; };
+    };
+    rootObject = 100000000000000000000001;
+}

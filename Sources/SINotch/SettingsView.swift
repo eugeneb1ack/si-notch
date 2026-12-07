@@ -321,33 +321,36 @@ struct SettingsView: View {
                     Label(L10n.tr("settings.resetDisplay"), systemImage: "arrow.counterclockwise")
                 }.controlSize(.small)
             }
-            GroupBox(L10n.tr("settings.visibility")) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle(L10n.tr("settings.showOnlyWithSessions"), isOn: $showOnlyWithSessions)
-                    Text(L10n.tr("settings.showOnlyWithSessionsHelp"))
-                        .font(.system(size: 11)).foregroundStyle(SettingsPalette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Toggle(L10n.tr("settings.hideInFullScreen"), isOn: $hideInFullScreen)
-                    Text(L10n.tr("settings.hideInFullScreenHelp"))
-                        .font(.system(size: 11)).foregroundStyle(SettingsPalette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            IslandPreviewSettingsView()
-            GroupBox(L10n.tr("settings.display")) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Picker(L10n.tr("Расположение"), selection: $displayMode) { Text(L10n.tr("settings.displayAutomatic")).tag("notch"); Text(L10n.tr("Под строкой меню")).tag("belowMenu") }
-                    Text(L10n.tr("settings.externalDisplayHelp"))
-                        .font(.system(size: 11)).foregroundStyle(SettingsPalette.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Picker(L10n.tr("Экран"), selection: $screenID) {
-                        Text(L10n.tr("Автоматически (экран с чёлкой)")).tag("auto")
-                        ForEach(NSScreen.screens, id: \.self) { screen in Text(screen.localizedName).tag(String(describing: screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "main")) }
+            SessionLiveSettings(presentation: model.sessionPresentation, model: model)
+            if model.sessionPresentation.mode == .notch {
+                GroupBox(L10n.tr("settings.visibility")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle(L10n.tr("settings.showOnlyWithSessions"), isOn: $showOnlyWithSessions)
+                        Text(L10n.tr("settings.showOnlyWithSessionsHelp"))
+                            .font(.system(size: 11)).foregroundStyle(SettingsPalette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Toggle(L10n.tr("settings.hideInFullScreen"), isOn: $hideInFullScreen)
+                        Text(L10n.tr("settings.hideInFullScreenHelp"))
+                            .font(.system(size: 11)).foregroundStyle(SettingsPalette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Toggle(L10n.tr("При открытии выбирать экран под указателем"), isOn: $followFocus)
-                    HStack { Text(L10n.tr("Ширина")); Slider(value: $width, in: 380...720, step: 10); Text("\(Int(width))").monospacedDigit().frame(width: 35) }
-                    HStack { Text(L10n.tr("Высота")); Slider(value: $height, in: 360...800, step: 10); Text("\(Int(height))").monospacedDigit().frame(width: 35) }
-                    HStack { Text(L10n.tr("settings.fontSize")); Slider(value: $fontSize, in: 10...16, step: 1); Text(L10n.tr("settings.points", Int(fontSize))).monospacedDigit().frame(width: 48) }
+                }
+                IslandPreviewSettingsView()
+                GroupBox(L10n.tr("settings.display")) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker(L10n.tr("Расположение"), selection: $displayMode) { Text(L10n.tr("settings.displayAutomatic")).tag("notch"); Text(L10n.tr("Под строкой меню")).tag("belowMenu") }
+                        Text(L10n.tr("settings.externalDisplayHelp"))
+                            .font(.system(size: 11)).foregroundStyle(SettingsPalette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Picker(L10n.tr("Экран"), selection: $screenID) {
+                            Text(L10n.tr("Автоматически (экран с чёлкой)")).tag("auto")
+                            ForEach(NSScreen.screens, id: \.self) { screen in Text(screen.localizedName).tag(String(describing: screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "main")) }
+                        }
+                        Toggle(L10n.tr("При открытии выбирать экран под указателем"), isOn: $followFocus)
+                        HStack { Text(L10n.tr("Ширина")); Slider(value: $width, in: 380...720, step: 10); Text("\(Int(width))").monospacedDigit().frame(width: 35) }
+                        HStack { Text(L10n.tr("Высота")); Slider(value: $height, in: 360...800, step: 10); Text("\(Int(height))").monospacedDigit().frame(width: 35) }
+                        HStack { Text(L10n.tr("settings.fontSize")); Slider(value: $fontSize, in: 10...16, step: 1); Text(L10n.tr("settings.points", Int(fontSize))).monospacedDigit().frame(width: 48) }
+                    }
                 }
             }
             GroupBox(L10n.tr("settings.cardDetails")) {
@@ -530,5 +533,78 @@ struct SettingsView: View {
                 }.font(.system(size: 11)).foregroundStyle(SettingsPalette.secondary).lineSpacing(3)
             }
         }.font(.system(size: 13))
+    }
+}
+
+
+private struct SessionLiveSettings: View {
+    @ObservedObject var presentation: SessionPresentation
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        GroupBox(L10n.tr("live.presentation")) {
+            VStack(alignment: .leading, spacing: 10) {
+                if presentation.isSupported {
+                    Picker(L10n.tr("live.presentation"), selection: Binding(get: { presentation.mode }, set: {
+                        model.changeSessionPresentation?($0)
+                    })) {
+                        Text(L10n.tr("live.notchMode")).tag(SessionSurfaceMode.notch)
+                        Text(L10n.tr("live.activityMode")).tag(SessionSurfaceMode.liveActivity)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                } else {
+                    Text(L10n.tr("live.notchMode")).font(.headline)
+                    Text(L10n.tr("live.requiresSupport")).font(.caption).foregroundStyle(SettingsPalette.secondary)
+                }
+                if presentation.mode == .liveActivity {
+                    Text(L10n.tr("live.modeHelp"))
+                        .font(.caption).foregroundStyle(SettingsPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Label(L10n.tr(statusKey), systemImage: statusSymbol)
+                            .font(.caption).foregroundStyle(statusTint)
+                        Spacer()
+                        if presentation.status == .active {
+                            Button(L10n.tr("live.stop")) { presentation.stopNativeActivity() }
+                        } else if [.idle, .failed, .stopped, .waitingForForeground].contains(presentation.status) {
+                            Button(L10n.tr("live.start")) { model.retrySessionActivity?() }
+                        }
+                        Button(L10n.tr("live.openSessions")) { model.openLivePanel?() }
+                    }
+                    .controlSize(.small)
+                } else if presentation.status == .returningToNotch {
+                    Label(L10n.tr(statusKey), systemImage: statusSymbol).font(.caption)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var statusKey: String {
+        switch presentation.status {
+        case .idle: return "live.idle"
+        case .waitingForForeground: return "live.waiting"
+        case .active: return "live.active"
+        case .stopped: return "live.stopped"
+        case .failed: return "live.unavailable"
+        case .returningToNotch: return "live.switching"
+        }
+    }
+    private var statusSymbol: String {
+        switch presentation.status {
+        case .idle: return "circle.dotted"
+        case .waitingForForeground, .returningToNotch: return "hourglass"
+        case .active: return "checkmark.circle"
+        case .stopped: return "pause.circle"
+        case .failed: return "exclamationmark.circle"
+        }
+    }
+    private var statusTint: Color {
+        switch presentation.status {
+        case .failed: return .orange
+        case .active: return NotchPalette.work
+        default: return SettingsPalette.secondary
+        }
     }
 }

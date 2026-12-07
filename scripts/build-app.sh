@@ -6,11 +6,13 @@ if [[ "$configuration" != release && "$configuration" != debug ]]; then
   echo 'Usage: scripts/build-app.sh [release|debug]' >&2
   exit 2
 fi
+native_activity="$(scripts/live-activity-sdk.sh)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/si-notch-build.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 export CLANG_MODULE_CACHE_PATH="$scratch/clang"
 export SWIFTPM_MODULECACHE_OVERRIDE="$scratch/modules"
 build_args=(--disable-sandbox --cache-path "$scratch/cache" --scratch-path "$scratch/work" -c "$configuration")
+if [[ "$native_activity" == enabled ]]; then build_args+=(-Xswiftc -DSI_NATIVE_LIVE_ACTIVITY); fi
 swift build "${build_args[@]}"
 bindir="$(swift build "${build_args[@]}" --show-bin-path)"
 app="$scratch/si-notch.app"
@@ -71,7 +73,30 @@ info.update(CFBundleShortVersionString=config['version'].split('-')[0], CFBundle
             SIPluginUpdates=config.get('pluginUpdates', []))
 path.write_bytes(plistlib.dumps(info))
 PYCONFIG
-codesign --force --deep --sign - "$app"
+if [[ "$native_activity" == enabled ]]; then
+  plist="$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Add :NSSupportsLiveActivities bool true' "$plist"
+  /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes array' -c 'Add :CFBundleURLTypes:0 dict' \
+    -c 'Add :CFBundleURLTypes:0:CFBundleURLName string SI Notch Sessions' \
+    -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array' \
+    -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string si-notch' "$plist"
+  version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+  build_number="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+  xcodebuild -project NativeActivity/SessionWidget.xcodeproj -target SessionWidget -configuration Release \
+    SYMROOT="$scratch/widget-products" OBJROOT="$scratch/widget-objects" CODE_SIGNING_ALLOWED=NO \
+    MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build_number" \
+    ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES build
+  widget="$app/Contents/PlugIns/SessionWidget.appex"
+  mkdir -p "$app/Contents/PlugIns"
+  ditto --norsrc --noextattr "$scratch/widget-products/Release/SessionWidget.appex" "$widget"
+  "$bindir/si-notch" --export-live-companions "$scratch/live-artwork"
+  ditto --norsrc --noextattr "$scratch/live-artwork" "$widget/Contents/Resources"
+  codesign --force --sign - --entitlements NativeActivity/SessionWidget.entitlements "$widget"
+  codesign --verify --strict "$widget"
+  codesign --force --sign - "$app"
+else
+  codesign --force --deep --sign - "$app"
+fi
 codesign --verify --deep --strict "$app"
 mkdir -p "$PWD/build"
 ditto -c -k --keepParent --norsrc --noextattr --noqtn "$app" "$PWD/build/si-notch.zip"

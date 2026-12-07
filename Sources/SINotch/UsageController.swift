@@ -16,9 +16,10 @@ final class UsageController: ObservableObject {
         worker.onChange = { [weak self] rows, tasks, incomplete, error in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if self.sessions != rows { self.sessions = rows }
-                if self.tasks != tasks { self.tasks = tasks }
-                self.catchingUp = incomplete; self.error = error
+                if let rows, self.sessions != rows { self.sessions = rows }
+                if let tasks, self.tasks != tasks { self.tasks = tasks }
+                if self.catchingUp != incomplete { self.catchingUp = incomplete }
+                if self.error != error { self.error = error }
             }
         }
     }
@@ -67,11 +68,13 @@ final class UsageController: ObservableObject {
 }
 
 private final class UsageWorker {
-    var onChange: (([UsageSession], [UsageTask], Bool, Bool) -> Void)?
+    var onChange: (([UsageSession]?, [UsageTask]?, Bool, Bool) -> Void)?
     private let queue = DispatchQueue(label: "si-notch.usage", qos: .utility)
     private var store: UsageStore?
     private var scheduled: DispatchWorkItem?
     private var stopped = false
+    private var projectedRevision: UInt64?
+    private var lastStatus: (incomplete: Bool, error: Bool)?
     func start(directory: URL, roots: [(String, URL)]) {
         queue.async { [self] in
             do { store = try UsageStore(directory: directory, roots: roots); publish(); run() }
@@ -110,8 +113,21 @@ private final class UsageWorker {
         queue.sync { [self] in stopped = true; scheduled?.cancel(); try? store?.flush() }
     }
     private func publish(error: Bool = false) {
-        let rows = store?.sessions ?? []
-        onChange?(rows, TaskUsageIndex(sessions: rows, groups: store?.state.groups ?? [:]).tasks,
-                  store?.incomplete ?? false, error || (store?.sourceUnavailable ?? false))
+        let revision = store?.presentationRevision ?? 0
+        let incomplete = store?.incomplete ?? false
+        let reportedError = error || (store?.sourceUnavailable ?? false)
+        let dataChanged = projectedRevision != revision
+        guard dataChanged || lastStatus?.incomplete != incomplete || lastStatus?.error != reportedError else { return }
+        projectedRevision = revision
+        lastStatus = (incomplete, reportedError)
+        if dataChanged {
+            let rows = store?.sessions ?? []
+            let tasks = TaskUsageIndex(sessions: rows, groups: store?.state.groups ?? [:]).tasks
+            // The UI owns the long-lived projection. Keeping another generated
+            // equal snapshot on the worker can retain a second task archive.
+            onChange?(rows, tasks, incomplete, reportedError)
+        } else {
+            onChange?(nil, nil, incomplete, reportedError)
+        }
     }
 }

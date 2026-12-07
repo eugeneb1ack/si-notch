@@ -14,7 +14,7 @@ extension AgentStatus {
         switch self { case .idle: return L10n.tr("На связи"); case .working: return L10n.tr("В работе"); case .waiting: return L10n.tr("Ждёт ответа"); case .approval: return L10n.tr("Нужно разрешение"); case .completed: return L10n.tr("Готово"); case .failed: return L10n.tr("Ошибка"); case .ended: return L10n.tr("Завершена") }
     }
     var tint: Color {
-        switch self { case .working: return Color(red: 0.40, green: 0.89, blue: 0.56); case .approval, .waiting: return .orange; case .failed: return Color(red: 1, green: 0.47, blue: 0.43); case .completed: return Color(red: 0.48, green: 0.79, blue: 1); default: return .gray }
+        switch self { case .working: return NotchPalette.work; case .approval, .waiting: return NotchPalette.attention; case .failed: return Color(red: 1, green: 0.47, blue: 0.43); case .completed: return Color(red: 0.48, green: 0.79, blue: 1); default: return .gray }
     }
     var symbol: String {
         switch self { case .idle: return "circle.dotted"; case .working: return "waveform"; case .waiting: return "bubble.left"; case .approval: return "hand.raised"; case .completed: return "checkmark"; case .failed: return "exclamationmark.triangle"; case .ended: return "stop" }
@@ -36,7 +36,11 @@ struct IslandView: View {
             let compactWidth = model.cameraWidth + model.compactWingWidth + model.compactStatusWidth + 2 * model.compactShoulderWidth
             let expansion = Self.revealProgress(viewport: viewport.size, compactWidth: compactWidth,
                                                 expandedWidth: model.expandedPanelWidth)
+            let native = model.sessionPresentation.mode == .liveActivity
             let droplet = reduceMotion ? 0 : sin(expansion * .pi)
+            // Live mode has no custom collapsed interface, not even during the
+            // initial/last frame. The silhouette grows from the existing cutout.
+            let backgroundOpacity = native ? min(1, expansion * 5) : 1
             let reveal = min(1, max(0, (expansion - 0.12) / 0.60))
             let contentOpacity = reveal * reveal * (3 - 2 * reveal)
             ZStack(alignment: model.trailingSurface ? .topTrailing : .top) {
@@ -52,7 +56,7 @@ struct IslandView: View {
                         .allowsHitTesting(model.expanded)
                         .accessibilityHidden(!model.expanded)
                 }
-                if !model.expanded || expansion < 0.72 {
+                if !native && (!model.expanded || expansion < 0.72) {
                     compactContent.frame(width: compactWidth, height: compactHeight)
                         .opacity(1 - contentOpacity)
                         .allowsHitTesting(!model.expanded)
@@ -62,8 +66,8 @@ struct IslandView: View {
             .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
             .clipped()
             .foregroundStyle(.white)
-            .background(IslandAppearanceSurface())
-            .overlay(alignment: .bottom) { if model.paused { Rectangle().fill(.orange).frame(height: 2) } }
+            .background(IslandAppearanceSurface().opacity(backgroundOpacity))
+            .overlay(alignment: .bottom) { if model.paused { Rectangle().fill(.orange).frame(height: 2).opacity(backgroundOpacity) } }
             // The silhouette follows the same live geometry as the window.
             // Switching these radii with the boolean state caused a corner pop
             // before the first animation frame and again on fast reversal.

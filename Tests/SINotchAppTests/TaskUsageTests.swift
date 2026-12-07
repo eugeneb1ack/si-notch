@@ -40,6 +40,25 @@ final class TaskUsageTests: XCTestCase {
         XCTAssertEqual(index.tasks.count, 2)
         assertConservation(store)
     }
+    func testLongTaskKeepsAllRequestsAndTheirOrderInOneBucket() throws {
+        let count = 4_096
+        let cost = TokenCounts(input: 2, output: 1)
+        var session = UsageSession(sessionID: "long", provider: "codex", date: date)
+        let ids = (0..<count).map { String(10_000 + $0) }
+        session.requests = Dictionary(uniqueKeysWithValues: ids.enumerated().map { offset, id in
+            (id, UsageRequest(id: id, aggregateID: "turn", turnID: "turn", counts: cost,
+                              date: date.addingTimeInterval(Double(offset))))
+        })
+
+        let index = TaskUsageIndex(sessions: [session])
+        let task = try XCTUnwrap(index.task(session: session.id, turn: "turn"))
+        XCTAssertEqual(index.tasks.count, 1)
+        XCTAssertEqual(task.items.map(\.id), ids.map { session.id + ":" + $0 })
+        XCTAssertEqual(task.counts?.total, 3 * count)
+        XCTAssertEqual(task.startedAt, date)
+        XCTAssertEqual(task.updatedAt, date.addingTimeInterval(Double(count - 1)))
+        XCTAssertFalse(task.partial)
+    }
     func testUnknownParentAndTurnStayUnassignedAndZeroIsKnown() throws {
         let store = try UsageStore(directory: temporary(), roots: [])
         store.accept(event("root", "zero", "zero", 0, 0))

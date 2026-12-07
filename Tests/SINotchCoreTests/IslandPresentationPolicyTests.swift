@@ -44,7 +44,7 @@ final class IslandPresentationPolicyTests: XCTestCase {
         XCTAssertEqual(policy.decision(options: options, state: .init(isExpanded: true), at: 1).hiddenReason, .noSessions)
         policy.expansionChanged(true, origin: .manual, at: 2)
         XCTAssertTrue(policy.decision(options: options, state: .init(isExpanded: true), at: 2).isVisible)
-        XCTAssertTrue(policy.decision(options: options, state: .init(isExpanded: true, isNativeFullScreen: true), at: 2).isVisible)
+        XCTAssertEqual(policy.decision(options: options, state: .init(isExpanded: true, isNativeFullScreen: true), at: 2).hiddenReason, .fullScreen)
         policy.expansionChanged(false, origin: .manual, at: 3)
         XCTAssertEqual(policy.decision(options: options, state: .init(), at: 3).hiddenReason, .noSessions)
         policy.expansionChanged(true, origin: .automatic, at: 4)
@@ -92,15 +92,19 @@ final class IslandPresentationPolicyTests: XCTestCase {
         XCTAssertEqual(policy.decision(options: options, state: .init(keepOpen: true), at: 30).hiddenReason, .idle)
     }
 
-    func testSettingsKeepsCompactIslandVisibleWhileSuppressingAutomaticReveal() {
+    func testSettingsProtectsFromIdleOnDesktopButDoesNotOverrideFullscreen() {
         var policy = IslandPresentationPolicy(now: 0)
-        var state = IslandPresentationState(hasPendingRequest: true, isNativeFullScreen: true)
-        XCTAssertEqual(policy.decision(options: options, state: state, at: 90).hiddenReason, .fullScreen)
+        var state = IslandPresentationState()
+        XCTAssertEqual(policy.decision(options: options, state: state, at: 90).hiddenReason, .idle)
         state.isSettingsVisible = true
         XCTAssertTrue(policy.decision(options: options, state: state, at: 91).isVisible)
-        state.isSettingsVisible = false
+        state.isNativeFullScreen = true
+        let fullscreen = policy.decision(options: options, state: state, at: 92)
+        XCTAssertEqual(fullscreen.hiddenReason, .fullScreen)
+        XCTAssertEqual(fullscreen.idleDeadline, 122, "Settings still protects against idle, not fullscreen.")
         state.isNativeFullScreen = false
-        XCTAssertTrue(policy.decision(options: options, state: state, at: 92).isVisible)
+        XCTAssertTrue(policy.decision(options: options, state: state, at: 93).isVisible)
+        XCTAssertFalse(policy.canAutomaticallyReveal(options: options, state: state, targetBundleID: nil, frontmostBundleID: nil))
         var disabled = options
         disabled.hideWhenIdle = false
         disabled.hideInFullScreen = false
@@ -181,26 +185,25 @@ final class IslandPresentationPolicyTests: XCTestCase {
         XCTAssertEqual(policy.decision(options: options, state: .init(), at: 130).hiddenReason, .idle)
     }
 
-    func testFullscreenStaysQuietForTasksAndRequestsButAllowsIntentionalReveal() {
-        var policy = IslandPresentationPolicy(now: 0)
-        var options = IslandPresentationOptions()
-        options.showOnlyWithSessions = true
-        var state = IslandPresentationState(hasWorkingSessions: true, hasPendingRequest: true,
-                                             pointerInside: true, keepOpen: true, isNativeFullScreen: true)
-        XCTAssertEqual(policy.decision(options: options, state: state, at: 1).hiddenReason, .fullScreen)
-        policy.expansionChanged(true, origin: .automatic, at: 2)
-        state.isExpanded = true
-        XCTAssertEqual(policy.decision(options: options, state: state, at: 2).hiddenReason, .fullScreen)
-        policy.expansionChanged(false, origin: .automatic, at: 3)
-        policy.expansionChanged(true, origin: .hover, at: 3)
-        XCTAssertTrue(policy.decision(options: options, state: state, at: 3).isVisible)
-        XCTAssertFalse(policy.canAutomaticallyReveal(options: options, state: state, targetBundleID: nil, frontmostBundleID: nil))
-        state.pointerInside = false
-        options.collapseOnMouseLeave = false
-        XCTAssertTrue(policy.canCollapseOnMouseLeave(options: options, state: state), "Fullscreen hover must dismiss even with a pending request or pin")
-        XCTAssertTrue(policy.shouldDismissForOutsideClick(options: options, state: state))
-        policy.expansionChanged(false, origin: .hover, at: 4)
-        state.isExpanded = false
-        XCTAssertEqual(policy.decision(options: options, state: state, at: 4).hiddenReason, .fullScreen)
+    func testFullscreenStaysHiddenForActivityAndEveryExpansionOriginUnlessDisabled() {
+        var strict = options
+        strict.showOnlyWithSessions = true
+        strict.collapseOnMouseLeave = false
+        let state = IslandPresentationState(hasSessions: true, hasWorkingSessions: true, hasPendingRequest: true,
+                                            pointerInside: true, isExpanded: true, keepOpen: true,
+                                            isSettingsVisible: true, isNativeFullScreen: true)
+        var optedOut = strict
+        optedOut.hideInFullScreen = false
+        for origin in [IslandExpansionOrigin.automatic, .hover, .manual] {
+            var policy = IslandPresentationPolicy(now: 0)
+            policy.expansionChanged(true, origin: origin, at: 1)
+            XCTAssertEqual(policy.decision(options: strict, state: state, at: 1).hiddenReason, .fullScreen)
+            XCTAssertTrue(policy.decision(options: optedOut, state: state, at: 1).isVisible)
+        }
+        let policy = IslandPresentationPolicy(now: 0)
+        var focused = state
+        focused.isSettingsVisible = false
+        XCTAssertFalse(policy.canAutomaticallyReveal(options: strict, state: focused, targetBundleID: nil, frontmostBundleID: nil))
+        XCTAssertTrue(policy.canAutomaticallyReveal(options: optedOut, state: focused, targetBundleID: nil, frontmostBundleID: nil))
     }
 }

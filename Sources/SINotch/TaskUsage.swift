@@ -85,7 +85,10 @@ struct TaskUsageIndex: Sendable {
             let root = target.flatMap { rows[$0.0] }
             let info = target.flatMap { rows[$0.0]?.turnInfo?[$0.1] }
             let record = titles[key]
-            var task = buckets[key] ?? UsageTask(id: key, memberIDs: [key], sessionKey: target?.0,
+            // Move the bucket out before growing its arrays/sets. A lookup
+            // would leave a second owner in the dictionary and copy the
+            // growing request array on each append within a long task.
+            var task = buckets.removeValue(forKey: key) ?? UsageTask(id: key, memberIDs: [key], sessionKey: target?.0,
                 turnID: target?.1, provider: root?.provider ?? session.provider, title: record?.title,
                 startedAt: record?.startedAt ?? info?.startedAt ?? date, updatedAt: date,
                 status: record?.status ?? info?.status, unassigned: target == nil)

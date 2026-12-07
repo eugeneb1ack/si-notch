@@ -5,11 +5,51 @@ import XCTest
 
 final class TrackingHostTests: XCTestCase {
     @MainActor
+    func testMotionObserversFollowPanelOrderingAndHiddenHoverDemand() {
+        _ = NSApplication.shared
+        let window = IslandPanel(contentRect: CGRect(x: 100, y: 100, width: 160, height: 40),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        let host = TrackingHost(rootView: Color.clear)
+        var added: [Int] = []
+        var removed: [Int] = []
+        host.motionMonitorRegistration = IslandMotionMonitorRegistration(
+            local: { mask, _ in
+                XCTAssertEqual(mask, [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged])
+                added.append(1); return 1
+            },
+            global: { mask, _ in
+                XCTAssertEqual(mask, [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged])
+                added.append(2); return 2
+            },
+            remove: { token in if let token = token as? Int { removed.append(token) } })
+        window.contentView = host
+        defer { window.orderOut(nil); window.contentView = nil }
+        XCTAssertTrue(added.isEmpty, "A retained but hidden Live panel must not observe global motion")
+        window.orderFrontRegardless()
+        XCTAssertEqual(added, [1, 2])
+        window.orderFrontRegardless()
+        XCTAssertEqual(added, [1, 2], "Ordering an open panel again must not duplicate monitors")
+        window.orderOut(nil)
+        XCTAssertEqual(removed, [1, 2], "An ordered-out panel no longer observes pointer motion")
+        host.tracksHiddenHover = true
+        XCTAssertEqual(added, [1, 2, 1, 2], "A permitted hidden target still receives movement")
+        host.tracksHiddenHover = false
+        XCTAssertEqual(removed, [1, 2, 1, 2])
+        window.orderFront(nil)
+        XCTAssertEqual(added, [1, 2, 1, 2, 1, 2], "Ordinary Notch hover resumes on order front")
+        window.contentView = nil
+        XCTAssertEqual(removed, [1, 2, 1, 2, 1, 2], "Detach removes exactly the two current tokens")
+    }
+
+    @MainActor
     func testPointerBelowVisibleEdgeDoesNotEnter() throws {
         _ = NSApplication.shared
         let frame = CGRect(x: 100, y: 100, width: 200, height: 33)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         let host = TrackingHost(rootView: Color.clear)
+        host.pointerButtons = { 0 }
         var point = CGPoint(x: 200, y: 70)
         host.pointerLocation = { point }
         host.interactionFrame = frame
@@ -33,6 +73,7 @@ final class TrackingHostTests: XCTestCase {
         let frame = CGRect(x: 100, y: 100, width: 200, height: 33)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         let host = TrackingHost(rootView: Color.clear)
+        host.pointerButtons = { 0 }
         var point = CGPoint(x: 200, y: 70)
         host.pointerLocation = { point }
         host.interactionFrame = frame

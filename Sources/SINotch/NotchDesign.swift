@@ -1,12 +1,7 @@
 import SwiftUI
 import AppKit
 
-enum NotchDesign {
-    static let accent = Color(red: 0.57, green: 0.90, blue: 0.79)
-    static let ink = Color(red: 0.055, green: 0.067, blue: 0.065)
-    static let secondary = Color.white.opacity(0.72)
-    static let muted = Color.white.opacity(0.56)
-}
+typealias NotchDesign = NotchPalette
 
 struct BrandMark: View {
     var size: CGFloat = 24

@@ -19,12 +19,16 @@ final class UsageStore {
         var groups: [String: [String]]?
         var legacyFiles: [String: Cursor]?
     }
+    /// Session/group subscribers need to rebuild only after the journal or titles change.
+    private(set) var presentationRevision: UInt64 = 0
     private(set) var state = State()
     private let directory: URL
     private var directories = SessionDirectoryCache()
     private var pending: [URL] = []
     private var discoveredProviders: [String: String] = [:]
-    private var dirty = false
+    private var dirty = false {
+        didSet { if dirty { presentationRevision &+= 1 } }
+    }
     private var titles: [String: String] = [:]
     private var titleMetadata: [URL: SessionFileMetadata] = [:]
     private(set) var incomplete = false
@@ -115,7 +119,10 @@ final class UsageStore {
         try flush()
     }
     func ungroup(_ id: String) throws { state.groups?.removeValue(forKey: id); dirty = true; try flush() }
-    func restoreLastSaved() { state = savedState; dirty = false; pending = []; lastDiscovery = .distantPast }
+    func restoreLastSaved() {
+        state = savedState; dirty = false; pending = []; lastDiscovery = .distantPast
+        presentationRevision &+= 1
+    }
     /// Keeps lifecycle metadata and request identity even after the live card ends.
     func accept(_ event: AgentEvent) {
         guard event.kind != .agentPresence else { return }
@@ -176,7 +183,11 @@ final class UsageStore {
         let started = Date()
         refreshTitles()
         if pending.isEmpty || now.timeIntervalSince(lastDiscovery) >= 60 {
-            var found: [URL] = []
+            var found: [URL: Date] = [:]
+            func discover(_ url: URL, _ meta: SessionFileMetadata, _ provider: String) {
+                found[url] = meta.modified
+                discoveredProviders[url.path] = provider
+            }
             sourceUnavailable = false
             for (provider, root) in roots {
                 guard let metadata = SessionFileMetadata(root) else { continue } // optional agent not installed
@@ -188,22 +199,24 @@ final class UsageStore {
                         for child in directories.contents(of: folder) {
                             guard let meta = SessionFileMetadata(child), meta.owner == geteuid() else { continue }
                             if meta.isDirectory { next.append(child) }
-                            else if meta.isRegularFile, child.pathExtension == "jsonl" { found.append(child); discoveredProviders[child.path] = provider }
+                            else if meta.isRegularFile, child.pathExtension == "jsonl" { discover(child, meta, provider) }
                         }
                     }
                     folders = next
                 }
                 for folder in folders {
-                    for child in directories.contents(of: folder) where child.pathExtension == "jsonl" && SessionFileMetadata(child)?.isRegularFile == true {
-                        found.append(child); discoveredProviders[child.path] = provider
+                    for child in directories.contents(of: folder) where child.pathExtension == "jsonl" {
+                        if let meta = SessionFileMetadata(child), meta.isRegularFile { discover(child, meta, provider) }
                     }
                 }
             }
             let known = Set(pending)
-            let added = Set(found).subtracting(known).sorted {
-                (SessionFileMetadata($0)?.modified ?? .distantPast) > (SessionFileMetadata($1)?.modified ?? .distantPast)
+            // Sorting uses the discovery snapshot, not repeated filesystem calls
+            // from inside the comparator. Validate the live file again before reading.
+            let added = found.filter { !known.contains($0.key) }.sorted {
+                $0.value == $1.value ? $0.key.path < $1.key.path : $0.value > $1.value
             }
-            pending += added
+            pending += added.map(\.key)
             lastDiscovery = now
         }
         var budget = max(1, byteBudget)
@@ -213,7 +226,8 @@ final class UsageStore {
             let url = pending.removeFirst()
             guard let meta = SessionFileMetadata(url), meta.isRegularFile, meta.owner == geteuid(),
                   let provider = discoveredProviders[url.path] else { sourceUnavailable = true; continue }
-            var cursor = state.files[url.path] ?? Cursor(inode: meta.inode)
+            let checkpoint = state.files[url.path]
+            var cursor = checkpoint ?? Cursor(inode: meta.inode)
             if cursor.inode != meta.inode || meta.size < cursor.offset {
                 if let previous = cursor.parser.session {
                     state.events[previous.id] = Self.merge(state.events[previous.id], previous); dirty = true
@@ -247,7 +261,19 @@ final class UsageStore {
                     // including when rebuilding corrects an older parser's overcount.
                     state.legacyFiles?.removeValue(forKey: url.path); dirty = true
                 }
-                if consumed > 0 { state.files[url.path] = cursor; changed = true; dirty = true }
+                if consumed > 0 {
+                    state.files[url.path] = cursor
+                    changed = true
+                    // A pure offset advance over ignored/duplicate lines is
+                    // safe to replay after a crash. Keep it in memory; the
+                    // next real checkpoint includes it along with all counters.
+                    // Never defer parser state, inode, truncation, or line mode
+                    // transitions: those affect correct incremental replay.
+                    if checkpoint?.inode != cursor.inode || cursor.offset < (checkpoint?.offset ?? 0) ||
+                       checkpoint?.discarding != cursor.discarding || checkpoint?.parser != cursor.parser {
+                        dirty = true
+                    }
+                }
                 if consumed > 0, cursor.offset < meta.size { deferred.append(url) }
             } catch { sourceUnavailable = true; deferred.append(url) }
         }
@@ -266,7 +292,10 @@ final class UsageStore {
                       let sid = UsageLogParser.identifier(row["id"]),
                       let title = UsageLogParser.text(row["thread_name"], max: 160) else { continue }
                 let key = UsageSession.key(provider: "codex", session: sid)
-                titles[key] = title
+                if titles[key] != title {
+                    titles[key] = title
+                    presentationRevision &+= 1
+                }
                 // Retain known names when the native index later disappears.
                 for path in state.files.keys where state.files[path]?.parser.session?.id == key {
                     if state.files[path]?.parser.session?.title != title { state.files[path]?.parser.session?.title = title; dirty = true }

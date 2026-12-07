@@ -29,6 +29,8 @@ final class PresentationPolicy {
     private var localMouseMonitor: Any?
     private var globalMouseMonitor: Any?
     private var timer: Timer?
+    private var periodicReconciliationEnabled = true
+    var hasPeriodicReconciliation: Bool { timer?.isValid == true }
     private var started = false
     private var refreshing = false
     private(set) var isFullScreen = false
@@ -88,13 +90,7 @@ final class PresentationPolicy {
         presentationObservation = NSApp.observe(\.currentSystemPresentationOptions, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.refresh() }
         }
-        // Also reconcile after fullscreen transitions finish moving windows.
-        let tick = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
-        }
-        tick.tolerance = 0.1
-        RunLoop.main.add(tick, forMode: .common)
-        timer = tick
+        updatePeriodicReconciliation()
         let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: buttons) { [weak self] event in
             let point = NSEvent.mouseLocation
@@ -107,6 +103,34 @@ final class PresentationPolicy {
             Task { @MainActor in self?.mouseDown(at: point, localWindowNumber: nil) }
         }
         refresh(forceVisibilityUpdate: true)
+    }
+
+    /// A closed Live Activity cannot draw the app's panel. Keep public system
+    /// notifications and explicit refreshes registered, but do not wake up to
+    /// enumerate windows on a fixed cadence until the panel can draw again.
+    func setPeriodicReconciliationEnabled(_ enabled: Bool) {
+        guard periodicReconciliationEnabled != enabled else { return }
+        periodicReconciliationEnabled = enabled
+        updatePeriodicReconciliation()
+    }
+
+    private func updatePeriodicReconciliation() {
+        guard started, periodicReconciliationEnabled else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        guard timer == nil else { return }
+        // Also reconcile after fullscreen transitions finish moving windows.
+        let tick = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.periodicReconciliationEnabled else { return }
+                self.refresh()
+            }
+        }
+        tick.tolerance = 0.1
+        RunLoop.main.add(tick, forMode: .common)
+        timer = tick
     }
 
     func stop() {

@@ -85,7 +85,7 @@ enum UpdateInstaller {
             while kill(request.parentPID, 0) == 0 && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
             guard kill(request.parentPID, 0) != 0 else { throw UpdateInstallError.parentRunning }
             try replace(candidate: candidate, destination: request.destination) { url in
-                do { try command("/usr/bin/open", ["-n", url.path]); return true } catch { return false }
+                do { try command("/usr/bin/open", backgroundRelaunchArguments(for: url)); return true } catch { return false }
             }
             try? FileManager.default.removeItem(at: directory)
             return 0
@@ -97,10 +97,14 @@ enum UpdateInstaller {
                let original = Bundle(url: request.destination),
                original.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == request.originalVersion,
                original.object(forInfoDictionaryKey: "CFBundleVersion") as? String == request.originalBuild {
-                try? command("/usr/bin/open", ["-n", request.destination.path])
+                try? command("/usr/bin/open", backgroundRelaunchArguments(for: request.destination))
             }
             return 1
         }
+    }
+
+    static func backgroundRelaunchArguments(for application: URL) -> [String] {
+        ["-n", "-g", application.path, "--args", SessionActivityLaunch.backgroundRelaunchArgument]
     }
 
     static func validateDestination(_ destination: URL) throws {

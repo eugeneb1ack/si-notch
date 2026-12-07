@@ -28,6 +28,17 @@ for language in languages[1:]:
     if missing or extra:
         errors.append(f"{language}: missing {sorted(missing)}, extra {sorted(extra)}")
 
+# ActivityKit uses the extension's catalog, not the host app bundle.
+widget_reference = {}
+for language in languages:
+    path = root / "NativeActivity" / "Resources" / f"{language}.lproj" / "Localizable.strings"
+    localized = entry.findall(path.read_text(encoding="utf-8"))
+    shapes = {key: len(re.findall(r"%lld", value)) for key, value in localized}
+    if language == "en":
+        widget_reference = {key: len(re.findall(r"%lld", key)) for key, _ in localized}
+    if not localized or len(shapes) != len(localized) or shapes != widget_reference:
+        errors.append(f"{path}: widget catalog keys or count placeholders don't match")
+
 all_source = "\n".join(path.read_text(encoding="utf-8") for path in source.glob("*.swift"))
 used = set(re.findall(r'L10n\.tr\("((?:\\.|[^"\\])*)"', all_source))
 for key in re.findall(r'L10n\.count\("([^"]+)"', all_source):

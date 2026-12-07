@@ -97,11 +97,10 @@ public struct IslandPresentationPolicy: Sendable {
         wasProtectedFromIdle = protectedFromIdle
         let deadline = options.hideWhenIdle ? lastActivity + Self.idleDelay : nil
         let reason: IslandHiddenReason?
-        if options.hideInFullScreen && state.isNativeFullScreen && !state.isSettingsVisible {
-            // Fullscreen is quiet until an intentional hover or manual action.
-            // The OS adapter clears expansions when entering a fullscreen Space.
-            let userOpened = state.isExpanded && (expansionOrigin == .hover || expansionOrigin == .manual)
-            reason = userOpened ? nil : .fullScreen
+        if options.hideInFullScreen && state.isNativeFullScreen {
+            // Fullscreen suppression wins over Settings (which can remain
+            // open in another Space), activity, and any expansion origin.
+            reason = .fullScreen
         }
         else if options.showOnlyWithSessions && !state.hasSessions && !state.hasPendingRequest &&
                     !(state.isExpanded && expansionOrigin == .manual) { reason = .noSessions }
