@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Keep three published GitHub Releases, always including the current Latest.
+"""Keep two stable GitHub releases, always including the current Latest.
+
+Prereleases and drafts are not subject to this policy.
 
 Defaults to a dry run. Deletes release records and their assets, never Git tags.
 Requires an authenticated GitHub CLI; --apply requires Contents write permission.
@@ -13,7 +15,7 @@ import subprocess
 import sys
 
 
-KEEP = 3
+KEEP_STABLE = 2
 
 
 def api(repository, endpoint='', *, method='GET', paginate=False):
@@ -68,12 +70,17 @@ def snapshot(repository):
 
 
 def retained_ids(releases, latest):
-    keep = {latest['id']} if latest else set()
-    for release in releases:
-        if len(keep) == KEEP:
-            break
+    stable = [release for release in releases if not release['prerelease']]
+    if len(stable) < KEEP_STABLE:
+        # Do not remove the only alternate downloads while stable slots are unfilled.
+        return {release['id'] for release in releases}
+
+    keep = {latest['id']}
+    for release in stable:
         keep.add(release['id'])
-    return keep
+        if len(keep) == KEEP_STABLE:
+            break
+    return keep | {release['id'] for release in releases if release['prerelease']}
 
 
 def prune(repository, *, apply=False):
