@@ -753,3 +753,5 @@
 "crons.state.ok" = "Успешно";
 "crons.state.skipped" = "Пропущено";
 "crons.target" = "Выполняется на: %@";
+"crons.sort" = "Сортировка расписаний";
+"crons.nameOrder" = "По названию";

@@ -753,3 +753,5 @@
 "crons.state.ok" = "OK";
 "crons.state.skipped" = "Skipped";
 "crons.target" = "Runs on: %@";
+"crons.sort" = "Sort schedules";
+"crons.nameOrder" = "By name";

@@ -1,6 +1,6 @@
 # Scheduled tasks
 
-Open **Sessions → Crons → Agents** in the expanded notch and select **Crons**. Expand an agent to see each job’s name, schedule, state, and next/last run if supplied. Both sections and tasks are ordered by next run; inactive or undated jobs sort after upcoming runs. Opening one group does not expand the others. Refresh preserves disclosure state.
+Open **Sessions → Crons → Agents** in the expanded notch and select **Crons**. Expand an agent to see each job’s name, schedule, state, and next/last run if supplied. Both sections and tasks are ordered by next run; inactive or undated jobs sort after upcoming runs. The sort menu can instead order agents and jobs by name. Opening one group does not expand the others. Refresh preserves disclosure state.
 
 The page reads this Mac and **connected, visible** Remote SSH accounts. Each enabled Hermes profile has its own section under the configured display name. Local named Hermes profiles must have the observer installed. The SSH method reads schedule metadata once per host, not once per job. It neither installs a plugin nor restarts a gateway. Disconnected sources are identified instead of being reported as empty. Reads refresh once a minute while the tab is open, or manually.
 

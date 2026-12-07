@@ -753,3 +753,5 @@
 "crons.state.ok" = "成功";
 "crons.state.skipped" = "已跳过";
 "crons.target" = "运行位置：%@";
+"crons.sort" = "计划排序";
+"crons.nameOrder" = "按名称";

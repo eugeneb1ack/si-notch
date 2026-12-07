@@ -4,6 +4,21 @@ struct CronView: View {
     @ObservedObject var catalog: CronCatalog
     @ObservedObject var connections: RemoteConnectionManager
     let visible: Bool
+    @AppStorage("cronSortByName") private var byName = false
+    private var displayedSections: [ScheduleSection] {
+        guard byName else { return catalog.sections }
+        return catalog.sections.sorted {
+            let order = ($0.agent + " " + $0.host).localizedCaseInsensitiveCompare($1.agent + " " + $1.host)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+    private func displayedRows(_ section: ScheduleSection) -> [ScheduleEntry] {
+        guard byName else { return section.rows }
+        return section.rows.sorted {
+            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
     private var targets: [ScheduleTarget] {
         [.init(connection: nil, connected: true)] + connections.connections.filter(\.showInAgents).map {
             ScheduleTarget(connection: $0, connected: connections.state($0.id) == .connected)
@@ -13,7 +28,15 @@ struct CronView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(L10n.tr("crons.order")).font(.caption2).foregroundStyle(NotchDesign.secondary)
+                Menu {
+                    Picker(L10n.tr("crons.sort"), selection: $byName) {
+                        Text(L10n.tr("crons.order")).tag(false)
+                        Text(L10n.tr("crons.nameOrder")).tag(true)
+                    }
+                } label: {
+                    Label(byName ? L10n.tr("crons.nameOrder") : L10n.tr("crons.order"), systemImage: "arrow.up.arrow.down")
+                        .font(.caption2).foregroundStyle(NotchDesign.secondary)
+                }.menuStyle(.borderlessButton).fixedSize().help(L10n.tr("crons.sort"))
                 Spacer()
                 if catalog.updating { ProgressView().controlSize(.mini) }
                 Button { catalog.refreshID += 1 } label: { Image(systemName: "arrow.clockwise") }
@@ -22,7 +45,7 @@ struct CronView: View {
             }.padding(.horizontal, 22).padding(.vertical, 5)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
-                    ForEach(catalog.sections) { section in
+                    ForEach(displayedSections) { section in
                         DisclosureGroup(isExpanded: Binding(get: { catalog.expanded.contains(section.id) }, set: { open in
                             if open { catalog.expanded.insert(section.id) } else { catalog.expanded.remove(section.id) }
                         })) {
@@ -30,7 +53,7 @@ struct CronView: View {
                                 if section.rows.isEmpty || !["ok","empty"].contains(section.status) {
                                     Text(status(section.status)).font(.caption).foregroundStyle(NotchDesign.secondary)
                                 }
-                                ForEach(section.rows) { job in row(job) }
+                                ForEach(displayedRows(section)) { job in row(job) }
                                 if section.more { Text(L10n.tr("crons.limited")).font(.caption2).foregroundStyle(.secondary) }
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
                         } label: {
