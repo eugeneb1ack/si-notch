@@ -4,11 +4,11 @@ import ImageIO
 /// WidgetKit owns the system capsule. Match the *content* of the external
 /// display island without imposing its frame, adding glass or running a timer.
 struct SessionStatusView: View {
-    static let sessionsURL = URL(string: "si-notch://sessions")!
     enum Style { case mark, count, expanded }
     let summary: LiveSessionCounts
     let companion: String?
     let style: Style
+    var navigationURL = LiveSessionsLink.base
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
@@ -130,7 +130,7 @@ struct SessionStatusView: View {
                     .accessibilityValue(Text(verbatim: "\(count)"))
             }
         case .expanded:
-            Link(destination: Self.sessionsURL) { expandedLabel }
+            Link(destination: navigationURL) { expandedLabel }
                 .buttonStyle(.plain)
         }
     }

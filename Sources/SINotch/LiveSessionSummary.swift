@@ -36,3 +36,22 @@ struct LiveSessionCounts: Codable, Hashable, Sendable {
     var otherWorking: Int { attention > 0 ? working : max(0, working - countForFocus) }
     var otherWaiting: Int { max(0, attention - countForFocus) }
 }
+
+/// An opaque invitation belongs to one active system card, not a session,
+/// provider or project. A regular app URL never gets fullscreen admission.
+enum LiveSessionsLink {
+    static let base = URL(string: "si-notch://sessions")!
+    private static let prefix = "si-notch://sessions/"
+
+    static func url(token: UUID?) -> URL {
+        guard let token else { return base }
+        return URL(string: prefix + token.uuidString.lowercased())!
+    }
+
+    static func token(from url: URL) -> UUID? {
+        let raw = url.absoluteString
+        guard raw.hasPrefix(prefix), let token = UUID(uuidString: String(raw.dropFirst(prefix.count))),
+              Self.url(token: token).absoluteString == raw else { return nil }
+        return token
+    }
+}

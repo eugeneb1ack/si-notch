@@ -9,12 +9,14 @@ protocol SessionLiveBackend: AnyObject {
     func update(id: String, counts: LiveSessionCounts) async
     func end(id: String) async
     func waitForDismissal(id: String) async
+    func matchesWidgetNavigation(id: String, token: UUID) -> Bool
     func currentIDs() -> [String]
     var visibleActivityIDs: [String] { get }
 }
 
 extension SessionLiveBackend {
     var visibleActivityIDs: [String] { currentIDs() }
+    func matchesWidgetNavigation(id: String, token: UUID) -> Bool { false }
 }
 
 @MainActor
@@ -69,6 +71,11 @@ final class SessionLiveController: ObservableObject {
         published = nil
         running = false
         reconcile()
+    }
+
+    func acceptsWidgetNavigation(_ token: UUID) -> Bool {
+        guard let id, running else { return false }
+        return backend.matchesWidgetNavigation(id: id, token: token)
     }
 
     var isSystemSurfaceClear: Bool { backend.visibleActivityIDs.isEmpty }

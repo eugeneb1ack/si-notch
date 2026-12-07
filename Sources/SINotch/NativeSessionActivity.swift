@@ -5,6 +5,7 @@ import Foundation
 @available(macOS 27.3, *)
 struct NotchSessionAttributes: ActivityAttributes {
     let companion: String?
+    let navigationToken: UUID?
     struct ContentState: Codable, Hashable {
         var working: Int
         var attention: Int
@@ -39,7 +40,7 @@ final class NativeSessionBackend: SessionLiveBackend {
         let show = defaults.object(forKey: "showCompanion") as? Bool ?? true
         let style = CompanionStyle(rawValue: defaults.string(forKey: "companionStyle") ?? "") ?? .robot
         do {
-            let session = try Session.request(attributes: .init(companion: show ? style.rawValue : nil),
+            let session = try Session.request(attributes: .init(companion: show ? style.rawValue : nil, navigationToken: UUID()),
                                               content: content(counts), pushType: nil)
             known[session.id] = session
             return session.id
@@ -56,6 +57,9 @@ final class NativeSessionBackend: SessionLiveBackend {
         sessions().filter { $0.activityState != .ended }.map(\.id)
     }
     var visibleActivityIDs: [String] { sessions().map(\.id) }
+    func matchesWidgetNavigation(id: String, token: UUID) -> Bool {
+        sessions().contains { $0.id == id && $0.activityState != .ended && $0.attributes.navigationToken == token }
+    }
     func waitForDismissal(id: String) async {
         // The caller captured an ID from visibleActivityIDs, which retains
         // the real Activity handle in known until the OS says .dismissed.

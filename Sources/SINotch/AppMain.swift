@@ -138,22 +138,29 @@ final class AppModel: ObservableObject {
     enum LivePanelPhase: Equatable { case hidden, open, closing }
     @Published private(set) var livePanelPhase: LivePanelPhase = .hidden
     private var livePanelPointerEntered = false
+    private var livePanelHasFullscreenAdmission = false
+    var livePanelAdmittedInFullscreen: Bool {
+        livePanelHasFullscreenAdmission && sessionPresentation.mode == .liveActivity && livePanelPhase != .hidden
+    }
     var canExpandNotch: Bool {
-        presentationPolicy?.isFullScreen != true &&
+        (presentationPolicy?.isFullScreen != true || livePanelAdmittedInFullscreen) &&
             (sessionPresentation.allowsNotch || (sessionPresentation.mode == .liveActivity && livePanelPhase == .open))
     }
     var canDrawPanel: Bool {
-        presentationPolicy?.isFullScreen != true &&
+        (presentationPolicy?.isFullScreen != true || livePanelAdmittedInFullscreen) &&
             (sessionPresentation.allowsNotch || (sessionPresentation.mode == .liveActivity && livePanelPhase != .hidden))
     }
     @discardableResult
-    func admitLivePanel() -> Bool {
-        guard sessionPresentation.mode == .liveActivity, presentationPolicy?.isFullScreen != true else { return false }
+    func admitLivePanel(explicitFullscreenCard: Bool = false) -> Bool {
+        guard sessionPresentation.mode == .liveActivity,
+              explicitFullscreenCard || presentationPolicy?.isFullScreen != true else { return false }
         if livePanelPhase != .open { livePanelPointerEntered = false }
+        livePanelHasFullscreenAdmission = explicitFullscreenCard
         livePanelPhase = .open
         return true
     }
     func releaseLivePanel() {
+        livePanelHasFullscreenAdmission = false
         livePanelPointerEntered = false
         if livePanelPhase != .hidden { livePanelPhase = .hidden }
     }
@@ -295,7 +302,8 @@ final class AppModel: ObservableObject {
     var presentationState: IslandPresentationState {
         IslandPresentationState(hasSessions: !sessions.isEmpty, hasWorkingSessions: workingCount > 0,
             hasPendingRequest: !pending.isEmpty || !codexInteractions.isEmpty, pointerInside: pointerInside,
-            isExpanded: expanded, keepOpen: defaults.bool(forKey: "keepOpen"))
+            isExpanded: expanded, keepOpen: defaults.bool(forKey: "keepOpen"),
+            admitsNativeFullscreenSessions: livePanelAdmittedInFullscreen)
     }
     var showHover: Bool { defaults.object(forKey: "hoverExpand") as? Bool ?? true }
     var quiet: Bool { defaults.bool(forKey: "quiet") }
@@ -1099,6 +1107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var transientCloseWatchdog: Task<Void, Never>?
     private var widgetHandoff: Task<Void, Never>?
     private var widgetHandoffDeadline: Task<Void, Never>?
+    private var widgetFullscreenDisplayID: String?
     private var startupReopenDeadline: Task<Void, Never>?
     private let liveLifecycleLog = Logger(subsystem: "io.github.eugeneb1ack.si-notch", category: "LiveActivityLifecycle")
     private let liveHandoffLog = Logger(subsystem: "io.github.eugeneb1ack.si-notch", category: "LiveActivityHandoff")
@@ -1130,7 +1139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel = IslandPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
         panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        panel.collectionBehavior = Self.sessionsPanelBehavior(inFullscreen: false)
         panel.isMovable = false; panel.hidesOnDeactivate = false
         panel.delegate = self
         panel.animationBehavior = .none
@@ -1238,13 +1247,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return self.model.handlePanelKey(event.keyCode, characters: event.charactersIgnoringModifiers) ? nil : event
         }
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in
+            self?.invalidateWidgetFullscreenAccess()
             self?.fullScreenSpaceProbe.reset()
             self?.layout(allowAnimation: false)
             self?.model.presentationPolicy?.refresh()
         } })
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.layout(allowAnimation: false) }
+                Task { @MainActor in
+                    if name == NSWorkspace.activeSpaceDidChangeNotification { self?.invalidateWidgetFullscreenAccess() }
+                    self?.layout(allowAnimation: false)
+                }
             })
         }
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1313,8 +1326,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard urls.contains(where: Self.acceptsSessionsURL) else { return }
-        routeWidgetSessions()
+        if model.sessionPresentation.mode == .liveActivity,
+           urls.compactMap(LiveSessionsLink.token(from:)).contains(where: { model.systemActivity?.acceptsWidgetNavigation($0) == true }) {
+            // An Activity can open this temporary fullscreen panel only with
+            // its own live card link; the legacy app URL remains desktop-only.
+            routeWidgetSessions(allowFullscreenCard: true)
+        } else if urls.contains(where: Self.acceptsSessionsURL) {
+            routeWidgetSessions()
+        }
     }
 
     #if SI_NATIVE_LIVE_ACTIVITY
@@ -1327,9 +1346,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     #endif
 
-    private func routeWidgetSessions() {
+    private func routeWidgetSessions(allowFullscreenCard: Bool = false) {
         guard model.presentationPolicy != nil else { deferredSessionsLink = true; return }
-        openActivitySessions(activateFromWidget: true)
+        openActivitySessions(activateFromWidget: true, allowFullscreenCard: allowFullscreenCard)
     }
 
     private var sessionActivityIsForeground: Bool {
@@ -1342,7 +1361,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationDidBecomeActive(_ notification: Notification) { reconcileSessionActivity() }
     func applicationDidResignActive(_ notification: Notification) { reconcileSessionActivity() }
-    private func openActivitySessions(activateFromWidget: Bool = false) {
+    private func openActivitySessions(activateFromWidget: Bool = false, allowFullscreenCard: Bool = false) {
+        guard widgetHandoff == nil else { return }
         // LaunchServices can activate the host and bring its last Settings
         // window forward before it delivers the widget URL. An Open Sessions
         // action owns only the session panel, even if fullscreen blocks it.
@@ -1350,15 +1370,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             settingsWindow.close()
         }
         model.presentationPolicy?.refresh()
-        guard model.presentationPolicy?.isFullScreen != true else { return }
+        let cardScreen = allowFullscreenCard ? clickedNativeFullscreenScreen() : nil
+        guard cardScreen != nil || !blocksOrdinarySessionsInFullscreen else { return }
         if model.sessionPresentation.mode != .liveActivity {
             model.revealLiveSessions()
             return
         }
-        // This is a user's explicit widget navigation, not a background event.
-        // Cooperatively focus the existing panel; never raise Settings or use
-        // ignoringOtherApps. Only the OS controls its Live Activity popover.
-        if activateFromWidget && !NSApp.isActive { NSApp.activate() }
+        // Desktop navigation may focus the app as before. A fullscreen card
+        // only orders a nonactivating panel on the already-active Space.
+        if activateFromWidget && cardScreen == nil && !NSApp.isActive { NSApp.activate() }
         if activateFromWidget {
             if model.livePanelPhase == .open && model.systemActivity?.isSystemSurfaceClear == true {
                 if model.tab != .sessions { model.revealLiveSessions() }
@@ -1367,6 +1387,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // A currently open panel may have been reached through the
             // shortcut rather than following a native card.
             if model.livePanelPhase != .hidden { dismissTransientLivePanel(restoreNative: false) }
+            widgetFullscreenDisplayID = cardScreen.map(screenID(_:))
+            model.presentationPolicy?.refresh()
             beginWidgetHandoff()
             return
         }
@@ -1375,7 +1397,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func beginWidgetHandoff() {
-        guard widgetHandoff == nil, let priorIDs = model.sessionPresentation.prepareWidgetNavigation() else { return }
+        guard widgetHandoff == nil else { return }
+        guard let priorIDs = model.sessionPresentation.prepareWidgetNavigation() else {
+            widgetFullscreenDisplayID = nil
+            return
+        }
         liveHandoffLog.info("Waiting for ActivityKit dismissal before showing Sessions")
         widgetHandoff = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1383,7 +1409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard !Task.isCancelled else { return }
             self.model.presentationPolicy?.refresh()
             guard !Task.isCancelled, ready, self.model.sessionPresentation.mode == .liveActivity,
-                  self.model.presentationPolicy?.isFullScreen != true else {
+                  self.widgetFullscreenDisplayID != nil ? self.widgetFullscreenSpaceStillActive : !self.blocksOrdinarySessionsInFullscreen else {
                 self.cancelWidgetHandoff()
                 return
             }
@@ -1391,7 +1417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.widgetHandoffDeadline?.cancel()
             self.widgetHandoffDeadline = nil
             self.model.revealLiveSessions()
-            self.openTransientLivePanel(activateFromWidget: true)
+            self.openTransientLivePanel(activateFromWidget: true, explicitFullscreenCard: self.widgetFullscreenDisplayID != nil)
         }
         widgetHandoffDeadline = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2))
@@ -1408,15 +1434,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         handoff.cancel()
         widgetHandoffDeadline?.cancel()
         widgetHandoffDeadline = nil
+        widgetFullscreenDisplayID = nil
         model.sessionPresentation.endSessionsPanel()
         if restoreNative { reconcileSessionActivity() }
     }
 
-    private func openTransientLivePanel(activateFromWidget: Bool = false) {
-        guard widgetHandoff == nil, model.presentationPolicy?.isFullScreen != true,
-              model.sessionPresentation.beginSessionsPanel() else { return }
+    private func openTransientLivePanel(activateFromWidget: Bool = false, explicitFullscreenCard: Bool = false) {
+        guard widgetHandoff == nil,
+              explicitFullscreenCard ? widgetFullscreenSpaceStillActive : !blocksOrdinarySessionsInFullscreen,
+              model.sessionPresentation.beginSessionsPanel() else {
+            if explicitFullscreenCard {
+                widgetFullscreenDisplayID = nil
+                model.sessionPresentation.endSessionsPanel()
+                reconcileSessionActivity()
+            }
+            return
+        }
         let prior = model.livePanelPhase
-        guard model.admitLivePanel() else { model.sessionPresentation.endSessionsPanel(); return }
+        guard model.admitLivePanel(explicitFullscreenCard: explicitFullscreenCard) else {
+            widgetFullscreenDisplayID = nil
+            model.sessionPresentation.endSessionsPanel()
+            reconcileSessionActivity()
+            return
+        }
+        panel.collectionBehavior = Self.sessionsPanelBehavior(inFullscreen: explicitFullscreenCard)
         liveHandoffLog.info("Opening the existing Sessions panel")
         transientCloseWatchdog?.cancel()
         transientCloseWatchdog = nil
@@ -1429,7 +1470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         model.presentationPolicy?.noteActivity()
         model.setExpanded(true)
-        if activateFromWidget && model.canExpandNotch {
+        if activateFromWidget && !explicitFullscreenCard && model.canExpandNotch {
             panel.makeKeyAndOrderFront(nil)
         } else {
             model.focusPanel?()
@@ -1483,7 +1524,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.setExpanded(false, origin: .automatic)
         model.hover(false)
         panel.orderOut(nil)
+        panel.collectionBehavior = Self.sessionsPanelBehavior(inFullscreen: false)
         panel.alphaValue = 1
+        widgetFullscreenDisplayID = nil
     }
     private func finishLivePanelCollapse() {
         if model.livePanelPhase == .closing { dismissTransientLivePanel() }
@@ -1515,7 +1558,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else { space = .unknown }
         return FullScreenDetector.coveringWindowLevel(on: screen, space: space)
     }
+    private var blocksOrdinarySessionsInFullscreen: Bool {
+        if model.presentationPolicy?.isFullScreen == true { return true }
+        guard model.sessionPresentation.mode == .liveActivity else { return false }
+        if let cursorScreen, fullScreenSpaceProbe.read(on: cursorScreen) == .fullScreen { return true }
+        return !model.defaults.bool(forKey: "hideInFullScreen") &&
+            (selectedScreen().map(isConfirmedNativeFullscreen(on:)) ?? false)
+    }
+
+    private func isConfirmedNativeFullscreen(on screen: NSScreen) -> Bool {
+        let displays = NSScreen.screens
+        return (displays.count == 1 || NSScreen.screensHaveSeparateSpaces) &&
+            fullScreenSpaceProbe.read(on: screen) == .fullScreen
+    }
+
+    private var cursorScreen: NSScreen? {
+        let location = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { $0.frame.contains(location) })
+    }
+
+    private func clickedNativeFullscreenScreen() -> NSScreen? {
+        guard let screen = cursorScreen, isConfirmedNativeFullscreen(on: screen) else { return nil }
+        return screen
+    }
+
+    private var widgetFullscreenSpaceStillActive: Bool {
+        guard widgetFullscreenDisplayID != nil, let screen = selectedScreen() else { return false }
+        return isConfirmedNativeFullscreen(on: screen)
+    }
+
+    private func invalidateWidgetFullscreenAccess() {
+        guard widgetFullscreenDisplayID != nil else { return }
+        cancelWidgetHandoff()
+        dismissTransientLivePanel()
+        widgetFullscreenDisplayID = nil
+    }
+
+    static func sessionsPanelBehavior(inFullscreen fullscreen: Bool) -> NSWindow.CollectionBehavior {
+        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        if fullscreen { behavior.insert(.canJoinAllApplications) }
+        return behavior
+    }
+
     func selectedScreen() -> NSScreen? {
+        if let scopedDisplay = widgetFullscreenDisplayID {
+            return NSScreen.screens.first(where: { screenID($0) == scopedDisplay })
+        }
         let preferred = model.defaults.string(forKey: "screenID")
         if let preferred, let screen = NSScreen.screens.first(where: { screenID($0) == preferred }) { return screen }
         if model.defaults.bool(forKey: "followFocus"), let screen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }) { return screen }
@@ -1632,7 +1720,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func fullScreenChanged(_ active: Bool) {
         // Entering a fullscreen Space must also dismiss an already-open panel.
         // A pointer parked at the camera must not wake a hidden overlay.
-        if active {
+        if widgetFullscreenDisplayID != nil && (widgetHandoff != nil || model.livePanelAdmittedInFullscreen) {
+            invalidateWidgetFullscreenAccess()
+        } else if active {
             cancelWidgetHandoff()
             dismissTransientLivePanel()
         }
@@ -1698,7 +1788,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func toggleIsland() {
         model.presentationPolicy?.refresh()
-        guard model.presentationPolicy?.isFullScreen != true else { return }
+        guard !blocksOrdinarySessionsInFullscreen else { return }
         if model.sessionPresentation.mode == .liveActivity {
             if model.livePanelPhase == .open { model.setExpanded(false) }
             else { openTransientLivePanel() }

@@ -18,6 +18,7 @@ private final class ActivityRecorder: SessionLiveBackend {
     var lingeringVisibility: [String] = []
     var dismissalWaiter: CheckedContinuation<Void, Never>?
     var whenStarting: (() -> Void)?
+    var navigationTokens: [String: UUID] = [:]
     var visibleActivityIDs: [String] { ids + lingeringVisibility }
     func start(_ counts: LiveSessionCounts) throws -> String {
         whenStarting?()
@@ -47,6 +48,9 @@ private final class ActivityRecorder: SessionLiveBackend {
         lingeringVisibility.removeAll { $0 == id }
         dismissalWaiter?.resume()
         dismissalWaiter = nil
+    }
+    func matchesWidgetNavigation(id: String, token: UUID) -> Bool {
+        ids.contains(id) && navigationTokens[id] == token
     }
     func currentIDs() -> [String] { ids }
 }
@@ -96,6 +100,47 @@ final class SessionLiveControllerTests: XCTestCase {
         XCTAssertFalse(driver.running); XCTAssertFalse(driver.startFailed)
         XCTAssertEqual(backend.calls.filter { $0.hasPrefix("start") }.count, 1)
     }
+    func testCardInvitationBelongsToTheCurrentlyRegisteredActivity() async {
+        let backend = ActivityRecorder(), driver = SessionLiveController(backend: backend)
+        let previous = UUID(), current = UUID()
+        backend.navigationTokens = ["1": previous, "2": current]
+        driver.start(work)
+        XCTAssertTrue(driver.acceptsWidgetNavigation(previous))
+        XCTAssertFalse(driver.acceptsWidgetNavigation(current))
+        driver.stop()
+        XCTAssertFalse(driver.acceptsWidgetNavigation(previous), "Replayed clicks cannot reopen the panel")
+        await driver.waitForWrites()
+        driver.start(idle)
+        XCTAssertTrue(driver.acceptsWidgetNavigation(current))
+        XCTAssertFalse(driver.acceptsWidgetNavigation(previous))
+        backend.ids = []
+        XCTAssertFalse(driver.acceptsWidgetNavigation(current), "A macOS dismissal invalidates the link immediately")
+    }
+
+    func testCardInvitationParsingRejectsOrdinaryRouteQueryFragmentAndForeignHost() throws {
+        let token = UUID()
+        let url = LiveSessionsLink.url(token: token)
+        XCTAssertEqual(LiveSessionsLink.token(from: url), token)
+        for invalid in ["si-notch://sessions", "si-notch://sessions/", url.absoluteString + "?extra=x",
+                        url.absoluteString + "#fragment", url.absoluteString + "/",
+                        "si-notch://work/" + token.uuidString.lowercased()] {
+            XCTAssertNil(LiveSessionsLink.token(from: try XCTUnwrap(URL(string: invalid))))
+        }
+    }
+
+    #if SI_NATIVE_LIVE_ACTIVITY
+    func testLegacyAttributesCanDecodeWithNoCardInvitation() throws {
+        guard #available(macOS 27.3, *) else { throw XCTSkip("Requires ActivityKit on macOS") }
+        let legacy = Data(#"{"companion":"cat"}"#.utf8)
+        let decoded = try JSONDecoder().decode(NotchSessionAttributes.self, from: legacy)
+        XCTAssertEqual(decoded.companion, "cat")
+        XCTAssertNil(decoded.navigationToken)
+        let current = NotchSessionAttributes(companion: "cat", navigationToken: UUID())
+        XCTAssertEqual(try JSONDecoder().decode(NotchSessionAttributes.self,
+            from: JSONEncoder().encode(current)).navigationToken, current.navigationToken)
+    }
+    #endif
+
     func testAllCompanionAssetsUseTheOriginalRasterAtBothScreenScales() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -197,6 +242,50 @@ final class SessionPresentationTests: XCTestCase {
         policy.refresh()
         XCTAssertTrue(model.admitLivePanel())
         XCTAssertTrue(model.canDrawPanel)
+    }
+
+    func testFullscreenAdmissionIsExplicitTransientAndCannotBecomeAmbient() {
+        _ = NSApplication.shared
+        let (defaults, _, driver, _) = context()
+        let model = AppModel(defaults: defaults)
+        model.attachSystemActivity(driver)
+        model.sessionPresentation.select(.liveActivity)
+        var decisions: [Bool] = []
+        let policy = PresentationPolicy(defaults: defaults, state: { model.presentationState },
+            panel: { nil }, onVisibilityChange: { decisions.append($0) }, onAutoDismiss: {}, fullScreen: { true })
+        model.presentationPolicy = policy
+        defaults.set(true, forKey: "showOnlyWithSessions")
+        policy.start()
+        defer { policy.stop(); model.presentationPolicy = nil }
+
+        XCTAssertFalse(model.admitLivePanel())
+        model.reveal()
+        model.setExpanded(true, origin: .hover)
+        XCTAssertFalse(model.expanded)
+        XCTAssertEqual(policy.currentDecision?.hiddenReason, .fullScreen)
+
+        XCTAssertTrue(model.admitLivePanel(explicitFullscreenCard: true))
+        model.setExpanded(true, origin: .automatic)
+        XCTAssertFalse(model.expanded)
+        model.setExpanded(true)
+        XCTAssertTrue(model.expanded)
+        XCTAssertTrue(model.livePanelAdmittedInFullscreen)
+        XCTAssertTrue(policy.isFullScreen, "Do not override physical fullscreen state")
+        XCTAssertTrue(policy.currentDecision?.isVisible == true)
+        XCTAssertFalse(policy.canAutomaticallyReveal(for: nil))
+        XCTAssertTrue(AppDelegate.sessionsPanelBehavior(inFullscreen: true).contains(.canJoinAllApplications))
+        XCTAssertFalse(AppDelegate.sessionsPanelBehavior(inFullscreen: false).contains(.canJoinAllApplications))
+
+        XCTAssertTrue(model.handlePanelKey(53, characters: nil))
+        XCTAssertEqual(model.livePanelPhase, .closing)
+        XCTAssertTrue(model.canDrawPanel, "Allow only the existing close animation")
+        XCTAssertFalse(model.canExpandNotch)
+        model.releaseLivePanel()
+        policy.refresh()
+        XCTAssertFalse(model.livePanelAdmittedInFullscreen)
+        XCTAssertFalse(model.canDrawPanel)
+        XCTAssertEqual(policy.currentDecision?.hiddenReason, .fullScreen)
+        XCTAssertEqual(decisions, [false, true, false])
     }
 
     func testDefaultsToNotchAndOldBuildDoesNotOverwriteTheStoredChoice() {

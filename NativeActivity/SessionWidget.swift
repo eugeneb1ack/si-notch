@@ -9,11 +9,12 @@ struct SessionWidgets: WidgetBundle {
 
 private struct SessionWidget: Widget {
     private func view(_ context: ActivityViewContext<NotchSessionAttributes>, _ style: SessionStatusView.Style) -> some View {
-        SessionStatusView(summary: context.state.summary, companion: context.attributes.companion, style: style)
+        SessionStatusView(summary: context.state.summary, companion: context.attributes.companion, style: style,
+                          navigationURL: LiveSessionsLink.url(token: context.attributes.navigationToken))
     }
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NotchSessionAttributes.self) { context in
-            view(context, .expanded).widgetURL(SessionStatusView.sessionsURL)
+            view(context, .expanded).widgetURL(LiveSessionsLink.url(token: context.attributes.navigationToken))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.center) { view(context, .expanded) }

@@ -28,11 +28,12 @@ public struct IslandPresentationState: Equatable, Sendable {
     public var keepOpen: Bool
     public var isSettingsVisible: Bool
     public var isNativeFullScreen: Bool
+    public var admitsNativeFullscreenSessions: Bool
 
     public init(hasSessions: Bool = false, hasWorkingSessions: Bool = false, hasPendingRequest: Bool = false,
                 pointerInside: Bool = false, isExpanded: Bool = false,
                 keepOpen: Bool = false, isSettingsVisible: Bool = false,
-                isNativeFullScreen: Bool = false) {
+                isNativeFullScreen: Bool = false, admitsNativeFullscreenSessions: Bool = false) {
         self.hasSessions = hasSessions
         self.hasWorkingSessions = hasWorkingSessions
         self.hasPendingRequest = hasPendingRequest
@@ -41,6 +42,7 @@ public struct IslandPresentationState: Equatable, Sendable {
         self.keepOpen = keepOpen
         self.isSettingsVisible = isSettingsVisible
         self.isNativeFullScreen = isNativeFullScreen
+        self.admitsNativeFullscreenSessions = admitsNativeFullscreenSessions
     }
 }
 
@@ -97,9 +99,11 @@ public struct IslandPresentationPolicy: Sendable {
         wasProtectedFromIdle = protectedFromIdle
         let deadline = options.hideWhenIdle ? lastActivity + Self.idleDelay : nil
         let reason: IslandHiddenReason?
-        if options.hideInFullScreen && state.isNativeFullScreen {
-            // Fullscreen suppression wins over Settings (which can remain
-            // open in another Space), activity, and any expansion origin.
+        if state.admitsNativeFullscreenSessions {
+            // The active card explicitly asked for this temporary panel, even
+            // when no sessions exist. The host owns and revokes its scope.
+            reason = nil
+        } else if options.hideInFullScreen && state.isNativeFullScreen {
             reason = .fullScreen
         }
         else if options.showOnlyWithSessions && !state.hasSessions && !state.hasPendingRequest &&
@@ -122,14 +126,14 @@ public struct IslandPresentationPolicy: Sendable {
 
     public func shouldDismissForOutsideClick(options: IslandPresentationOptions,
                                             state: IslandPresentationState) -> Bool {
-        if options.hideInFullScreen && state.isNativeFullScreen { return state.isExpanded }
+        if options.hideInFullScreen && state.isNativeFullScreen && !state.admitsNativeFullscreenSessions { return state.isExpanded }
         return options.dismissAutoRevealOnOutsideClick && expansionOrigin == .automatic &&
             state.isExpanded && !state.hasPendingRequest && !state.keepOpen
     }
 
     public func canCollapseOnMouseLeave(options: IslandPresentationOptions,
                                        state: IslandPresentationState) -> Bool {
-        if options.hideInFullScreen && state.isNativeFullScreen { return state.isExpanded && !state.pointerInside }
+        if options.hideInFullScreen && state.isNativeFullScreen && !state.admitsNativeFullscreenSessions { return state.isExpanded && !state.pointerInside }
         return options.collapseOnMouseLeave && state.isExpanded && !state.pointerInside &&
             !state.hasPendingRequest && !state.keepOpen
     }
