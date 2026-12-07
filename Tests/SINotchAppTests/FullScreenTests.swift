@@ -21,9 +21,42 @@ final class FullScreenTests: XCTestCase {
     }
 
     private func level(_ windows: [FullScreenDetector.Window], on screen: CGRect, workArea: CGRect,
-                       options: NSApplication.PresentationOptions = []) -> Int? {
+                       options: NSApplication.PresentationOptions = [],
+                       space: FullScreenDetector.SpaceEvidence = .unknown) -> Int? {
         FullScreenDetector.coveringWindowLevel(windows: windows, frontmostPID: 10, display: screen,
-                                              workArea: workArea, topInset: screen == laptop ? 32 : 0, options: options)
+                                              workArea: workArea, topInset: screen == laptop ? 32 : 0,
+                                              options: options, space: space)
+    }
+
+    func testSpaceProbeRequiresTheAuxiliaryControlToBeOnTheActiveSpace() {
+        XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: true, auxiliary: true), .desktop)
+        XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: false, auxiliary: true), .fullScreen)
+        XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: false, auxiliary: false), .unknown)
+        XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: true, auxiliary: false), .unknown)
+    }
+
+    func testAppKitNativeFullscreenAndDesktopFillCanHaveIdenticalGeometryAndFlags() {
+        let fill = topTrimmed(laptop, by: 33)
+        let sameWindowList = [menu(laptop), window(fill)]
+        XCTAssertNil(level(sameWindowList, on: laptop, workArea: fill))
+        XCTAssertEqual(level(sameWindowList, on: laptop, workArea: fill, space: .fullScreenOnDisplay), 0)
+    }
+
+    func testDisplayLocalSpaceEvidenceSurvivesActivationOfOtherScreen() {
+        let fill = topTrimmed(laptop, by: 33)
+        let bothScreens = [menu(laptop), window(fill, pid: 20), menu(external), window(external)]
+        XCTAssertEqual(level(bothScreens, on: laptop, workArea: fill, space: .fullScreenOnDisplay), 0)
+        XCTAssertNil(level(bothScreens, on: external, workArea: external),
+                     "Only the display whose probe detected fullscreen should hide")
+        XCTAssertEqual(FullScreenDetector.coveringWindowLevel(windows: [], frontmostPID: nil,
+                       display: laptop, workArea: fill, topInset: 32, options: [], space: .fullScreenOnDisplay), 0)
+    }
+
+    func testSharedSpaceUsesWindowGeometryToScopeItsSignal() {
+        let fill = topTrimmed(laptop, by: 33)
+        let windows = [menu(laptop), menu(external), window(external), window(fill)]
+        XCTAssertEqual(level(windows, on: external, workArea: external, space: .sharedFullScreenSpace), 0)
+        XCTAssertNil(level(windows, on: laptop, workArea: fill, space: .sharedFullScreenSpace))
     }
 
     func testFillBelowNotchWithAutoHidingDockDoesNotHideIsland() {

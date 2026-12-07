@@ -14,10 +14,13 @@ enum FullScreenDetector {
         coveringWindowLevel(on: screen) != nil
     }
 
-    static func coveringWindowLevel(on screen: NSScreen?) -> Int? {
-        guard let screen, let primary = NSScreen.screens.first,
+    enum SpaceEvidence: Equatable { case unknown, fullScreenOnDisplay, sharedFullScreenSpace }
+
+    static func coveringWindowLevel(on screen: NSScreen?, space: SpaceEvidence = .unknown) -> Int? {
+        guard let screen else { return nil }
+        guard let primary = NSScreen.screens.first,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] else { return nil }
+                as? [[String: Any]] else { return space == .fullScreenOnDisplay ? 0 : nil }
         func quartz(_ rect: CGRect) -> CGRect {
             CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
@@ -31,14 +34,19 @@ enum FullScreenDetector {
         }
         return coveringWindowLevel(windows: windows, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
                                    display: quartz(screen.frame), workArea: quartz(screen.visibleFrame),
-                                   topInset: screen.safeAreaInsets.top, options: NSApp.currentSystemPresentationOptions)
+                                   topInset: screen.safeAreaInsets.top, options: NSApp.currentSystemPresentationOptions, space: space)
     }
 
     /// Quartz returns windows front to back. A global presentation flag belongs
     /// to the active application, not to every screen with a display-sized window.
     static func coveringWindowLevel(windows: [Window], frontmostPID: pid_t?, display: CGRect, workArea: CGRect,
-                                    topInset: CGFloat, options: NSApplication.PresentationOptions) -> Int? {
-        guard let frontmostPID else { return nil }
+                                    topInset: CGFloat, options: NSApplication.PresentationOptions,
+                                    space: SpaceEvidence = .unknown) -> Int? {
+        // A display-local Space reading is stronger than global presentation
+        // flags, which some native fullscreen apps never set (or briefly unset).
+        let ownsFullScreenSpace = space == .fullScreenOnDisplay
+        let nativeLevel: Int? = ownsFullScreenSpace ? 0 : nil
+        guard let frontmostPID else { return nativeLevel }
         let front = windows.filter { $0.pid == frontmostPID && $0.alpha > 0.9 }
         let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
         let menuOnDisplay = windows.contains { w in
@@ -52,7 +60,8 @@ enum FullScreenDetector {
             !options.intersection([.hideDock, .autoHideDock]).isEmpty
         let activeWindow = front.first { $0.level == 0 }
         let onActiveDisplay = activeWindow.map { display.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) } ?? false
-        let confirmed = onActiveDisplay && (options.contains(.fullScreen) || immersive)
+        let confirmed = ownsFullScreenSpace ||
+            (onActiveDisplay && (space == .sharedFullScreenSpace || options.contains(.fullScreen) || immersive))
 
         // With positive system evidence, a fullscreen surface can begin below a
         // physical camera; briefly revealing the menu must not reclassify the Space.
@@ -69,8 +78,8 @@ enum FullScreenDetector {
         // touching the top reveal region, not an unrelated bottom control strip.
         let elevated = candidates.filter { $0.level > 0 }
         guard coversDisplay(candidates.map(\.rect), display: display, topInset: confirmed ? topInset : 0) ||
-                coversDisplay(elevated.map(\.rect), display: display, topInset: topInset) else { return nil }
-        return candidates.filter { $0.rect.minY <= display.minY + topInset + 2 }.map(\.level).max()
+                coversDisplay(elevated.map(\.rect), display: display, topInset: topInset) else { return nativeLevel }
+        return candidates.filter { $0.rect.minY <= display.minY + topInset + 2 }.map(\.level).max() ?? nativeLevel
     }
 
     private static func coversWidth(_ window: CGRect, display: CGRect) -> Bool {

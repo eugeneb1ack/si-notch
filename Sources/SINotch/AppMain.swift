@@ -1020,6 +1020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var panelKeyMonitor: Any?
     var observers: [NSObjectProtocol] = []
     private var frameAnimation: IslandWindowAnimator?
+    private let fullScreenSpaceProbe = FullscreenSpaceProbe()
     // Populated only by the development QA exporter; no production logging.
     var onAnimationFrame: ((IslandWindowAnimator.FrameTiming) -> Void)?
     private var targetPanelFrame: NSRect?
@@ -1098,7 +1099,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }, panel: { [weak self] in self?.panel },
             onVisibilityChange: { [weak self] in self?.applyIslandVisibility($0) },
             onAutoDismiss: { [weak model] in model?.setExpanded(false, origin: .automatic) },
-            fullScreen: { [weak self] in FullScreenDetector.isFullScreen(on: self?.selectedScreen()) },
+            fullScreen: { [weak self] in self?.fullScreenWindowLevel() != nil },
             onFullScreenChange: { [weak self] in self?.fullScreenChanged($0) })
         model.presentationPolicy?.start()
         model.start()
@@ -1110,7 +1111,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                   event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
             return self.model.handlePanelKey(event.keyCode, characters: event.charactersIgnoringModifiers) ? nil : event
         }
-        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.layout(allowAnimation: false) } })
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in
+            self?.fullScreenSpaceProbe.reset()
+            self?.layout(allowAnimation: false)
+            self?.model.presentationPolicy?.refresh()
+        } })
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.layout(allowAnimation: false) }
@@ -1120,6 +1125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Task { @MainActor in self?.layout(allowAnimation: false) }
         })
         observers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in
+            if self?.model.defaults.bool(forKey: "hideInFullScreen") == false { self?.fullScreenSpaceProbe.reset() }
             self?.model.reconcileFilters(); self?.model.refreshCodexObserver(); self?.layout(); self?.rebuildMenu(); self?.installMainMenu(); self?.installShortcut()
             self?.settingsWindow?.title = L10n.tr("si-notch · Настройки")
         } })
@@ -1129,7 +1135,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.openIntegrations?()
         }
     }
-    func applicationWillTerminate(_ notification: Notification) { frameAnimation?.stop(); model.presentationPolicy?.stop(); model.shutdown(); if let panelKeyMonitor { NSEvent.removeMonitor(panelKeyMonitor) }; if let hotKey { UnregisterEventHotKey(hotKey) }; if let eventHandler { RemoveEventHandler(eventHandler) } }
+    func applicationWillTerminate(_ notification: Notification) { frameAnimation?.stop(); model.presentationPolicy?.stop(); fullScreenSpaceProbe.reset(); model.shutdown(); if let panelKeyMonitor { NSEvent.removeMonitor(panelKeyMonitor) }; if let hotKey { UnregisterEventHotKey(hotKey) }; if let eventHandler { RemoveEventHandler(eventHandler) } }
+    private func fullScreenWindowLevel() -> Int? {
+        guard let screen = selectedScreen() else { return nil }
+        let space: FullScreenDetector.SpaceEvidence
+        if fullScreenSpaceProbe.read(on: screen) == .fullScreen {
+            space = NSScreen.screens.count == 1 || NSScreen.screensHaveSeparateSpaces
+                ? .fullScreenOnDisplay : .sharedFullScreenSpace
+        } else { space = .unknown }
+        return FullScreenDetector.coveringWindowLevel(on: screen, space: space)
+    }
     func selectedScreen() -> NSScreen? {
         let preferred = model.defaults.string(forKey: "screenID")
         if let preferred, let screen = NSScreen.screens.first(where: { screenID($0) == preferred }) { return screen }
@@ -1214,7 +1229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if visible {
             let reveal = !panel.isVisible && model.presentationPolicy?.isFullScreen == true && model.expanded
             if model.presentationPolicy?.isFullScreen == true && model.expanded {
-                let playerLevel = FullScreenDetector.coveringWindowLevel(on: selectedScreen()) ?? 0
+                let playerLevel = fullScreenWindowLevel() ?? 0
                 panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.statusBar.rawValue,
                     min(Int(CGShieldingWindowLevel()) + 1, playerLevel + 1)))
             }
