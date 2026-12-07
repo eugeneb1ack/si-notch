@@ -94,6 +94,22 @@ final class CronCatalogTests: XCTestCase {
         XCTAssertEqual(catalog.populatedSections.count, 2, "A UI filter must not delete source records")
     }
 
+    @MainActor func testCompletelyTruncatedSourcesRemainVisibleAsIncompleteAcrossFilters() async {
+        let catalog = CronCatalog()
+        await catalog.refresh([.init(connection: nil, connected: true)]) { _ in
+            .init(version: 1, groups: [
+                .init(provider: "codex", profile: "", status: "ok", more: true, rows: []),
+                .init(provider: "hermes", profile: "default", status: "ok", more: true, rows: [])
+            ])
+        }
+        for filter in ScheduleFilter.allCases {
+            catalog.filter = filter
+            XCTAssertTrue(catalog.filteredSections.isEmpty)
+            XCTAssertEqual(catalog.truncatedHosts, [L10n.tr("crons.local")])
+            XCTAssertTrue(catalog.unavailableHosts.isEmpty)
+        }
+    }
+
     func testSavedSSHReaderCanFallBackWithoutHermesAndRejectsUnsafeHost() throws {
         let args = try RemoteHermesSetupClient.arguments(host: "demo", pythonPath: "~/missing/venv/bin/python", source: "print(1)", standalone: true)
         XCTAssertTrue(args.contains("StrictHostKeyChecking=yes"))

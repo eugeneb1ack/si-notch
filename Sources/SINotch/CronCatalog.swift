@@ -113,6 +113,11 @@ final class CronCatalog: ObservableObject {
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
+    var truncatedHosts: [String] {
+        Array(Set(sections.lazy.filter(\.more).map(\.host)))
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
     func refreshDelay(at date: Date = Date()) -> UInt64 {
         let now = date.timeIntervalSince1970
         let observableRun = populatedSections.contains { section in

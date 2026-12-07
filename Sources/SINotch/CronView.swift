@@ -42,6 +42,11 @@ struct CronView: View {
                               systemImage: "exclamationmark.circle")
                             .font(.caption2).foregroundStyle(NotchDesign.secondary)
                     }
+                    if !catalog.truncatedHosts.isEmpty {
+                        Label(L10n.tr("crons.sourcesTruncated", catalog.truncatedHosts.joined(separator: ", ")),
+                              systemImage: "list.bullet.rectangle")
+                            .font(.caption2).foregroundStyle(NotchDesign.secondary)
+                    }
                     if displayedSections.isEmpty && !catalog.updating {
                         Label(emptyTitle,
                               systemImage: "calendar")
@@ -84,6 +89,7 @@ struct CronView: View {
     }
 
     private var emptyTitle: String {
+        if !catalog.truncatedHosts.isEmpty { return L10n.tr("crons.noLoadedJobs") }
         if catalog.filter != .all && !catalog.populatedSections.isEmpty { return L10n.tr("crons.filter.empty") }
         return catalog.unavailableHosts.isEmpty ? L10n.tr("crons.noJobs") : L10n.tr("crons.noVisibleJobs")
     }

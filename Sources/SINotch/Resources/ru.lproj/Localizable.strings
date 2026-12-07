@@ -763,3 +763,6 @@
 "crons.filter.active" = "Активные";
 "crons.filter.completed" = "Завершены";
 "crons.filter.empty" = "В этой категории нет заданий";
+
+"crons.sourcesTruncated" = "Показаны не все задания: %@";
+"crons.noLoadedJobs" = "В загруженной части нет подходящих заданий";

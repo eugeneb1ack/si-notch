@@ -763,3 +763,6 @@
 "crons.filter.active" = "Active";
 "crons.filter.completed" = "Completed";
 "crons.filter.empty" = "No tasks in this category";
+
+"crons.sourcesTruncated" = "Not all tasks are shown: %@";
+"crons.noLoadedJobs" = "No matching tasks in the loaded results";

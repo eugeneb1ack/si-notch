@@ -763,3 +763,6 @@
 "crons.filter.active" = "进行中";
 "crons.filter.completed" = "已完成";
 "crons.filter.empty" = "此分类暂无任务";
+
+"crons.sourcesTruncated" = "部分任务未显示：%@";
+"crons.noLoadedJobs" = "已加载的结果中没有匹配的任务";
