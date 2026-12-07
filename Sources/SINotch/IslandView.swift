@@ -269,8 +269,7 @@ struct IslandView: View {
     }
     private func agentRow(_ agent: AgentConnection) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: ProviderStyle(provider: agent.provider).symbol)
-                .foregroundStyle(ProviderStyle(provider: agent.provider).color).frame(width: 16)
+            ProviderGlyph(provider: agent.provider, size: 16)
             Text(agent.name).fontWeight(.medium).lineLimit(1)
             Spacer()
             Circle().fill(agent.state == .online ? Color.green : Color.gray.opacity(0.5)).frame(width: 5, height: 5)
@@ -321,7 +320,8 @@ struct SessionCard: View {
     var needsAgentResponse: Bool {
         [.waiting, .approval].contains(session.status) && session.lastEventID?.hasPrefix("interaction-submitted:") != true
     }
-    var providerStyle: ProviderStyle { ProviderStyle(provider: session.provider.lowercased() == "codex" && session.isWorkSession == true ? "work" : session.provider) }
+    var displayProvider: String { session.provider.lowercased() == "codex" && session.isWorkSession == true ? "work" : session.provider }
+    var providerStyle: ProviderStyle { ProviderStyle(provider: displayProvider) }
     var content: SessionCardContent {
         SessionCardContent(session: session, displayTitle: model.displayTitle(session),
                            displayMessage: session.lastMessage.map { model.displayMessage(session, $0) }, statusLabel: session.status.label)
@@ -338,9 +338,12 @@ struct SessionCard: View {
                             Text(info.primaryTitle).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(.white.opacity(0.94))
                                 .lineLimit(selected ? 3 : 2).fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 6) {
-                                Label(info.providerName, systemImage: providerStyle.symbol)
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(providerStyle.color).lineLimit(1)
+                                HStack(spacing: 4) {
+                                    ProviderGlyph(provider: displayProvider, size: 12)
+                                    Text(info.providerName).lineLimit(1)
+                                }
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(providerStyle.color)
                                 if showProject, let project = info.projectName, !info.projectIsTitle {
                                     Text("·").foregroundStyle(NotchDesign.muted)
                                     Label(project, systemImage: "folder").lineLimit(1).truncationMode(.middle)

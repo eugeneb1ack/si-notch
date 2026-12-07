@@ -104,7 +104,9 @@ struct CronView: View {
     private func sectionHeader(_ section: ScheduleSection) -> some View {
         HStack(spacing: 8) {
             let style = ProviderStyle(provider: section.provider)
-            glyph(style.symbol, tint: style.color, size: 28)
+            ProviderGlyph(provider: section.provider, size: 20)
+                .frame(width: 30, height: 30)
+                .background(style.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
                 Text(section.agent).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Label(section.host, systemImage: "desktopcomputer")
