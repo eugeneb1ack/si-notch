@@ -33,7 +33,7 @@ Replace `VERSION` with the version in `release.json`. Keep the Ed25519 private k
 
 ## Release retention
 
-The [Release retention workflow](../.github/workflows/release-retention.yml) runs after each stable or beta release is published, including manual publication on GitHub. It keeps three published releases ordered by publication time, reserving one of those slots for the current **Latest** stable release. Older release records and their assets are deleted. Drafts, Git tags and source history are preserved.
+The [Release retention workflow](../.github/workflows/release-retention.yml) runs after each stable release is published, including manual publication on GitHub. It keeps the two newest stable releases by publication time. If GitHub marks an older stable release **Latest**, that release takes one slot and the newest stable release takes the other. Older stable releases and their assets are deleted. Prereleases, drafts, Git tags and source history are preserved.
 
 Cleanup runs sequentially, uses the script from the default branch and rechecks Latest before each deletion. API errors or inconsistent metadata stop the cleanup. A failed cleanup does not roll back the new release; rerun **Actions → Release retention → Run workflow** after resolving the error. The cleanup job uses GitHub’s temporary token with `contents: write`; it needs no additional secret. If publication moves into another workflow using `GITHUB_TOKEN`, explicitly dispatch this workflow afterward because those release events do not trigger another workflow.
 

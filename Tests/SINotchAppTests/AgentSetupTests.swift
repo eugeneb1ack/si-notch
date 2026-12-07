@@ -23,6 +23,7 @@ final class AgentSetupTests: XCTestCase {
     func testHermesSetupCreatesStableDistinctProfileIdentitiesAndPreservesExistingSettings() throws {
         try write(Data("\"\"\"Hermes Agent observer plugin for si-notch\"\"\"".utf8), to: adapters.appendingPathComponent("hermes-si-notch/__init__.py"))
         try write(Data("name: si-notch\n".utf8), to: adapters.appendingPathComponent("hermes-si-notch/plugin.yaml"))
+        try write(Data("Read-only si-notch schedule catalog".utf8), to: adapters.appendingPathComponent("hermes-si-notch/schedule_catalog.py"))
         var ids: Set<String> = []
         for profile in ["a", "b"] {
             let home = root.appendingPathComponent("hermes-" + profile)
@@ -130,10 +131,11 @@ final class AgentSetupTests: XCTestCase {
         try write(Data("export const SINotchPlugin = async () => ({});".utf8), to: adapters.appendingPathComponent("opencode-si-notch.js"))
         try write(Data("\"\"\"Hermes Agent observer plugin for si-notch\"\"\"".utf8), to: adapters.appendingPathComponent("hermes-si-notch/__init__.py"))
         try write(Data("name: si-notch\n".utf8), to: adapters.appendingPathComponent("hermes-si-notch/plugin.yaml"))
+        try write(Data("Read-only si-notch schedule catalog".utf8), to: adapters.appendingPathComponent("hermes-si-notch/schedule_catalog.py"))
         for provider: HarnessKind in [.opencode, .hermes] {
             let installer = setup(provider)
             let preview = try installer.preview()
-            XCTAssertEqual(preview.files.count, provider == .opencode ? 2 : 3)
+            XCTAssertEqual(preview.files.count, provider == .opencode ? 2 : 4)
             XCTAssertTrue(try installer.apply(preview).isEmpty)
             XCTAssertFalse(try installer.preview().canApply)
             let config = try XCTUnwrap(preview.files.first { $0.url.lastPathComponent == "si-notch.json" })

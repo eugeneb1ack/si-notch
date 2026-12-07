@@ -114,6 +114,8 @@ final class TrackingHostTests: XCTestCase {
         let host = TrackingHost(rootView: Color.clear)
         host.hiddenInteractionFrame = CGRect(x: 100, y: 100, width: 200, height: 33)
         host.tracksHiddenHover = true
+        var buttons = 0
+        host.pointerButtons = { buttons }
         var point = CGPoint(x: 200, y: 110)
         host.pointerLocation = { point }
         var entries: [Bool] = []
@@ -132,6 +134,12 @@ final class TrackingHostTests: XCTestCase {
         try move()
         XCTAssertEqual(entries, [false], "The area below the hidden notch is not an entry")
         point.y = 100.5
+        buttons = 1
+        try move()
+        XCTAssertEqual(entries, [false], "Dragging a window to the top edge must not reveal the hidden panel")
+        buttons = 0
+        host.updateTrackingAreas()
+        XCTAssertEqual(entries, [false], "Releasing the mouse and refreshing geometry is not a hover")
         try move()
         XCTAssertEqual(entries, [false, true])
     }
