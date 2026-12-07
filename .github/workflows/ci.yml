@@ -8,7 +8,8 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-15
+    # Use another hosted ARM64 image on a retry; the required check name stays test.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15' || 'macos-26' }}
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
