@@ -51,26 +51,26 @@ class ReleaseRetentionTests(unittest.TestCase):
         with patch.object(retention, 'api', side_effect=github.api), contextlib.redirect_stdout(io.StringIO()):
             retention.prune('owner/repo', apply=apply)
 
-    def test_newest_three_by_publication_not_api_order_or_tag(self):
+    def test_newest_two_by_publication_not_api_order_or_tag(self):
         github = GitHub([release(n) for n in (1, 5, 2, 4, 3)], latest=5)
         self.run_prune(github)
-        self.assertEqual(github.deleted, [1, 2])
-        self.assertEqual({r['id'] for r in github.releases}, {3, 4, 5})
-        self.assertTrue(all(c[1] in ('?per_page=100', '/latest', '/1', '/2') for c in github.calls))
+        self.assertEqual(github.deleted, [1, 2, 3])
+        self.assertEqual({r['id'] for r in github.releases}, {4, 5})
+        self.assertTrue(all(c[1] in ('?per_page=100', '/latest', '/1', '/2', '/3') for c in github.calls))
 
     def test_all_pages_are_counted(self):
         github = GitHub([release(n) for n in range(1, 104)], latest=103)
         self.run_prune(github)
-        self.assertEqual(github.deleted, list(range(1, 101)))
-        self.assertEqual({r['id'] for r in github.releases}, {101, 102, 103})
+        self.assertEqual(github.deleted, list(range(1, 102)))
+        self.assertEqual({r['id'] for r in github.releases}, {102, 103})
 
-    def test_latest_reserves_a_slot_even_after_several_betas(self):
+    def test_prereleases_do_not_consume_stable_slots(self):
         releases = [release(n) for n in range(1, 7)]
         for item in releases[2:]:
             item['prerelease'] = True
         github = GitHub(releases, latest=2)
         self.run_prune(github)
-        self.assertEqual({r['id'] for r in github.releases}, {2, 5, 6})
+        self.assertEqual({r['id'] for r in github.releases}, {1, 2, 3, 4, 5, 6})
         self.assertNotIn(2, github.deleted)
 
     def test_drafts_do_not_count_or_get_deleted(self):
@@ -78,11 +78,11 @@ class ReleaseRetentionTests(unittest.TestCase):
         draft.update(draft=True, published_at=None)
         github = GitHub([release(n) for n in range(1, 5)] + [draft], latest=4)
         self.run_prune(github)
-        self.assertEqual(github.deleted, [1])
-        self.assertEqual({r['id'] for r in github.releases}, {2, 3, 4, 5})
+        self.assertEqual(github.deleted, [1, 2])
+        self.assertEqual({r['id'] for r in github.releases}, {3, 4, 5})
 
-    def test_zero_to_three_releases_are_unchanged_and_repeat_is_idempotent(self):
-        for count in range(4):
+    def test_zero_to_two_releases_are_unchanged_and_repeat_is_idempotent(self):
+        for count in range(3):
             with self.subTest(count=count):
                 github = GitHub([release(n) for n in range(1, count + 1)], latest=count or None)
                 self.run_prune(github)
@@ -91,7 +91,7 @@ class ReleaseRetentionTests(unittest.TestCase):
         github = GitHub([release(n) for n in range(1, 6)], latest=5)
         self.run_prune(github)
         self.run_prune(github)
-        self.assertEqual(github.deleted, [1, 2])
+        self.assertEqual(github.deleted, [1, 2, 3])
 
     def test_prerelease_only_repository_does_not_require_latest(self):
         releases = [release(n) for n in range(1, 6)]
@@ -99,8 +99,36 @@ class ReleaseRetentionTests(unittest.TestCase):
             item['prerelease'] = True
         github = GitHub(releases)
         self.run_prune(github)
-        self.assertEqual(github.deleted, [1, 2])
+        self.assertEqual(github.deleted, [])
         self.assertFalse(any(c[1] == '/latest' for c in github.calls))
+
+    def test_one_stable_keeps_alternate_prerelease_downloads(self):
+        stable = release(2)
+        beta = dict(release(3), prerelease=True)
+        github = GitHub([stable, beta], latest=2)
+        self.run_prune(github)
+        self.assertEqual(github.deleted, [])
+
+    def test_old_and_new_betas_are_preserved_when_stable_release_is_pruned(self):
+        github = GitHub([dict(release(n), prerelease=n in (1, 3, 5))
+                        for n in range(1, 7)], latest=6)
+        self.run_prune(github)
+        self.assertEqual(github.deleted, [2])
+        self.assertEqual({r['id'] for r in github.releases}, {1, 3, 4, 5, 6})
+
+    def test_fewer_than_two_stable_after_snapshot_stops_deletion(self):
+        github = GitHub([release(1), release(2), dict(release(3), prerelease=True)], latest=2)
+        lists = 0
+
+        def unpublish(client):
+            nonlocal lists
+            lists += 1
+            if lists == 2:
+                client.releases[0]['draft'] = True
+
+        github.before_list = unpublish
+        self.run_prune(github)
+        self.assertEqual(github.deleted, [])
 
     def test_default_is_dry_run(self):
         github = GitHub([release(n) for n in range(1, 6)], latest=5)
@@ -124,8 +152,8 @@ class ReleaseRetentionTests(unittest.TestCase):
 
         github.before_list = change_latest
         self.run_prune(github)
-        self.assertEqual(github.deleted, [2, 3])
-        self.assertEqual({r['id'] for r in github.releases}, {1, 4, 5})
+        self.assertEqual(github.deleted, [2, 3, 4])
+        self.assertEqual({r['id'] for r in github.releases}, {1, 5})
         self.assertNotIn(1, github.deleted)
 
     def test_release_published_during_cleanup_is_never_a_deletion_candidate(self):
@@ -141,10 +169,10 @@ class ReleaseRetentionTests(unittest.TestCase):
 
         github.before_list = publish
         self.run_prune(github)
-        self.assertEqual(github.deleted, [1, 2])
+        self.assertEqual(github.deleted, [1, 2, 3])
         # A queued release event can repeat the same cleanup safely.
         self.run_prune(github)
-        self.assertEqual({r['id'] for r in github.releases}, {3, 4, 5})
+        self.assertEqual({r['id'] for r in github.releases}, {4, 5})
 
     def test_metadata_change_aborts_before_delete(self):
         github = GitHub([release(n) for n in range(1, 5)], latest=4)

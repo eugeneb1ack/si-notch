@@ -20,7 +20,7 @@ Ed25519 私钥必须保存在仓库之外并安全备份；应用内固定公钥
 
 ## 保留发布版本
 
-[Release retention](../../.github/workflows/release-retention.yml) 在每次发布稳定版或测试版后自动运行，包括在 GitHub 上手动发布。按照发布时间保留三个已发布版本，其中一个名额始终保留给当前的稳定版 **Latest**。旧版本及其附件会被删除；草稿、Git 标签和源代码历史保持不变。
+[Release retention](../../.github/workflows/release-retention.yml) 在每次发布稳定版后自动运行，包括在 GitHub 上手动发布。按发布时间保留最新的两个稳定版。如果 GitHub 将较早的稳定版标为 **Latest**，则保留该版本和发布时间最新的稳定版。其他旧稳定版及其附件会被删除；预发行版、草稿、Git 标签和源代码历史保持不变。
 
 清理任务按顺序执行，每次删除前重新检查 Latest。API 错误或元数据不一致会停止清理，不会撤销新版本。修复错误后可通过 **Actions → Release retention → Run workflow** 重新运行。任务仅使用 GitHub 的临时令牌和 `contents: write` 权限，无需添加密钥。如果将发布移入使用 `GITHUB_TOKEN` 的工作流，发布后必须显式调度清理工作流，因为此类发布事件不会触发其他工作流。
 

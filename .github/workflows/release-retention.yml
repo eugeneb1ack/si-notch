@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   prune:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -23,7 +24,7 @@ jobs:
           # Release events point at the tag; use the maintained cleanup script.
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - name: Keep three published releases
+      - name: Keep two stable releases
         run: python3 scripts/prune-releases.py --repo "$GITHUB_REPOSITORY" --apply
         env:
           GH_TOKEN: ${{ github.token }}
