@@ -1,0 +1,1 @@
+The Crons tab now shows only sources with jobs. Schedule cards use the same provider marks as Sessions, with distinct running, scheduled, paused, and failure states. Sources and jobs are ordered by next run by default.

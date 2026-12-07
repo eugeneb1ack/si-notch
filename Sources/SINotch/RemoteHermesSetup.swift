@@ -109,6 +109,30 @@ struct RemoteHermesSetupClient {
               response["ok"] as? Bool == true else { throw RemoteSetupError.invalidResponse }
     }
 
+    /// Snapshot scheduling metadata only. Never call a scheduler or launch a job.
+    func schedules(_ connection: RemoteSSHConnection?) async throws -> SchedulePayload {
+        guard let script = resources?.appendingPathComponent("hermes-si-notch/schedule_catalog.py"),
+              let source = try? String(contentsOf: script, encoding: .utf8) else { throw RemoteSetupError.missingResources }
+        let client: RemoteHermesSetupClient
+        let arguments: [String]
+        let payload: [String: Any]
+        if let connection {
+            arguments = try Self.arguments(host: connection.host, pythonPath: connection.pythonPath, source: source, standalone: true)
+            client = self
+            payload = ["hermesHome": connection.hermesHome, "profiles": connection.profiles.filter(\.enabled).map(\.id)]
+        } else {
+            let interpreter = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"]
+                .first(where: FileManager.default.isExecutableFile(atPath:))
+            guard let interpreter else { throw RemoteSetupError.missingResources }
+            client = RemoteHermesSetupClient(resources: resources, sshExecutable: URL(fileURLWithPath: interpreter))
+            arguments = ["-I", "-B", script.path]
+            payload = [:]
+        }
+        let input = try JSONSerialization.data(withJSONObject: payload)
+        let output = try await client.execute(arguments: arguments, input: input, deadline: min(timeout, 12))
+        return try JSONDecoder().decode(SchedulePayload.self, from: output)
+    }
+
     func preview(_ connection: RemoteSSHConnection, snapshot: String,
                  profiles: [RemoteHermesProfile]) async throws -> RemoteHermesPlan {
         try await request(connection, operation: "preview", snapshot: snapshot, profiles: profiles)
@@ -119,7 +143,7 @@ struct RemoteHermesSetupClient {
         try await request(connection, operation: "apply", snapshot: snapshot, profiles: profiles, planID: planID)
     }
 
-    static func arguments(host: String, pythonPath: String, source: String) throws -> [String] {
+    static func arguments(host: String, pythonPath: String, source: String, standalone: Bool = false) throws -> [String] {
         let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         try RemoteSSHCommand.validateHost(host)
         guard pythonPath.hasPrefix("/") || pythonPath.hasPrefix("~/"), pythonPath.utf8.count <= 1024,
@@ -128,11 +152,16 @@ struct RemoteHermesSetupClient {
             throw RemoteSetupError.invalidPath
         }
         let executable = pythonPath.hasPrefix("~/") ? "\"$HOME\"/" + quote(String(pythonPath.dropFirst(2))) : quote(pythonPath)
+        // The standalone reader has no Hermes dependencies; a Codex-only SSH
+        // host may not have the configured Hermes venv at all.
+        let remoteCommand = standalone
+            ? "py=" + executable + "; if [ ! -x \"$py\" ]; then py=$(command -v python3) || exit 127; fi; exec \"$py\" -I -B -c " + quote(source)
+            : "exec " + executable + " -c " + quote(source)
         return ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no",
-                "-o", "ForwardX11=no", "-o", "ConnectTimeout=5", "-o", "ConnectionAttempts=1",
+                "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=5", "-o", "ConnectionAttempts=1",
                 "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
                 "-o", "ControlPath=none", "-o", "ControlMaster=no", "-o", "ControlPersist=no",
-                "--", host, "exec " + executable + " -c " + quote(source)]
+                "--", host, remoteCommand]
     }
 
     private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
@@ -153,7 +182,7 @@ struct RemoteHermesSetupClient {
             object["profiles"] = profiles.map { ["id": $0.id, "display_name": $0.displayName,
                 "enabled": $0.enabled, "show_session_text": $0.showSessionText] as [String: Any] }
             var sources: [String: String] = [:]
-            for (key, path) in [("plugin_python", "hermes-si-notch/__init__.py"), ("manifest", "hermes-si-notch/plugin.yaml"), ("relay", "remote-relay.py"), ("configure", "hermes-si-notch/configure.py")] {
+            for (key, path) in [("plugin_python", "hermes-si-notch/__init__.py"), ("manifest", "hermes-si-notch/plugin.yaml"), ("relay", "remote-relay.py"), ("configure", "hermes-si-notch/configure.py"), ("schedule_catalog", "hermes-si-notch/schedule_catalog.py")] {
                 guard let data = try? Data(contentsOf: resources.appendingPathComponent(path)) else { throw RemoteSetupError.missingResources }
                 sources[key] = data.base64EncodedString()
             }

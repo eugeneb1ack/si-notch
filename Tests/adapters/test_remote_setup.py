@@ -42,6 +42,19 @@ class RemoteSetupTests(unittest.TestCase):
         (self.profile / 'plugins/si-notch/configure.py').write_bytes(source + b'\n')
         self.assertNotEqual(setup.inspect(self.home, self.relay, self.socket)[0]['snapshot'], snapshot)
 
+    def test_schedule_helper_is_reviewed_installed_and_tracked_in_snapshot(self):
+        source = (ROOT / 'plugins/hermes/schedule_catalog.py').read_bytes()
+        self.request['sources']['schedule_catalog'] = base64.b64encode(source).decode()
+        plan = self.preview()
+        helper = self.profile / 'plugins/si-notch/schedule_catalog.py'
+        self.assertIn(str(helper), plan['paths'])
+        self.assertFalse(helper.exists())
+        setup.apply(self.request, self.home, self.cli, self.relay, self.socket)
+        self.assertEqual(helper.read_bytes(), source)
+        snapshot = setup.inspect(self.home, self.relay, self.socket)[0]['snapshot']
+        helper.write_bytes(source + b'\n')
+        self.assertNotEqual(setup.inspect(self.home, self.relay, self.socket)[0]['snapshot'], snapshot)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

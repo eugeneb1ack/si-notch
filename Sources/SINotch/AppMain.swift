@@ -51,7 +51,12 @@ final class AppModel: ObservableObject {
     @Published var search = "" {
         didSet { if oldValue != search { sessionQueryChanged() } }
     }
-    @Published var showAgents = false
+    @Published var tab: IslandTab = .sessions
+    let cronCatalog = CronCatalog()
+    var showAgents: Bool {
+        get { tab == .agents }
+        set { tab = newValue ? .agents : .sessions }
+    }
     @Published var expandedConnectors: Set<UUID> = []
     @Published var detectedHarnesses: [HarnessDetection] = []
     @Published var runningAgentProviders: Set<String> = []
@@ -155,6 +160,7 @@ final class AppModel: ObservableObject {
     var compactShoulderWidth: CGFloat { floatingSurface ? 10 : 3 }
     var compactHeight: CGFloat { floatingSurface ? 30 : max(33, headerHeight) }
     var desiredPanelHeight: CGFloat {
+        if tab == .crons { return headerHeight + agentsSectionHeight + 320 }
         if showAgents {
             let connections = remoteConnections.connections.filter(\.showInAgents)
             let rows = agents.filter { $0.connectorID == nil }.count + connections.count +
@@ -186,8 +192,12 @@ final class AppModel: ObservableObject {
     }
 
     func selectAgents(_ value: Bool) {
-        showAgents = value
+        selectTab(value ? .agents : .sessions)
+    }
+
+    func selectTab(_ value: IslandTab) {
         setExpanded(true)
+        tab = value
         onLayout?()
     }
 
@@ -346,7 +356,7 @@ final class AppModel: ObservableObject {
            control["protocol_version"] as? Int == 1 {
             reply(json(["ok": true, "protocol_version": 1, "received_count": receivedCount,
                         "paused": paused, "session_count": sessions.count,
-                        "visible_session_count": showAgents ? 0 : filtered.count, "active_filter": activeFilter, "tab": showAgents ? "agents" : "sessions",
+                        "visible_session_count": tab == .sessions ? filtered.count : 0, "active_filter": activeFilter, "tab": tab.rawValue,
                         "agents": agents.map { ["id": $0.id, "provider": $0.provider, "name": $0.name, "state": $0.state.rawValue,
                             "activity": $0.activity.rawValue, "active_task_count": $0.activeTaskCount,
                             "remote": $0.connectorID != nil || connectionReceipts[$0.id]?.origin.isRemote == true,
@@ -953,7 +963,7 @@ final class AppModel: ObservableObject {
         onLayout?()
     }
     func moveSelection(_ delta: Int) {
-        guard !showAgents, !showingHistory else { return }
+        guard tab == .sessions, !showingHistory else { return }
         let items = filtered
         guard !items.isEmpty else { return }
         let index = selectedID.flatMap { id in items.firstIndex { $0.id == id } } ?? (delta > 0 ? -1 : items.count)
@@ -964,7 +974,7 @@ final class AppModel: ObservableObject {
     func handlePanelKey(_ keyCode: UInt16, characters: String?) -> Bool {
         guard expanded else { return false }
         if keyCode == 53 { setExpanded(false); return true }
-        guard !showAgents, !showingHistory else { return false }
+        guard tab == .sessions, !showingHistory else { return false }
         let items = filtered
         switch keyCode {
         case 125, 126:

@@ -32,6 +32,8 @@ all_source = "\n".join(path.read_text(encoding="utf-8") for path in source.glob(
 used = set(re.findall(r'L10n\.tr\("((?:\\.|[^"\\])*)"', all_source))
 for key in re.findall(r'L10n\.count\("([^"]+)"', all_source):
     used.update(f"{key}.{suffix}" for suffix in ("one", "few", "many", "other"))
+for state in ("scheduled", "active", "enabled", "paused", "disabled", "completed", "failed", "running", "pending", "archived", "expired", "stopped", "error", "idle", "succeeded", "ok", "skipped"):
+    used.add("crons.state." + state)
 for key in ("Все", "В работе", "Внимание", "Готово", "Агент ожидает ответа"):
     used.add(key)
 for key in sorted(used - keys_by_language["en"]):
