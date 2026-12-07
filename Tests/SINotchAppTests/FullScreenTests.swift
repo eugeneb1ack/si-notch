@@ -4,6 +4,105 @@ import SINotchCore
 @testable import SINotch
 
 final class FullScreenTests: XCTestCase {
+    private let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    private let external = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
+
+    private func topTrimmed(_ frame: CGRect, by dy: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: frame.minY + dy, width: frame.width, height: frame.height - dy)
+    }
+
+    private func window(_ rect: CGRect, _ level: Int = 0, pid: pid_t = 10) -> FullScreenDetector.Window {
+        .init(pid: pid, level: level, rect: rect)
+    }
+
+    private func menu(_ display: CGRect) -> FullScreenDetector.Window {
+        window(CGRect(x: display.minX, y: display.minY, width: display.width, height: 33),
+               Int(CGWindowLevelForKey(.mainMenuWindow)), pid: 42)
+    }
+
+    private func level(_ windows: [FullScreenDetector.Window], on screen: CGRect, workArea: CGRect,
+                       options: NSApplication.PresentationOptions = [],
+                       space: FullScreenDetector.SpaceEvidence = .unknown) -> Int? {
+        FullScreenDetector.coveringWindowLevel(windows: windows, frontmostPID: 10, display: screen,
+                                              workArea: workArea, topInset: screen == laptop ? 32 : 0,
+                                              options: options, space: space)
+    }
+
+    func testSpaceProbeRequiresTheAuxiliaryControlToBeOnTheActiveSpace() {
+        XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: true, auxiliary: true), .desktop)
+        XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: false, auxiliary: true), .fullScreen)
+        XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: false, auxiliary: false), .unknown)
+        XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: true, auxiliary: false), .unknown)
+    }
+
+    func testAppKitNativeFullscreenAndDesktopFillCanHaveIdenticalGeometryAndFlags() {
+        let fill = topTrimmed(laptop, by: 33)
+        let sameWindowList = [menu(laptop), window(fill)]
+        XCTAssertNil(level(sameWindowList, on: laptop, workArea: fill))
+        XCTAssertEqual(level(sameWindowList, on: laptop, workArea: fill, space: .fullScreenOnDisplay), 0)
+    }
+
+    func testDisplayLocalSpaceEvidenceSurvivesActivationOfOtherScreen() {
+        let fill = topTrimmed(laptop, by: 33)
+        let bothScreens = [menu(laptop), window(fill, pid: 20), menu(external), window(external)]
+        XCTAssertEqual(level(bothScreens, on: laptop, workArea: fill, space: .fullScreenOnDisplay), 0)
+        XCTAssertNil(level(bothScreens, on: external, workArea: external),
+                     "Only the display whose probe detected fullscreen should hide")
+        XCTAssertEqual(FullScreenDetector.coveringWindowLevel(windows: [], frontmostPID: nil,
+                       display: laptop, workArea: fill, topInset: 32, options: [], space: .fullScreenOnDisplay), 0)
+    }
+
+    func testSharedSpaceUsesWindowGeometryToScopeItsSignal() {
+        let fill = topTrimmed(laptop, by: 33)
+        let windows = [menu(laptop), menu(external), window(external), window(fill)]
+        XCTAssertEqual(level(windows, on: external, workArea: external, space: .sharedFullScreenSpace), 0)
+        XCTAssertNil(level(windows, on: laptop, workArea: fill, space: .sharedFullScreenSpace))
+    }
+
+    func testFillBelowNotchWithAutoHidingDockDoesNotHideIsland() {
+        let fill = topTrimmed(laptop, by: 33)
+        XCTAssertNil(level([menu(laptop), window(fill)], on: laptop, workArea: fill))
+        XCTAssertNil(level([window(fill)], on: laptop, workArea: fill, options: [.autoHideDock, .autoHideMenuBar]))
+        XCTAssertEqual(level([menu(laptop), window(fill)], on: laptop, workArea: fill, options: [.fullScreen]), 0,
+                       "Moving to the top edge to show the native menu must not leave fullscreen.")
+        XCTAssertEqual(level([window(fill)], on: laptop, workArea: fill, options: [.hideDock, .hideMenuBar]), 0)
+        XCTAssertEqual(level([window(fill, 3)], on: laptop, workArea: fill), 3,
+                       "A genuinely elevated borderless player can begin beneath the camera without flags.")
+    }
+
+    func testHiddenDesktopFurnitureIsNotEvidenceForAmbiguousNormalWindow() {
+        for screen in [laptop, external] {
+            XCTAssertNil(level([window(screen)], on: screen, workArea: screen, options: [.autoHideDock, .autoHideMenuBar]))
+            XCTAssertEqual(level([window(screen)], on: screen, workArea: screen, options: [.fullScreen]), 0)
+            XCTAssertEqual(level([window(screen, 3)], on: screen, workArea: screen), 3,
+                           "An elevated edge-to-edge player isn't a standard Fill window.")
+        }
+    }
+
+    func testIndependentBorderlessPlaybackChecksOnlyItsOwnMenuAndDisplay() {
+        let workArea = topTrimmed(external, by: 25)
+        XCTAssertEqual(level([menu(laptop), window(external)], on: external, workArea: workArea), 0)
+        XCTAssertNil(level([menu(external), window(external)], on: external, workArea: workArea))
+        XCTAssertNil(level([window(external.insetBy(dx: -200, dy: 0))], on: external, workArea: workArea))
+        XCTAssertNil(level([window(external, pid: 99)], on: external, workArea: workArea))
+    }
+
+    func testNativeFlagsDontTurnSameAppsFillOnOtherDisplayIntoFullscreen() {
+        let fill = topTrimmed(laptop, by: 33)
+        let windows = [menu(laptop), window(external), window(fill)]
+        XCTAssertNil(level(windows, on: laptop, workArea: fill, options: [.fullScreen]))
+        XCTAssertEqual(level(windows, on: external, workArea: external, options: [.fullScreen]), 0)
+    }
+
+    func testNativeSplitBrowserKeepsHoverAbovePlayerButDoesNotJoinDifferentOwners() {
+        let toolbar = CGRect(x: 0, y: 33, width: 1512, height: 47)
+        let content = topTrimmed(laptop, by: 80)
+        XCTAssertEqual(level([window(toolbar, 3), window(content)], on: laptop, workArea: laptop, options: [.fullScreen]), 3)
+        XCTAssertEqual(level([window(toolbar, 3), window(laptop)], on: laptop, workArea: laptop, options: [.fullScreen]), 3,
+                       "An edge-to-edge base window must not mask a higher player toolbar at the reveal zone.")
+        XCTAssertNil(level([window(toolbar, 3, pid: 42), window(content)], on: laptop, workArea: laptop, options: [.fullScreen]))
+    }
+
     func testSplitFullscreenBrowserToolbarAndContentCoverDisplayTogether() {
         let display = CGRect(x: 0, y: 0, width: 1512, height: 982)
         let toolbar = CGRect(x: 0, y: 33, width: 1512, height: 47)

@@ -182,7 +182,8 @@ struct AgentSetup {
         } else {
             destination = configRoot("HERMES_HOME", fallback: ".hermes").appendingPathComponent("plugins/si-notch")
             names = [("hermes-si-notch/__init__.py", "__init__.py", "Hermes Agent observer plugin for si-notch"),
-                     ("hermes-si-notch/plugin.yaml", "plugin.yaml", "name: si-notch")]
+                     ("hermes-si-notch/plugin.yaml", "plugin.yaml", "name: si-notch"),
+                     ("hermes-si-notch/schedule_catalog.py", "schedule_catalog.py", "Read-only si-notch schedule catalog")]
         }
         var changes: [FileChange] = []
         for (source, name, marker) in names {
