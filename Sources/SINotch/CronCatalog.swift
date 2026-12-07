@@ -22,9 +22,10 @@ struct SchedulePayload: Decodable {
 }
 
 struct ScheduleSection: Identifiable {
-    let id, host, agent, status: String
+    let id, host, agent, provider, status: String
     let more: Bool
     let rows: [ScheduleEntry]
+    var runningCount: Int { rows.lazy.filter { $0.state == "running" }.count }
     var firstRun: Double { rows.first?.sortTime ?? .infinity }
     static func ordered(_ rows: [ScheduleEntry]) -> [ScheduleEntry] {
         rows.sorted {
@@ -47,7 +48,7 @@ struct ScheduleTarget: Equatable {
                  rows: [ScheduleEntry] = []) -> ScheduleSection {
         let title = connection?.profiles.first { $0.id == profile }?.displayName ?? profile
         let agent = provider == "codex" ? "Codex" : "Hermes" + (title.isEmpty ? "" : " · " + title)
-        return .init(id: id + "/" + provider + "/" + profile, host: host, agent: agent,
+        return .init(id: id + "/" + provider + "/" + profile, host: host, agent: agent, provider: provider,
                      status: status, more: more, rows: ScheduleSection.ordered(rows))
     }
 }
@@ -59,6 +60,20 @@ final class CronCatalog: ObservableObject {
     @Published var expanded: Set<String> = []
     @Published var refreshID = 0
     private var generation = UUID()
+
+    var populatedSections: [ScheduleSection] { sections.filter { !$0.rows.isEmpty } }
+    var unavailableHosts: [String] {
+        Array(Set(sections.lazy.filter { !["ok", "empty", "missing"].contains($0.status) }.map(\.host)))
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    func refreshDelay(at date: Date = Date()) -> UInt64 {
+        let now = date.timeIntervalSince1970
+        let observableRun = populatedSections.contains { section in
+            section.runningCount > 0 || section.rows.contains { abs($0.sortTime - now) <= 60 }
+        }
+        return observableRun ? 15_000_000_000 : 60_000_000_000
+    }
 
     func refresh(_ targets: [ScheduleTarget],
                  fetch: @escaping (RemoteSSHConnection?) async throws -> SchedulePayload = { try await RemoteHermesSetupClient().schedules($0) }) async {

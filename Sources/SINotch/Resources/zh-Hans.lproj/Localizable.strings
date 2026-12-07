@@ -755,3 +755,7 @@
 "crons.target" = "运行位置：%@";
 "crons.sort" = "计划排序";
 "crons.nameOrder" = "按名称";
+
+"crons.noJobs" = "没有计划任务";
+"crons.noVisibleJobs" = "可用来源中没有任务";
+"crons.sourcesUnavailable" = "无法读取部分计划：%@";

@@ -755,3 +755,7 @@
 "crons.target" = "Выполняется на: %@";
 "crons.sort" = "Сортировка расписаний";
 "crons.nameOrder" = "По названию";
+
+"crons.noJobs" = "Нет заданий по расписанию";
+"crons.noVisibleJobs" = "В доступных источниках заданий нет";
+"crons.sourcesUnavailable" = "Не все расписания доступны: %@";

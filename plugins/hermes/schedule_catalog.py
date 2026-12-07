@@ -6,6 +6,7 @@ import itertools
 import json
 import math
 import os
+from contextlib import closing
 from pathlib import Path
 import re
 import sqlite3
@@ -81,6 +82,65 @@ def group(provider, profile, rows=(), status="ok", more=False):
     return {"provider": provider, "profile": profile, "status": status, "more": more, "rows": list(rows)}
 
 
+def owner_start(pid):
+    """Same per-PID start fingerprint as Hermes, without invoking its CLI or inspecting argv."""
+    if type(pid) is not int or not 0 < pid < 2**31:
+        return None
+    try:
+        if sys.platform.startswith("linux"):
+            # The comm field can include spaces and closing parentheses.
+            fields = Path("/proc/{}/stat".format(pid)).read_bytes().rsplit(b") ", 1)[1].split()
+            return None if fields[0] in (b"Z", b"X") else int(fields[19])
+        if sys.platform == "darwin":
+            # Darwin's public PROC_PIDTBSDINFO ABI; the final timeval is the
+            # kernel's start time, the same source used by psutil.create_time().
+            import ctypes
+            import struct
+            buf = ctypes.create_string_buffer(136)
+            get_info = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
+            get_info.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+            if get_info(pid, 3, 0, buf, len(buf)) != len(buf):
+                return None
+            status, _, seen_pid = struct.unpack_from("=III", buf, 4)
+            if status == 5 or seen_pid != pid:  # SZOMB
+                return None
+            sec, usec = struct.unpack_from("=QQ", buf, 120)
+            return sec * 100 + usec // 10000
+    except (OSError, AttributeError, ValueError, IndexError):
+        pass
+    return None
+
+
+def running_hermes(root, ids):
+    """Optional execution ledger: no creation/migration, no prompts or run output."""
+    db = root / "cron/executions.db"
+    running = set()
+    try:
+        if not ids or not owned_file(db):
+            return running
+        for suffix in ("-wal", "-shm"):
+            owned_file(Path(str(db)+suffix))
+        with closing(sqlite3.connect(db.as_uri()+"?mode=ro", uri=True, timeout=0.3)) as conn:
+            conn.execute("PRAGMA query_only=ON")
+            owners = {}
+            # Only query actual attempts. A live 'claimed' can be waiting for a
+            # worker, and neither an overdue next_run_at nor last_status proves work.
+            for ident, pid, started in conn.execute(
+                "SELECT DISTINCT job_id,pid,process_started_at FROM executions WHERE status='running'"):
+                if ident not in ids or type(started) is not int or started <= 0:
+                    continue
+                if pid not in owners:
+                    owners[pid] = owner_start(pid)
+                current = owners[pid]
+                # Same-host Hermes reconciliation permits 2 seconds of kernel
+                # clock drift (START_TIME_DRIFT_TOLERANCE), in fingerprint ticks.
+                if current is not None and abs(current - started) <= 200:
+                    running.add(ident)
+    except (OSError, ValueError, sqlite3.Error):
+        pass  # Missing/legacy/busy ledger must not hide the installed schedule.
+    return running
+
+
 def hermes(root, profile):
     path = root / "cron/jobs.json"
     try:
@@ -88,6 +148,7 @@ def hermes(root, profile):
         raw = payload["jobs"]
         if not isinstance(raw, list):
             raise ValueError()
+        running = running_hermes(root, {j["id"] for j in raw})
         rows = []
         for j in raw:
             # Hermes may derive an unnamed job's display name from the prompt.
@@ -98,7 +159,14 @@ def hermes(root, profile):
                 name = ""
             schedule = j.get("schedule") or {}
             display = j.get("schedule_display") or (schedule.get("expr") or schedule.get("display") if isinstance(schedule, dict) else "")
-            state = "paused" if j.get("enabled") is False else j.get("state")
+            state = j.get("state")
+            # Static/stale snapshots are not an execution lease.
+            if state == "running":
+                state = "scheduled"
+            if j.get("enabled") is False and state not in {"completed", "error", "failed", "expired", "archived", "stopped"}:
+                state = "paused"
+            if j["id"] in running:
+                state = "running"
             rows.append(job(j["id"], name, display, state, j.get("next_run_at"), j.get("last_run_at"),
                             j.get("timezone"), j.get("last_status")))
         return group("hermes", profile, sorted(rows, key=lambda r: (r["state"] in {"paused","completed","disabled","archived"}, r["next"] or math.inf, r["id"]))[:LIMIT], more=len(rows)>LIMIT)
@@ -116,7 +184,6 @@ def codex(home):
         if owned_file(db):
             for suffix in ("-wal", "-shm"):
                 owned_file(Path(str(db)+suffix))
-            from contextlib import closing
             with closing(sqlite3.connect(db.as_uri()+"?mode=ro", uri=True, timeout=0.5)) as conn:
                 conn.execute("PRAGMA query_only=ON")
                 columns = {r[1] for r in conn.execute("PRAGMA table_info(automations)")}
@@ -133,6 +200,18 @@ def codex(home):
                             more=True
                             break
                         rows[ident]=job(ident,name,rr,st,nxt,last,target=host)
+                    # ACTIVE is scheduling policy, not proof of a running turn. Codex
+                    # books an IN_PROGRESS attempt with a real thread ID after dispatch.
+                    # pending:* reservations and PENDING_REVIEW are not executing.
+                    run_columns = {r[1] for r in conn.execute("PRAGMA table_info(automation_runs)")}
+                    if rows and {"thread_id", "automation_id", "status"} <= run_columns:
+                        ids = ",".join("?" for _ in rows)
+                        running = conn.execute(
+                            "SELECT DISTINCT automation_id FROM automation_runs WHERE "
+                            f"automation_id IN ({ids}) AND status='IN_PROGRESS' "
+                            "AND length(thread_id)>0 AND thread_id NOT LIKE 'pending:%'", list(rows))
+                        for ident, in running:
+                            rows[ident]["state"] = "running"
         folder = trusted(home/"automations")
         if folder.is_dir():
             for directory in itertools.islice(sorted(folder.iterdir()), LIMIT+1):

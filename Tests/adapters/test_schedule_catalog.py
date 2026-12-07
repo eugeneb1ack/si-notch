@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import os
+import sys
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -80,3 +82,57 @@ class ScheduleCatalogTests(unittest.TestCase):
         f=self.add_jobs(self.hermes); f.write_text('{"jobs":'+json.dumps([{"id":str(i)} for i in range(205)])+'}')
         g=catalog.hermes(self.hermes,"default")
         self.assertTrue(g["more"]);self.assertEqual(len(g["rows"]),200)
+
+    def test_hermes_only_identifiable_running_owner_overrides_schedule(self):
+        f=self.add_jobs(self.hermes)
+        f.write_text(json.dumps({"jobs":[{"id":i,"name":i,"state":st,"enabled":enabled} for i, st, enabled in
+            [("live","scheduled",True),("claimed","scheduled",True),("reused","scheduled",True),
+             ("gone","running",True),("done","completed",False),("bad","error",False),
+             ("stopped","paused",False),("unverified","scheduled",True)]]}))
+        db=f.with_name("executions.db")
+        con=sqlite3.connect(db)
+        con.execute("CREATE TABLE executions(job_id,status,pid,process_started_at,error)")
+        con.executemany("INSERT INTO executions VALUES(?,?,?,?,?)",[
+            ("live","running",100,77,"HIDDEN"),("live","failed",0,0,"HIDDEN"),
+            ("claimed","claimed",100,77,""),("reused","running",100,999999,""),
+            ("gone","running",101,77,""),("unverified","running",100,None,""),
+            ("done","completed",100,77,"")])
+        con.commit();con.close()
+        before=db.read_bytes()
+        with patch.object(catalog, "owner_start", side_effect={100:77,101:None}.get):
+            rows={j["name"]:j["state"] for j in catalog.hermes(self.hermes,"default")["rows"]}
+        self.assertEqual(rows,{"live":"running","claimed":"scheduled","reused":"scheduled","gone":"scheduled",
+            "done":"completed","bad":"error","stopped":"paused","unverified":"scheduled"})
+        self.assertEqual(db.read_bytes(),before)
+
+    @unittest.skipUnless(sys.platform == "darwin" or sys.platform.startswith("linux"), "Unix fingerprint")
+    def test_system_owner_fingerprint_is_stable_for_current_process(self):
+        now = catalog.owner_start(os.getpid())
+        self.assertIsNotNone(now);self.assertGreater(now,0)
+        self.assertEqual(now,catalog.owner_start(os.getpid()))
+        self.assertIsNone(catalog.owner_start(0))
+        self.assertIsNone(catalog.owner_start(2**40))
+
+    def test_missing_or_unusable_live_ledger_keeps_jobs(self):
+        path=self.add_jobs(self.hermes)
+        db=path.with_name("executions.db")
+        self.assertEqual(catalog.hermes(self.hermes,"default")["rows"][0]["state"],"scheduled")
+        self.assertFalse(db.exists())
+        db.write_bytes(b"not sqlite")
+        self.assertEqual(catalog.hermes(self.hermes,"default")["rows"][0]["state"],"scheduled")
+        db.unlink();db.symlink_to(path)
+        self.assertEqual(catalog.hermes(self.hermes,"default")["rows"][0]["state"],"scheduled")
+
+    def test_codex_only_nonplaceholder_in_progress_accounts_for_live_turn(self):
+        db=self.codex/"sqlite/codex.db";db.parent.mkdir(parents=True)
+        con=sqlite3.connect(db)
+        con.execute("create table automations(id,name,rrule,status,kind)")
+        con.execute("create table automation_runs(thread_id,automation_id,status,inbox_summary)")
+        for ident,thread,status in (("running","thread","IN_PROGRESS"),("reserved","pending:foo","IN_PROGRESS"),
+                                    ("review","other","PENDING_REVIEW"),("done","last","ARCHIVED")):
+            con.execute("insert into automations values(?,?, 'daily','ACTIVE','cron')",(ident,ident))
+            con.execute("insert into automation_runs values(?,?,?,'DO_NOT_SHARE')",(thread,ident,status))
+        con.commit();con.close()
+        group=catalog.codex(self.codex);self.assertNotIn("DO_NOT_SHARE",json.dumps(group))
+        self.assertEqual({j["name"]:j["state"] for j in group["rows"]},
+                         {"running":"running","reserved":"active","review":"active","done":"active"})

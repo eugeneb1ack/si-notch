@@ -755,3 +755,7 @@
 "crons.target" = "Runs on: %@";
 "crons.sort" = "Sort schedules";
 "crons.nameOrder" = "By name";
+
+"crons.noJobs" = "No scheduled tasks";
+"crons.noVisibleJobs" = "No tasks from available sources";
+"crons.sourcesUnavailable" = "Couldn’t read all schedules: %@";

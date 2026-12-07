@@ -28,6 +28,10 @@ final class CronCatalogTests: XCTestCase {
         XCTAssertEqual(first.id,"local/codex/")
         XCTAssertEqual(first.rows.map(\.id),["next","later","paused"])
         XCTAssertEqual(catalog.sections.filter { $0.status=="offline" }.count,2)
+        XCTAssertEqual(catalog.populatedSections.map(\.id), ["local/codex/"])
+        XCTAssertEqual(catalog.unavailableHosts.count, 2)
+        XCTAssertEqual(catalog.refreshDelay(at: Date(timeIntervalSince1970: 1_799_999_950)), 15_000_000_000)
+        XCTAssertEqual(catalog.refreshDelay(at: Date(timeIntervalSince1970: 1_799_999_900)), 60_000_000_000)
         catalog.expanded.insert(first.id)
         await catalog.refresh([local],fetch:{ _ in Self.fixture })
         XCTAssertEqual(catalog.expanded,[first.id])
@@ -38,6 +42,23 @@ final class CronCatalogTests: XCTestCase {
         XCTAssertTrue(catalog.sections.allSatisfy { $0.status=="unavailable" && $0.rows.isEmpty })
     }
 
+    @MainActor func testNearestGroupsIgnorePausedTimestampsAndMissingSources() async {
+        let catalog = CronCatalog()
+        func job(_ id: String, _ state: String, _ next: Double) -> ScheduleEntry {
+            .init(id: id, name: id, schedule: "", state: state, next: next, last: nil, timezone: "", result: "")
+        }
+        await catalog.refresh([.init(connection: nil, connected: true)]) { _ in
+            .init(version: 1, groups: [
+                .init(provider: "hermes", profile: "late", status: "ok", more: false, rows: [job("late", "scheduled", 100)]),
+                .init(provider: "hermes", profile: "paused", status: "ok", more: false, rows: [job("paused", "paused", 1)]),
+                .init(provider: "hermes", profile: "empty", status: "empty", more: false, rows: []),
+                .init(provider: "codex", profile: "", status: "ok", more: false, rows: [job("first", "scheduled", 50)])
+            ])
+        }
+        XCTAssertEqual(catalog.populatedSections.map(\.id), ["local/codex/", "local/hermes/late", "local/hermes/paused"])
+        XCTAssertTrue(catalog.unavailableHosts.isEmpty)
+    }
+
     func testSavedSSHReaderCanFallBackWithoutHermesAndRejectsUnsafeHost() throws {
         let args = try RemoteHermesSetupClient.arguments(host: "demo", pythonPath: "~/missing/venv/bin/python", source: "print(1)", standalone: true)
         XCTAssertTrue(args.contains("StrictHostKeyChecking=yes"))
@@ -45,6 +66,68 @@ final class CronCatalogTests: XCTestCase {
         XCTAssertTrue(args.last?.contains("command -v python3") == true)
         XCTAssertTrue(args.last?.contains(" -I -B -c ") == true)
         XCTAssertThrowsError(try RemoteHermesSetupClient.arguments(host:"-invalid",pythonPath:"/python",source:"",standalone:true))
+    }
+
+    @MainActor func testRenderCronShowcase() async throws {
+        guard let path = ProcessInfo.processInfo.environment["SI_NOTCH_CRON_SHOWCASE"] else { return }
+        let preferences = UserDefaults.standard
+        let oldArguments = preferences.volatileDomain(forName: UserDefaults.argumentDomain)
+        preferences.setVolatileDomain(oldArguments.merging(["appLanguage": "ru", "cronSortByName": false]) { _, new in new },
+                                      forName: UserDefaults.argumentDomain)
+        defer { preferences.setVolatileDomain(oldArguments, forName: UserDefaults.argumentDomain) }
+        let suite = "si-notch-cron-showcase-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(defaults: defaults)
+        defer { model.shutdown() }
+        model.selectTab(.crons)
+        model.expanded = false // No reads of real sources.
+        model.expandedPanelWidth = 680
+        model.expandedPanelHeight = 500
+        var remote = RemoteSSHConnection(name: "Lane")
+        remote.profiles = [.init(id: "demo", home: "/fixture", displayName: "Research",
+                                 enabled: true, showSessionText: false, pluginInstalled: true, connectionId: nil)]
+        let date = ISO8601DateFormatter()
+        let local = SchedulePayload(version: 1, groups: [
+            .init(provider: "codex", profile: "", status: "ok", more: false, rows: [
+                .init(id: "demo-build", name: "Прогнать тесты перед релизом", schedule: "0 9 * * 1-5", state: "running",
+                      next: date.date(from: "2026-12-08T06:00:00Z")?.timeIntervalSince1970, last: nil, timezone: "Europe/Moscow", result: ""),
+                .init(id: "demo-pr", name: "Собрать утренний обзор PR", schedule: "30 10 * * 1-5", state: "scheduled",
+                      next: date.date(from: "2026-12-08T07:30:00Z")?.timeIntervalSince1970, last: nil, timezone: "Europe/Moscow", result: "")
+            ]),
+            .init(provider: "hermes", profile: "empty", status: "empty", more: false, rows: [])
+        ])
+        let lane = SchedulePayload(version: 1, groups: [
+            .init(provider: "codex", profile: "", status: "empty", more: false, rows: []),
+            .init(provider: "hermes", profile: "demo", status: "ok", more: false, rows: [
+                .init(id: "demo-ai", name: "Отобрать свежие AI-исследования", schedule: "0 20 * * 1-5", state: "scheduled",
+                      next: date.date(from: "2026-12-08T17:00:00Z")?.timeIntervalSince1970, last: nil, timezone: "Europe/Moscow", result: ""),
+                .init(id: "demo-archive", name: "Сводка по ночным бэкапам", schedule: "15 7 * * *", state: "paused",
+                      next: nil, last: nil, timezone: "Europe/Moscow", result: "")
+            ])
+        ])
+        await model.cronCatalog.refresh([.init(connection: nil, connected: true), .init(connection: remote, connected: true)]) {
+            $0 == nil ? local : lane
+        }
+        let sections = model.cronCatalog.populatedSections
+        XCTAssertEqual(sections.map(\.provider), ["codex", "hermes"])
+        XCTAssertEqual(sections.map(\.runningCount), [1, 0])
+        model.cronCatalog.expanded = Set(sections.map(\.id))
+        let rect = NSRect(x: 0, y: 0, width: 680, height: 500)
+        let view = NSHostingView(rootView: IslandView(model: model).frame(width: rect.width, height: rect.height))
+        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = view
+        defer { window.close() }
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(rect.width) * 2,
+            pixelsHigh: Int(rect.height) * 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = rect.size
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let image = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try image.write(to: URL(fileURLWithPath: path))
     }
 
     @MainActor func testRenderExpandedAndCollapsedNotchFromSyntheticSchedules() async throws {
