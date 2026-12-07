@@ -1,59 +1,85 @@
 import AppKit
 
-/// Public system presentation flags cover native Spaces and immersive video
-/// players. Window bounds scope those flags to the island's display. No window
-/// titles, pixels, Accessibility access, or Screen Recording access are used.
+/// Read only public presentation flags and window geometry, not window titles,
+/// pixels, or Accessibility attributes. All comparisons use Quartz coordinates.
 enum FullScreenDetector {
+    struct Window {
+        let pid: pid_t
+        let level: Int
+        let rect: CGRect
+        var alpha: Double = 1
+    }
+
     static func isFullScreen(on screen: NSScreen?) -> Bool {
         coveringWindowLevel(on: screen) != nil
     }
 
     static func coveringWindowLevel(on screen: NSScreen?) -> Int? {
-        let options = NSApp.currentSystemPresentationOptions
-        let native = options.contains(.fullScreen)
-        let immersive = !options.intersection([.hideMenuBar, .autoHideMenuBar]).isEmpty &&
-            !options.intersection([.hideDock, .autoHideDock]).isEmpty
-        guard let screen else { return nil }
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]], let primary = NSScreen.screens.first else { return native ? 0 : nil }
-        // Quartz uses a top-left origin on the primary display; AppKit uses bottom-left.
-        let frame = CGRect(x: screen.frame.minX, y: primary.frame.maxY - screen.frame.maxY,
-                           width: screen.frame.width, height: screen.frame.height)
-        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        var frontmostWindows: [(rect: CGRect, level: Int)] = []
-        let direct = windows.compactMap { window -> Int? in
-            guard let pid = window[kCGWindowOwnerPID as String] as? Int32,
-                  pid != ProcessInfo.processInfo.processIdentifier,
-                  let layer = window[kCGWindowLayer as String] as? Int, layer >= 0,
-                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0.9,
-                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds) else { return nil }
-            if pid == frontmostPID { frontmostWindows.append((rect, layer)) }
-            if (native || immersive) && layer == 0 &&
-                coversDisplay(rect, display: frame, topInset: screen.safeAreaInsets.top) { return layer }
-            // Some NSView/AVKit players use a borderless covering window and
-            // leave presentation flags unchanged. Ordinary maximized windows
-            // leave room for the menu bar or Dock and fail this stricter check.
-            if pid == frontmostPID && coversDisplay(rect, display: frame, topInset: screen.safeAreaInsets.top) { return layer }
-            return nil
-        }.max()
-        // Browsers can split one fullscreen surface into separate toolbar and
-        // content windows. Only combine opaque bands from the same active app.
-        if coversDisplay(frontmostWindows.map(\.rect), display: frame, topInset: screen.safeAreaInsets.top) {
-            let level = frontmostWindows.filter { coversWidth($0.rect, display: frame) && $0.rect.intersects(frame) }
-                .map(\.level).max() ?? 0
-            return max(direct ?? 0, level)
+        guard let screen, let primary = NSScreen.screens.first,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return nil }
+        func quartz(_ rect: CGRect) -> CGRect {
+            CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
-        return direct
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let windows = list.compactMap { info -> Window? in
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                  let layer = info[kCGWindowLayer as String] as? Int, layer >= 0,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), !rect.isEmpty else { return nil }
+            return Window(pid: pid, level: layer, rect: rect, alpha: info[kCGWindowAlpha as String] as? Double ?? 1)
+        }
+        return coveringWindowLevel(windows: windows, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                                   display: quartz(screen.frame), workArea: quartz(screen.visibleFrame),
+                                   topInset: screen.safeAreaInsets.top, options: NSApp.currentSystemPresentationOptions)
+    }
+
+    /// Quartz returns windows front to back. A global presentation flag belongs
+    /// to the active application, not to every screen with a display-sized window.
+    static func coveringWindowLevel(windows: [Window], frontmostPID: pid_t?, display: CGRect, workArea: CGRect,
+                                    topInset: CGFloat, options: NSApplication.PresentationOptions) -> Int? {
+        guard let frontmostPID else { return nil }
+        let front = windows.filter { $0.pid == frontmostPID && $0.alpha > 0.9 }
+        let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
+        let menuOnDisplay = windows.contains { w in
+            w.level == menuLevel && w.alpha > 0.05 && coversWidth(w.rect, display: display) &&
+                abs(w.rect.minY - display.minY) <= 2 && w.rect.height > 2 && w.rect.height <= max(64, topInset + 2)
+        }
+        // Hide + auto-hide are also possible without a native fullscreen Space.
+        // Two auto-hide flags alone are desktop preferences, not positive evidence.
+        let immersive = !options.intersection([.hideMenuBar, .hideDock]).isEmpty &&
+            !options.intersection([.hideMenuBar, .autoHideMenuBar]).isEmpty &&
+            !options.intersection([.hideDock, .autoHideDock]).isEmpty
+        let activeWindow = front.first { $0.level == 0 }
+        let onActiveDisplay = activeWindow.map { display.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) } ?? false
+        let confirmed = onActiveDisplay && (options.contains(.fullScreen) || immersive)
+
+        // With positive system evidence, a fullscreen surface can begin below a
+        // physical camera; briefly revealing the menu must not reclassify the Space.
+        // Without it, a menubar or the desktop work area explains ordinary Fill.
+        guard confirmed || !menuOnDisplay else { return nil }
+        let desktopCanFillScreen = coversDisplay(workArea, display: display, topInset: 0)
+        let candidates = front.filter { w in
+            w.level != menuLevel && coversWidth(w.rect, display: display) &&
+                w.rect.minY >= display.minY - 2 && w.rect.maxY <= display.maxY + 2 && w.rect.intersects(display) &&
+                (confirmed || !desktopCanFillScreen || w.level > 0)
+        }
+        // Elevated players cannot be ordinary Fill. Browsers may instead split
+        // their presentation into toolbar/content bands. Use the highest level
+        // touching the top reveal region, not an unrelated bottom control strip.
+        let elevated = candidates.filter { $0.level > 0 }
+        guard coversDisplay(candidates.map(\.rect), display: display, topInset: confirmed ? topInset : 0) ||
+                coversDisplay(elevated.map(\.rect), display: display, topInset: topInset) else { return nil }
+        return candidates.filter { $0.rect.minY <= display.minY + topInset + 2 }.map(\.level).max()
     }
 
     private static func coversWidth(_ window: CGRect, display: CGRect) -> Bool {
-        window.minX <= display.minX + 2 && window.maxX >= display.maxX - 2
+        abs(window.minX - display.minX) <= 2 && abs(window.maxX - display.maxX) <= 2
     }
 
     static func coversDisplay(_ windows: [CGRect], display: CGRect, topInset: CGFloat) -> Bool {
         let bands = windows.filter {
-            coversWidth($0, display: display) && $0.minY >= display.minY - 2 && $0.intersects(display)
+            coversWidth($0, display: display) && $0.minY >= display.minY - 2 && $0.maxY <= display.maxY + 2 && $0.intersects(display)
         }.sorted { $0.minY < $1.minY }
         var coveredEnd = display.minY + max(0, topInset)
         for band in bands {
@@ -65,10 +91,7 @@ enum FullScreenDetector {
     }
 
     static func coversDisplay(_ window: CGRect, display: CGRect, topInset: CGFloat) -> Bool {
-        // Native fullscreen content can begin just below a physical camera cutout.
-        let tolerance: CGFloat = 2
-        return window.minX <= display.minX + tolerance && window.maxX >= display.maxX - tolerance &&
-            window.minY <= display.minY + max(0, topInset) + tolerance && window.minY >= display.minY - tolerance &&
-            window.maxY >= display.maxY - tolerance
+        coversWidth(window, display: display) && abs(window.maxY - display.maxY) <= 2 &&
+            window.minY <= display.minY + max(0, topInset) + 2 && window.minY >= display.minY - 2
     }
 }
