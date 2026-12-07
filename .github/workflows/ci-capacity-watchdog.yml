@@ -1,0 +1,38 @@
+name: macOS runner capacity recovery
+
+on:
+  workflow_run:
+    workflows: [macOS]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: macos-capacity-recovery-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: >-
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # workflow_run's SHA is on the trusted default branch, not the upstream PR.
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/retry-hosted-ci.py
+          sparse-checkout-cone-mode: false
+      - name: Retry confirmed runner assignment failure
+        run: python3 scripts/retry-hosted-ci.py
+        env:
+          GH_TOKEN: ${{ github.token }}
