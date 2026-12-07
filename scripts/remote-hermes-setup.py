@@ -95,7 +95,7 @@ def inspect(home, relay, socket_path):
         profiles.append({"connection_id": connection_id, "id": identifier, "home": str(root), "display_name": name,
                          "enabled": plugin_enabled(config), "show_session_text": settings.get("showSessionText") is True,
                          "plugin_installed": (plugin / "__init__.py").is_file()})
-        for path in [root / "config.yaml", root / "profile.yaml", plugin / "__init__.py", plugin / "plugin.yaml", plugin / "configure.py", plugin / "si-notch.json"]:
+        for path in [root / "config.yaml", root / "profile.yaml", plugin / "__init__.py", plugin / "plugin.yaml", plugin / "configure.py", plugin / "schedule_catalog.py", plugin / "si-notch.json"]:
             data = read(path)
             files[str(path)] = sha(data) if data is not None else None
     data = read(relay)
@@ -126,6 +126,11 @@ def sources(request):
         if not data or len(data) > 128 * 1024 or b"Configure or diagnose only this si-notch plugin" not in data:
             raise ValueError("Invalid bundled adapter: configure")
         result["configure"] = data
+    if "schedule_catalog" in request.get("sources", {}):
+        data = base64.b64decode(request["sources"]["schedule_catalog"], validate=True)
+        if not data or len(data) > 64 * 1024 or b"Read-only si-notch schedule catalog" not in data:
+            raise ValueError("Invalid bundled adapter: schedule catalog")
+        result["schedule_catalog"] = data
     return result
 
 
@@ -170,6 +175,8 @@ def plan(request, home, relay, socket_path):
             plugin = root / "plugins/si-notch"
             propose(plugin / "__init__.py", bundled["plugin_python"], b"Hermes Agent observer plugin for si-notch")
             propose(plugin / "plugin.yaml", bundled["manifest"], b"name: si-notch")
+            if "schedule_catalog" in bundled:
+                propose(plugin / "schedule_catalog.py", bundled["schedule_catalog"], b"Read-only si-notch schedule catalog")
             if "configure" in bundled:
                 propose(plugin / "configure.py", bundled["configure"], b"Configure or diagnose only this si-notch plugin")
             settings = object_file(plugin / "si-notch.json")

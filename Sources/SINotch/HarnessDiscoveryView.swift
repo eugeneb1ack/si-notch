@@ -66,8 +66,10 @@ struct HarnessDiscoveryView: View {
 
     private func row(_ detection: HarnessDetection) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            SettingsIconTile(symbol: ProviderStyle(provider: detection.kind.rawValue).symbol,
-                             color: ProviderStyle(provider: detection.kind.rawValue).color, size: 28)
+            ProviderGlyph(provider: detection.kind.rawValue, size: 20)
+                .frame(width: 28, height: 28)
+                .background(ProviderStyle(provider: detection.kind.rawValue).color.opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 7) {
                     Text(detection.kind.displayName)
