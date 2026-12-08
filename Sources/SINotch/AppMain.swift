@@ -114,7 +114,6 @@ final class AppModel: ObservableObject {
     let soundPlayer: EventSoundPlayer
     let usage = UsageController()
     let quota: CodexQuotaController
-    private var usageSubscription: AnyCancellable?
     let history: HistoryController
     private var historySubscription: AnyCancellable?
     private var sessionSounds = SessionSoundPolicy()
@@ -133,7 +132,16 @@ final class AppModel: ObservableObject {
     }
 
     var sessionFilter: SessionFilter { SessionFilter(directories: defaults.string(forKey: "blockedDirectories") ?? "", promptPrefixes: defaults.string(forKey: "blockedPromptPrefixes") ?? "") }
-    var sessions: [AgentSession] { store.orderedSessions.filter { AgentConnection.isTask($0) && !sessionFilter.hides(path: $0.projectPath, firstPrompt: $0.firstPrompt) } }
+    var sessions: [AgentSession] { visibleSessions(in: store.orderedSessions) }
+
+    private func visibleSessions(in ordered: [AgentSession]) -> [AgentSession] {
+        let filter = sessionFilter
+        return ordered.filter { Self.isVisibleTask($0, filter: filter) }
+    }
+
+    private static func isVisibleTask(_ session: AgentSession, filter: SessionFilter) -> Bool {
+        AgentConnection.isTask(session) && !filter.hides(path: session.projectPath, firstPrompt: session.firstPrompt)
+    }
     let sessionPresentation: SessionPresentation
     enum LivePanelPhase: Equatable { case hidden, open, closing }
     @Published private(set) var livePanelPhase: LivePanelPhase = .hidden
@@ -191,7 +199,12 @@ final class AppModel: ObservableObject {
 
     var liveSessionCounts: LiveSessionCounts {
         guard !paused else { return .init(working: 0, attention: 0) }
-        return .project(sessions)
+        let filter = sessionFilter
+        // Widget content is not ordered by recency. Avoid sorting a potentially
+        // long session list or parsing filters again for each row on every tick.
+        return .project(store.sessions.values.lazy.filter {
+            LiveSessionCounts.includesStatus($0.status) && Self.isVisibleTask($0, filter: filter)
+        })
     }
     func revealLiveSessions() {
         let counts = liveSessionCounts
@@ -316,7 +329,6 @@ final class AppModel: ObservableObject {
         self.remoteConnections = RemoteConnectionManager(defaults: defaults)
         self.soundPlayer = soundPlayer ?? EventSoundPlayer(defaults: defaults)
         self.history = HistoryController(policy: HistoryPolicy(defaults: defaults))
-        usageSubscription = usage.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         historySubscription = history.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         remoteSubscription = remoteConnections.objectWillChange.sink { [weak self] _ in
             Task { @MainActor in self?.revision += 1; self?.onLayout?() }
@@ -703,15 +715,25 @@ final class AppModel: ObservableObject {
     func tick(at monotonicNow: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         defer { refreshSessionPresentation?() }
         var changed = false
-        let visibleBefore = sessions.map { $0.id }
+        let ordered = store.orderedSessions
+        let before = visibleSessions(in: ordered)
         let now = Date()
-        let currentAgents = AgentConnection.project(detected: detectedHarnesses, sessions: store.orderedSessions,
-            receipts: legacyProviderReceipts, running: runningAgentProviders, now: now, connections: connectionReceipts,
-            configurations: remoteConnections.agentConfigurations(for: connectionReceipts))
-        if currentAgents != agents { presenceNow = now }
-        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let foreground = Set(sessions.filter { $0.terminalBundleID != nil && $0.terminalBundleID == frontBundle }.map(\.id))
-        let due = reminders.due(now: monotonicNow, states: Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.status) }), foregroundIDs: defaults.bool(forKey: "suppressWhenTargetAppFrontmost") ? foreground : [])
+        let configurations = remoteConnections.agentConfigurations(for: connectionReceipts)
+        func agents(at date: Date) -> [AgentConnection] {
+            AgentConnection.project(detected: detectedHarnesses, sessions: ordered,
+                receipts: legacyProviderReceipts, running: runningAgentProviders, now: date,
+                connections: connectionReceipts, configurations: configurations)
+        }
+        if agents(at: now) != agents(at: presenceNow) { presenceNow = now }
+        let foreground: Set<String>
+        if defaults.bool(forKey: "suppressWhenTargetAppFrontmost"),
+           let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
+            foreground = Set(before.lazy.filter { $0.terminalBundleID == frontBundle }.map(\.id))
+        } else {
+            foreground = []
+        }
+        let due = reminders.due(now: monotonicNow,
+            states: Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0.status) }), foregroundIDs: foreground)
         let eligibleReminder = due.contains { id in
             guard let session = store.sessions[id] else { return false }
             let enabled = session.status == .completed
@@ -737,12 +759,14 @@ final class AppModel: ObservableObject {
         var nextStore = store
         let expired = timeout > 0 ? nextStore.expireStaleSessions(now: now, timeout: Double(timeout) * 60) : []
         let pruned = nextStore.pruneSessions(now: now, retention: 24 * 60 * 60)
-        if !expired.isEmpty || !pruned.isEmpty {
+        let changedStore = !expired.isEmpty || !pruned.isEmpty
+        if changedStore {
             store = nextStore
             for id in expired { cancelRequest(id) }
         }
-        if let selectedID, !sessions.contains(where: { $0.id == selectedID }) { self.selectedID = nil; changed = true }
-        if changed || visibleBefore != sessions.map({ $0.id }) { revision += 1; onLayout?() }
+        let after = changedStore ? sessions : before
+        if let selectedID, !after.contains(where: { $0.id == selectedID }) { self.selectedID = nil; changed = true }
+        if changed || (changedStore && before.map(\.id) != after.map(\.id)) { revision += 1; onLayout?() }
     }
 
     private func refreshAgentPresence() {

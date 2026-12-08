@@ -167,7 +167,7 @@ struct IslandView: View {
                         }
                         Spacer(minLength: 0)
                     }.padding(.horizontal, 20).padding(.bottom, 10)
-                    if model.showingHistory { HistoryView(history: model.history, usage: model.usage, openUsage: { model.openUsage?($0) }) }
+                    if model.showingHistory { HistoryView(history: model.history, usage: model.usage, presentationVisible: model.expanded, openUsage: { model.openUsage?($0) }) }
                     else if model.sessions.isEmpty { emptyState }
                     else {
                         ScrollView {
@@ -440,17 +440,7 @@ struct SessionCard: View {
                 }
             }
             if selected {
-                let tokenRow = model.usage.task(session: UsageSession.key(provider: session.provider, connection: session.connectionID, session: session.id), turn: session.turnID)
-                Button { model.openUsage?(tokenRow?.id ?? UsageSession.key(provider: session.provider, connection: session.connectionID, session: session.id)) } label: {
-                    HStack {
-                        Label(L10n.tr("task.tokens"), systemImage: "chart.bar")
-                        Spacer()
-                        Text(tokenRow?.counts.map { TokenFormat.compact($0.total) } ?? "—").monospacedDigit()
-                        if tokenRow?.partial == true { Image(systemName: "info.circle").help(L10n.tr("tokens.partial")) }
-                        Image(systemName: "chevron.right")
-                    }.font(.system(size: 11)).foregroundStyle(NotchDesign.secondary)
-                        .padding(9).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-                }.buttonStyle(.plain).accessibilityIdentifier("session-usage-" + session.id)
+                SessionUsageButton(usage: model.usage, session: session, presentationVisible: model.expanded, openUsage: { model.openUsage?($0) })
                 if showActivity, let message = info.message, model.pending[session.id] == nil {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(L10n.tr(session.status == .completed || session.status == .failed ? "session.lastResult" : "session.latestUpdate"))
@@ -530,5 +520,32 @@ struct SessionCard: View {
         .overlay(alignment: .bottom) {
             if !selected { Rectangle().fill(.white.opacity(0.055)).frame(height: 0.5).padding(.horizontal, 13) }
         }
+    }
+}
+
+/// Live Usage updates only invalidate this visible detail, not the island and
+/// every Agent/Session card. History and Usage settings already observe Usage directly.
+private struct SessionUsageButton: View {
+    @ObservedObject var usage: UsageController
+    @AppStorage("appLanguage") var appLanguage = "auto"
+    let session: AgentSession
+    let presentationVisible: Bool
+    let openUsage: (String) -> Void
+
+    var body: some View {
+        let _ = appLanguage
+        let key = UsageSession.key(provider: session.provider, connection: session.connectionID, session: session.id)
+        let tokenRow = usage.task(session: key, turn: session.turnID)
+        Button { openUsage(tokenRow?.id ?? key) } label: {
+            HStack {
+                Label(L10n.tr("task.tokens"), systemImage: "chart.bar")
+                Spacer()
+                Text(tokenRow?.counts.map { TokenFormat.compact($0.total) } ?? "—").monospacedDigit()
+                if tokenRow?.partial == true { Image(systemName: "info.circle").help(L10n.tr("tokens.partial")) }
+                Image(systemName: "chevron.right")
+            }.font(.system(size: 11)).foregroundStyle(NotchDesign.secondary)
+                .padding(9).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+        }.buttonStyle(.plain).accessibilityIdentifier("session-usage-" + session.id)
+            .usagePresentation(usage, active: presentationVisible)
     }
 }

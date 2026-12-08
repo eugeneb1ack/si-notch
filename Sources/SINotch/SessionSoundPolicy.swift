@@ -34,6 +34,15 @@ struct SessionSoundPolicy {
         let id = Self.canonical(event.sessionID)
         let key = event.provider.lowercased() + "\0" + id
         var session = sessions[key] ?? Session()
+        let identifiedTurn = event.turnID.map { "turn:" + Self.canonical($0) }
+        if let identifiedTurn, identifiedTurn != session.currentTurn,
+           session.turns[identifiedTurn]?.terminal == true,
+           [.completed, .failed, .sessionEnded].contains(event.kind) {
+            // A second source may attach a new receipt time to an already
+            // closed turn. Its echo must not retarget the current live turn
+            // or set lastStatus to terminal and cause another work cue.
+            return nil
+        }
         revision &+= 1
         session.used = revision
         defer {
@@ -44,8 +53,7 @@ struct SessionSoundPolicy {
             }
         }
 
-        if let turnID = event.turnID.map(Self.canonical) {
-            let turn = "turn:" + turnID
+        if let turn = identifiedTurn {
             if session.turns[turn] == nil, session.currentTurn.hasPrefix("anonymous:"),
                let previous = session.turns[session.currentTurn], !previous.terminal {
                 // A hook can arrive before the stream supplies its turn ID.
@@ -53,8 +61,9 @@ struct SessionSoundPolicy {
             }
             session.currentTurn = turn
         } else if !restoring, event.kind == .working,
-                  [.completed, .failed, .ended].contains(session.lastStatus ?? .idle),
-                  session.currentTurn.hasPrefix("anonymous:") {
+                  [.completed, .failed, .ended].contains(session.lastStatus ?? .idle) {
+            // A new live prompt may omit its turn ID even after a named turn.
+            // Never attach it to that closed turn's already-consumed work cue.
             session.anonymousTurn += 1
             session.currentTurn = "anonymous:\(session.anonymousTurn)"
         }
@@ -69,7 +78,9 @@ struct SessionSoundPolicy {
         if restoring {
             session.announced = true
             session.beganWorking = true
-            turn.cues.insert(.working)
+            // An empty idle snapshot restores the conversation, not a turn.
+            // Otherwise its anonymous cue gets copied to the next real turn.
+            if status != .idle || event.turnID != nil { turn.cues.insert(.working) }
             switch status {
             case .completed: turn.cues.insert(.completion); turn.terminal = true
             case .failed: turn.cues.insert(.failure); turn.terminal = true

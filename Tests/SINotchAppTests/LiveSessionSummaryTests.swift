@@ -1,9 +1,93 @@
+import Combine
 import Foundation
 import XCTest
 import SINotchCore
 @testable import SINotch
 
 final class LiveSessionSummaryTests: XCTestCase {
+    @MainActor
+    func testSyntheticStoreProjectionBenchmarkWhenRequested() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SI_NOTCH_PERF"] == "1")
+        let suite = "si-notch.live-benchmark." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("/blocked", forKey: "blockedDirectories")
+        let model = AppModel(defaults: defaults)
+        var store = SessionStore(maximumSessions: 1_024)
+        let now = Date()
+        for index in 0..<1_024 {
+            let event = AgentEvent(sessionID: "fixture-\(index)",
+                provider: index.isMultiple(of: 2) ? "codex" : "hermes",
+                kind: index.isMultiple(of: 8) ? .working : .completed,
+                timestamp: now.addingTimeInterval(-Double(index)),
+                projectPath: index.isMultiple(of: 7) ? "/blocked/fixture" : "/fixture")
+            XCTAssertEqual(store.apply(event, receivedAt: now), .applied)
+        }
+        model.store = store
+        XCTAssertEqual(model.liveSessionCounts, .project(model.sessions))
+        func measure(_ work: () -> LiveSessionCounts) -> Double {
+            let start = ProcessInfo.processInfo.systemUptime
+            var observed = 0
+            for _ in 0..<60 { observed += work().working }
+            let ms = (ProcessInfo.processInfo.systemUptime - start) * 1_000 / 60
+            XCTAssertGreaterThan(observed, 0)
+            return ms
+        }
+        _ = measure { .project(model.sessions) }
+        _ = measure { model.liveSessionCounts }
+        var ordered = [Double](), unordered = [Double]()
+        for round in 0..<6 {
+            if round.isMultiple(of: 2) {
+                ordered.append(measure { .project(model.sessions) })
+                unordered.append(measure { model.liveSessionCounts })
+            } else {
+                unordered.append(measure { model.liveSessionCounts })
+                ordered.append(measure { .project(model.sessions) })
+            }
+        }
+        print("Synthetic 1024 rows median ms per projection: ordered \(ordered.sorted()[3]); unordered \(unordered.sorted()[3])")
+    }
+
+    @MainActor
+    func testLiveProjectionKeepsVisibilityPolicyWithoutSortingSessionCards() {
+        let suite = "si-notch.live-filter." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("/hidden", forKey: "blockedDirectories")
+        defaults.set("secret prompt", forKey: "blockedPromptPrefixes")
+        let model = AppModel(defaults: defaults)
+        let now = Date()
+        let events = [
+            AgentEvent(sessionID: "a", provider: "codex", kind: .working, timestamp: now, projectPath: "/visible"),
+            AgentEvent(sessionID: "b", provider: "hermes", kind: .working, timestamp: now, projectPath: "/hidden"),
+            AgentEvent(sessionID: "c", provider: "pi", kind: .waiting, timestamp: now),
+            AgentEvent(sessionID: "d", provider: "hermes", kind: .completed, timestamp: now),
+        ]
+        for event in events { XCTAssertEqual(model.store.apply(event, receivedAt: now), .applied) }
+        XCTAssertEqual(model.liveSessionCounts, .project(model.sessions))
+        XCTAssertEqual(model.liveSessionCounts.working, 1)
+        XCTAssertEqual(model.liveSessionCounts.attention, 1)
+        defaults.set("", forKey: "blockedDirectories")
+        XCTAssertEqual(model.liveSessionCounts, .project(model.sessions))
+        XCTAssertEqual(model.liveSessionCounts.working, 2, "Updating the filter invalidates what the widget may summarize.")
+    }
+
+    @MainActor
+    func testUsageOnlyEventsDoNotInvalidateTheEntireIslandModel() {
+        let suite = "si-notch.live-usage-isolation." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(defaults: defaults)
+        var islandUpdates = 0
+        var usageUpdates = 0
+        let islandObservation = model.objectWillChange.sink { islandUpdates += 1 }
+        let usageObservation = model.usage.objectWillChange.sink { usageUpdates += 1 }
+        model.usage.objectWillChange.send()
+        XCTAssertEqual(usageUpdates, 1)
+        XCTAssertEqual(islandUpdates, 0)
+        withExtendedLifetime([islandObservation, usageObservation]) {}
+    }
+
     func testApprovalOutranksRepliesAndWorkEvenWhenItIsNotMostRecent() {
         let sessions = [
             AgentSession(id: "one", provider: "claude-code", status: .approval, createdAt: .distantPast),

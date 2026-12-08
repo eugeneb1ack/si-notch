@@ -172,6 +172,9 @@ enum QAExporter {
                 for record in records { data.append(try JSONSerialization.data(withJSONObject: record)); data.append(10) }
                 try data.write(to: folder.appendingPathComponent(sid + ".jsonl"))
             }
+            let usageFixtureClient = UUID()
+            model.usage.setPresentationVisible(true, client: usageFixtureClient)
+            defer { model.usage.setPresentationVisible(false, client: usageFixtureClient) }
             model.usage.start(directory: directory.appendingPathComponent("usage-fixture"), roots: [
                 ("codex", root.appendingPathComponent("codex")), ("pi", root.appendingPathComponent("pi"))])
             model.usage.record(AgentEvent(sessionID: "qa-hermes", provider: "hermes", kind: .usageUpdated, title: "Research release notes",

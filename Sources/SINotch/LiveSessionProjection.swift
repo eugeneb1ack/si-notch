@@ -4,10 +4,17 @@ extension LiveSessionCounts {
     /// Called only with the app's already-filtered visible task sessions.
     /// No recency ties: streaming events and changed titles don't make cards
     /// alternate between agents when the decision-relevant state is unchanged.
-    static func project(_ sessions: [AgentSession]) -> LiveSessionCounts {
+    static func includesStatus(_ status: AgentStatus) -> Bool {
+        switch status {
+        case .approval, .waiting, .working: return true
+        default: return false
+        }
+    }
+
+    static func project(_ sessions: some Sequence<AgentSession>) -> LiveSessionCounts {
         var bins: [AgentStatus: [LiveSessionProvider?: Int]] = [:]
         for session in sessions {
-            guard [.approval, .waiting, .working].contains(session.status) else { continue }
+            guard includesStatus(session.status) else { continue }
             let canonical = ProviderArtwork.canonical(session.provider)
             let provider = LiveSessionProvider(rawValue:
                 canonical == "codex" && session.isWorkSession == true ? "work" : canonical)
