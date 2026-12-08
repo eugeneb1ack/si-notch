@@ -1,4 +1,6 @@
-# Session Live Activity (beta development)
+# Session Live Activity (development)
+
+Live Activity is paused in 0.4.43-beta.5. This build ships the standard Notch interface. The notes below describe the experimental implementation.
 
 On macOS 27.3 or newer, choose the persistent display mode in **Settings → Display**:
 - **Notch** (default): existing AppKit notch/floating pill, including its chosen monitor and Full Screen setting.

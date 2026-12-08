@@ -102,6 +102,34 @@ final class HistoryStoreTests: XCTestCase {
     private func session(_ status: AgentStatus = .completed) -> AgentSession {
         AgentSession(id: "session", provider: "codex", title: "Fix the panel", projectPath: "/work/project", status: status)
     }
+    func testLegacyCodexHookMirrorOpensAsOneCompleteRequestAfterRestart() throws {
+        let path = directory(); defer { try? FileManager.default.removeItem(at: path) }
+        let store = try HistoryStore(directory: path, policy: .init())
+        let prompt = "First line\n\n" + String(repeating: "detail ", count: 100)
+        var draft = event(nil, kind: .working, items: [])
+        draft.firstPrompt = String(prompt.replacingOccurrences(of: "\n\n", with: " ").prefix(599)) + "…"
+        _ = try store.accept(draft, session: session(.working))
+        var native = event("first", kind: .working, items: [.init(id: "message-1", role: .user, text: prompt)])
+        native.timestamp = draft.timestamp.addingTimeInterval(0.024)
+        _ = try store.accept(native, session: session(.working))
+        draft.firstPrompt = "One more detail"
+        draft.timestamp = native.timestamp.addingTimeInterval(1)
+        _ = try store.accept(draft, session: session(.working))
+        try store.flush()
+        let reopened = try HistoryStore(directory: path, policy: .init())
+        let rows = reopened.presentedSummaries()
+        XCTAssertEqual(rows.map(\.turnID), ["first"])
+        XCTAssertEqual(try reopened.presentedEntry(rows[0].id)?.items.map(\.text), [prompt.trimmingCharacters(in: .whitespaces), "One more detail"])
+        native.turnID = "second"
+        native.timestamp = draft.timestamp.addingTimeInterval(10)
+        _ = try reopened.accept(native, session: session(.working))
+        XCTAssertEqual(reopened.presentedSummaries().count, 2)
+        native.turnID = "ambiguous"
+        native.timestamp = draft.timestamp.addingTimeInterval(-0.9)
+        _ = try reopened.accept(native, session: session(.working))
+        XCTAssertEqual(reopened.presentedSummaries().count, 4)
+    }
+
     func testRoundTripRetainsRolesAndSeparatesTurnsWithoutLoadingAllContent() throws {
         let path = directory(); defer { try? FileManager.default.removeItem(at: path) }
         let store = try HistoryStore(directory: path, policy: .init())

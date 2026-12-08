@@ -150,12 +150,18 @@ final class AppModel: ObservableObject {
     var livePanelAdmittedInFullscreen: Bool {
         livePanelHasFullscreenAdmission && sessionPresentation.mode == .liveActivity && livePanelPhase != .hidden
     }
+    private(set) var menuFullscreenDisplayID: String?
+    func openFromFullscreenMenu(on displayID: String) {
+        guard sessionPresentation.allowsNotch else { return }
+        menuFullscreenDisplayID = displayID
+        setExpanded(true, reason: "menu-fullscreen")
+    }
     var canExpandNotch: Bool {
-        (presentationPolicy?.isFullScreen != true || livePanelAdmittedInFullscreen) &&
+        (presentationPolicy?.isFullScreen != true || livePanelAdmittedInFullscreen || menuFullscreenDisplayID != nil) &&
             (sessionPresentation.allowsNotch || (sessionPresentation.mode == .liveActivity && livePanelPhase == .open))
     }
     var canDrawPanel: Bool {
-        (presentationPolicy?.isFullScreen != true || livePanelAdmittedInFullscreen) &&
+        (presentationPolicy?.isFullScreen != true || livePanelAdmittedInFullscreen || menuFullscreenDisplayID != nil) &&
             (sessionPresentation.allowsNotch || (sessionPresentation.mode == .liveActivity && livePanelPhase != .hidden))
     }
     @discardableResult
@@ -324,7 +330,7 @@ final class AppModel: ObservableObject {
         IslandPresentationState(hasSessions: !sessions.isEmpty, hasWorkingSessions: workingCount > 0,
             hasPendingRequest: !pending.isEmpty || !codexInteractions.isEmpty, pointerInside: pointerInside,
             isExpanded: expanded, keepOpen: defaults.bool(forKey: "keepOpen"),
-            admitsNativeFullscreenSessions: livePanelAdmittedInFullscreen)
+            admitsNativeFullscreenSessions: livePanelAdmittedInFullscreen || menuFullscreenDisplayID != nil)
     }
     var showHover: Bool { defaults.object(forKey: "hoverExpand") as? Bool ?? true }
     var quiet: Bool { defaults.bool(forKey: "quiet") }
@@ -917,7 +923,10 @@ final class AppModel: ObservableObject {
     func json(_ object: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8) }
     func setExpanded(_ value: Bool, origin: IslandExpansionOrigin = .manual, reason: String? = nil) {
         guard !value || (canExpandNotch && (origin == .manual || sessionPresentation.allowsNotch)) else { return }
-        if !value { requestBrowseSessionID = nil }
+        if !value {
+            menuFullscreenDisplayID = nil
+            requestBrowseSessionID = nil
+        }
         if !value && livePanelPhase == .open {
             livePanelPointerEntered = false
             livePanelPhase = .closing
@@ -1285,7 +1294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return self.model.handlePanelKey(event.keyCode, characters: event.charactersIgnoringModifiers) ? nil : event
         }
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in
-            self?.invalidateWidgetFullscreenAccess()
+            self?.invalidateFullscreenAccess()
             self?.fullScreenSpaceProbe.reset()
             self?.layout(allowAnimation: false)
             self?.model.presentationPolicy?.refresh()
@@ -1293,7 +1302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in
-                    if name == NSWorkspace.activeSpaceDidChangeNotification { self?.invalidateWidgetFullscreenAccess() }
+                    if name == NSWorkspace.activeSpaceDidChangeNotification { self?.invalidateFullscreenAccess() }
                     self?.layout(allowAnimation: false)
                 }
             })
@@ -1587,8 +1596,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return .terminateLater
     }
     func applicationWillTerminate(_ notification: Notification) { frameAnimation?.stop(); model.presentationPolicy?.stop(); fullScreenSpaceProbe.reset(); model.shutdown(); if let panelKeyMonitor { NSEvent.removeMonitor(panelKeyMonitor) }; if let hotKey { UnregisterEventHotKey(hotKey) }; if let eventHandler { RemoveEventHandler(eventHandler) } }
-    private func fullScreenWindowLevel() -> Int? {
-        guard let screen = selectedScreen() else { return nil }
+    private func fullScreenWindowLevel(on target: NSScreen? = nil) -> Int? {
+        guard let screen = target ?? selectedScreen() else { return nil }
         let space: FullScreenDetector.SpaceEvidence
         if fullScreenSpaceProbe.read(on: screen) == .fullScreen {
             space = NSScreen.screens.count == 1 || NSScreen.screensHaveSeparateSpaces
@@ -1625,6 +1634,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return isConfirmedNativeFullscreen(on: screen)
     }
 
+    private func invalidateFullscreenAccess() {
+        if model.menuFullscreenDisplayID != nil { model.setExpanded(false, origin: .automatic) }
+        invalidateWidgetFullscreenAccess()
+    }
+
     private func invalidateWidgetFullscreenAccess() {
         guard widgetFullscreenDisplayID != nil else { return }
         cancelWidgetHandoff()
@@ -1639,7 +1653,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func selectedScreen() -> NSScreen? {
-        if let scopedDisplay = widgetFullscreenDisplayID {
+        if let scopedDisplay = model.menuFullscreenDisplayID ?? widgetFullscreenDisplayID {
             return NSScreen.screens.first(where: { screenID($0) == scopedDisplay })
         }
         let preferred = model.defaults.string(forKey: "screenID")
@@ -1650,6 +1664,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func layout(allowAnimation: Bool = true) {
         let isLive = model.sessionPresentation.mode == .liveActivity
         guard !isLive || model.canDrawPanel, let screen = selectedScreen() else { return }
+        if !isLive {
+            let behavior = Self.sessionsPanelBehavior(inFullscreen: model.menuFullscreenDisplayID != nil)
+            if panel.collectionBehavior != behavior { panel.collectionBehavior = behavior }
+        }
         if model.livePanelPhase == .closing && transientCloseWatchdog == nil {
             // A display link stops ticking if this window becomes fully occluded.
             transientCloseWatchdog = Task { @MainActor [weak self] in
@@ -1732,8 +1750,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applyIslandVisibility(_ visible: Bool) {
         let host = panel.contentView as? TrackingHost<IslandView>
         host?.tracksHiddenHover = false
-        // No policy transition, hover, or explicit open may raise an overlay in
-        // a fullscreen space when the user opted to hide it there.
+        // The visibility decision includes any explicit, display-scoped menu opening.
         if visible && model.canDrawPanel {
             // A transient Live panel is ordered by the explicit user route to
             // let frame animation begin at the cutout rather than jump.
@@ -1756,6 +1773,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     func fullScreenChanged(_ active: Bool) {
+        // Selecting the menu on a different display can itself switch the probe
+        // to a fullscreen Space. A real Space/display change revokes this grant.
+        if active && model.menuFullscreenDisplayID != nil { return }
         // Entering a fullscreen Space must also dismiss an already-open panel.
         // A pointer parked at the camera must not wake a hidden overlay.
         if widgetFullscreenDisplayID != nil && (widgetHandoff != nil || model.livePanelAdmittedInFullscreen) {
@@ -1786,7 +1806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func rebuildMenu() {
         let m = NSMenu()
-        m.addItem(withTitle: L10n.tr("Открыть si-notch"), action: #selector(toggleIsland), keyEquivalent: "")
+        m.addItem(withTitle: L10n.tr("Открыть si-notch"), action: #selector(openIslandFromMenu), keyEquivalent: "")
         m.addItem(withTitle: L10n.tr("Настройки…"), action: #selector(showSettings), keyEquivalent: ",")
         m.addItem(withTitle: L10n.tr("settings.usage"), action: #selector(showUsage), keyEquivalent: "")
         let available = model.defaults.string(forKey: "updateAvailableVersion") ?? ""
@@ -1824,6 +1844,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showSettings()
         setSettingsContent(tab: 9)
     }
+    @objc func openIslandFromMenu() {
+        model.presentationPolicy?.refresh()
+        guard model.sessionPresentation.allowsNotch else { toggleIsland(); return }
+        let clicked = cursorScreen
+        let screen: NSScreen?
+        if let clicked, fullScreenWindowLevel(on: clicked) != nil { screen = clicked }
+        else if model.presentationPolicy?.isFullScreen == true { screen = selectedScreen() }
+        else { screen = nil }
+        guard let screen else { toggleIsland(); return }
+        model.openFromFullscreenMenu(on: screenID(screen))
+        model.presentationPolicy?.refresh(forceVisibilityUpdate: true)
+    }
+
     @objc func toggleIsland() {
         model.presentationPolicy?.refresh()
         guard !blocksOrdinarySessionsInFullscreen else { return }

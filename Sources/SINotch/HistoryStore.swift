@@ -69,6 +69,13 @@ final class HistoryStore {
     private var currentUnidentified: [String: UUID] = [:]
     private var blockedTurns: Set<String> = []
     private var blockedOrder: [String] = []
+    private struct MirrorCheck {
+        let draft: HistorySummary
+        let native: HistorySummary
+        let matches: Bool
+    }
+    private var mirrorChecks: [UUID: MirrorCheck] = [:]
+    private var hookDraftByTurn: [UUID: UUID] = [:]
     private var indexDirty = false
     private let files = FileManager.default
     private let encoder: JSONEncoder = {
@@ -279,6 +286,64 @@ final class HistoryStore {
         guard summaries[id] != nil else { return nil }
         return try cache[id] ?? read(id)
     }
+    /// Older Codex hooks omitted turn IDs. Join a corroborated hook fragment
+    /// only in the reader, keeping both original archives intact.
+    func presentedSummaries() -> [HistorySummary] {
+        let sorted = ordered
+        let sessions = Dictionary(grouping: sorted.filter { $0.provider == "codex" }, by: \.sessionKey)
+        var checks: [UUID: MirrorCheck] = [:]
+        hookDraftByTurn.removeAll(keepingCapacity: true)
+        for records in sessions.values where records.count > 1 && records.contains(where: { $0.turnID == nil }) {
+            let chronological = records.sorted { $0.startedAt < $1.startedAt }
+            var index = 0
+            while index < chronological.count {
+                let first = index
+                index += 1
+                while index < chronological.count,
+                      chronological[index].startedAt.timeIntervalSince(chronological[index - 1].startedAt) <= 1 { index += 1 }
+                guard index - first == 2 else { continue }
+                let a = chronological[first], b = chronological[first + 1]
+                let (draft, native) = a.turnID == nil ? (a, b) : (b, a)
+                guard draft.turnID == nil, native.turnID != nil,
+                      index == chronological.count || draft.updatedAt < chronological[index].startedAt else { continue }
+                let match: Bool
+                if let cached = mirrorChecks[draft.id], cached.draft == draft, cached.native == native {
+                    match = cached.matches
+                } else if let partial = try? entry(draft.id)?.items.first(where: { $0.role == .user }),
+                          isFallbackPrompt(partial.id),
+                          let full = try? entry(native.id)?.items.first(where: { $0.role == .user }) {
+                    match = hookPrompt(partial, matches: full)
+                } else { match = false }
+                checks[draft.id] = MirrorCheck(draft: draft, native: native, matches: match)
+                if match { hookDraftByTurn[native.id] = draft.id }
+            }
+        }
+        mirrorChecks = checks
+        let hidden = Set(hookDraftByTurn.values)
+        return sorted.filter { !hidden.contains($0.id) }
+    }
+
+    private func hookPrompt(_ item: AgentHistoryItem, matches other: AgentHistoryItem) -> Bool {
+        guard item.role == .user, other.role == .user, isFallbackPrompt(item.id) else { return false }
+        let hook = item.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let native = other.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return hook == native || (item.text.count == 600 && hook.hasSuffix("…") && native.hasPrefix(String(hook.dropLast())))
+    }
+
+    func presentedEntry(_ id: UUID) throws -> HistoryEntry? {
+        guard var record = try entry(id) else { return nil }
+        if let draftID = hookDraftByTurn[id], let draft = try entry(draftID) {
+            for item in draft.items {
+                if record.items.contains(where: { ($0.id == item.id && $0.role == item.role) || hookPrompt(item, matches: $0) }) { continue }
+                if let index = record.items.firstIndex(where: { canCoalesce($0, with: item) }) {
+                    if item.text.count > record.items[index].text.count { record.items[index] = item }
+                } else { record.items.append(item) }
+            }
+            record.truncated = record.truncated || draft.truncated
+        }
+        return record
+    }
+
     func setPolicy(_ value: HistoryPolicy) throws { policy = value; indexDirty = true; try flush() }
     func clear() throws {
         // Fence all known recent turns so a late full snapshot cannot recreate
@@ -294,6 +359,7 @@ final class HistoryStore {
         indexDirty = true; try flush()
     }
     func flush() throws {
+        guard indexDirty || !dirty.isEmpty else { return }
         for id in dirty {
             guard var entry = cache[id] else { continue }
             // bytes is an index-only accounting field; keep the record stable.
@@ -304,23 +370,23 @@ final class HistoryStore {
             summaries[id] = summary; cache[id] = entry
         }
         dirty.removeAll()
-        while !summaries.isEmpty {
-            let index = Index(entries: ordered, blockedTurns: blockedOrder)
-            let overhead = try encoder.encode(index).count
-            let total = summaries.values.reduce(overhead) { $0 + $1.bytes }
-            guard summaries.count > policy.maximumCount || total > policy.maximumBytes || overhead > 4 * 1024 * 1024 else { break }
-            guard let oldest = ordered.last else { break }
+        while true {
+            let rows = ordered
+            let data = try encoder.encode(Index(entries: rows, blockedTurns: blockedOrder))
+            let total = rows.reduce(data.count) { $0 + $1.bytes }
+            if rows.count <= policy.maximumCount, total <= policy.maximumBytes, data.count <= 4 * 1024 * 1024 {
+                try write(data, to: indexURL)
+                indexDirty = false
+                let keep = Set(rows.prefix(8).map(\.id))
+                cache = cache.filter { keep.contains($0.key) }
+                return
+            }
+            guard let oldest = rows.last else { throw CocoaError(.fileWriteOutOfSpace) }
             if let turn = oldest.turnID { block(oldest.sessionKey + ":" + turn) }
             try removeFile(oldest.id)
             summaries[oldest.id] = nil; cache[oldest.id] = nil
             currentUnidentified = currentUnidentified.filter { $0.value != oldest.id }; indexDirty = true
         }
-        if indexDirty {
-            try write(encoder.encode(Index(entries: ordered, blockedTurns: blockedOrder)), to: indexURL)
-            indexDirty = false
-        }
-        // Hot content is bounded separately from the much smaller metadata index.
-        let keep = Set(ordered.prefix(8).map(\.id)); cache = cache.filter { keep.contains($0.key) }
     }
 
     private func isRolloutPromptMirror(_ itemID: String, event: AgentEvent) -> Bool {
@@ -346,6 +412,7 @@ final class HistoryStore {
             guard isFallbackPrompt(previous.id) || isFallbackPrompt(item.id) else { return false }
             // A real prefix can be a user's next independent message; only
             // a truncated mirror may match the beginning of longer text.
+            if hookPrompt(previous, matches: item) || hookPrompt(item, matches: previous) { return true }
             return previous.text == item.text
                 || (item.text.hasSuffix("…") && previous.text.hasPrefix(String(item.text.dropLast())))
                 || (previous.text.hasSuffix("…") && item.text.hasPrefix(String(previous.text.dropLast())))

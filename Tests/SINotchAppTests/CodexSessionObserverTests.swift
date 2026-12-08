@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import SINotchCore
 @testable import SINotch
 
 final class CodexSessionObserverTests: XCTestCase {
@@ -140,6 +141,40 @@ final class CodexSessionObserverTests: XCTestCase {
         XCTAssertFalse(String(data: try JSONEncoder().encode(completed[0].event), encoding: .utf8)!
             .contains("PRIVATE_RESPONSE"))
         XCTAssertTrue(scanner.poll(now: now).isEmpty)
+    }
+
+    @MainActor
+    func testNewRolloutDiscoveredWithFirstTurnPlaysSessionStartExactlyOnce() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        var scanner = CodexRolloutScanner(sessionsRoot: root, includeContent: true)
+        XCTAssertTrue(scanner.poll(now: now.addingTimeInterval(-2)).isEmpty)
+        try append(metadata("vscode"), to: file)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID], at: now), to: file)
+
+        let suite = "si-notch.sound-new-rollout." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "sound")
+        defaults.set(false, forKey: "soundWorking")
+        var played: [Data] = []
+        let player = EventSoundPlayer(defaults: defaults, output: { data, _ in played.append(data); return true })
+        let model = AppModel(defaults: defaults, soundPlayer: player)
+        defer { model.shutdown() }
+
+        let observation = try XCTUnwrap(scanner.poll(now: now, changedPaths: [file]).first)
+        model.receiveCodexObservation(observation.event, bootstrap: observation.isBootstrap)
+        let start = try XCTUnwrap(EventSoundPlayer.wavData(for: .sessionStart))
+        XCTAssertEqual(played, [start])
+        model.receiveCodexObservation(observation.event, bootstrap: observation.isBootstrap)
+        let hook = AgentEvent(sessionID: sessionID, provider: "codex", kind: .working,
+                              timestamp: now.addingTimeInterval(1), id: "codex-hook-fixture")
+        model.receive(try JSONEncoder().encode(hook)) { _ in }
+        XCTAssertEqual(played, [start])
+
+        var restarted = CodexRolloutScanner(sessionsRoot: root, includeContent: true)
+        XCTAssertTrue(try XCTUnwrap(restarted.poll(now: now).first).isBootstrap)
     }
 
     func testCompletedHistoryIsNotReplayed() throws {

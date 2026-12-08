@@ -114,6 +114,7 @@ class CodexHookTests(unittest.TestCase):
                 }
                 event = hook_adapter.event_from_hook(payload)
                 self.assertEqual(event["event"], expected)
+                self.assertEqual(event.get("turn_id"), None if name in ("SessionStart", "SessionEnd") else "turn_456")
                 self.assertEqual(event["provider"], "codex")
                 self.assertEqual(event["session_id"], "thread_123")
                 self.assertEqual(event["cwd"], "/tmp/project")

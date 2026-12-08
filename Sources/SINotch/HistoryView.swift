@@ -136,7 +136,7 @@ struct HistoryView: View {
                 Text(ByteCountFormatter.string(fromByteCount: Int64(history.bytes), countStyle: .file))
             }.font(.system(size: 10)).foregroundStyle(NotchDesign.muted).padding(.horizontal, 22).padding(.vertical, 10)
         }.frame(maxHeight: .infinity, alignment: .top)
-            .usagePresentation(usage, active: presentationVisible)
+            .usagePresentation(usage, active: presentationVisible && history.selected != nil)
             .onDisappear { history.releaseSessionGroups() }
     }
     private func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }

@@ -8,6 +8,12 @@ struct CodexSessionObservation {
     let isBootstrap: Bool
     let isHistoryOnly: Bool
 
+    static func isLiveStart(_ start: Date?, observedSince: Date?, now: Date) -> Bool {
+        guard let start, let observedSince, start > observedSince else { return false }
+        // Rollouts and Desktop round timestamps to milliseconds.
+        return (-0.001...180).contains(now.timeIntervalSince(start))
+    }
+
     init(event: AgentEvent, isBootstrap: Bool, isHistoryOnly: Bool = false) {
         self.event = event; self.isBootstrap = isBootstrap; self.isHistoryOnly = isHistoryOnly
     }
@@ -48,6 +54,7 @@ struct CodexRolloutScanner {
     let includeContent: Bool
     private let historySessionKeys: Set<String>
     var silenceInterval: TimeInterval = 15 * 60
+    private var observationBeganAt: Date?
     private var files: [String: FileState] = [:]
     private var directories = SessionDirectoryCache()
 
@@ -73,7 +80,9 @@ struct CodexRolloutScanner {
                     readIncrement(candidate, state: &state, now: now, into: &observations)
                     files[key] = state
                 }
-            } else if let state = bootstrap(candidate, now: now, into: &observations) {
+            } else if let state = bootstrap(candidate, now: now,
+                liveStartsSince: files[key] == nil && historySessionKeys.isEmpty ? observationBeganAt : nil,
+                into: &observations) {
                 files[key] = state
             }
         }
@@ -88,6 +97,7 @@ struct CodexRolloutScanner {
         }
         let live = Set(selected.map { $0.url.path })
         files = files.filter { live.contains($0.key) }
+        if observationBeganAt == nil { observationBeganAt = now }
         return observations
     }
 
@@ -146,7 +156,7 @@ struct CodexRolloutScanner {
         return found.sorted { $0.modified > $1.modified }
     }
 
-    private func bootstrap(_ candidate: Candidate, now: Date,
+    private func bootstrap(_ candidate: Candidate, now: Date, liveStartsSince: Date? = nil,
                            into observations: inout [CodexSessionObservation]) -> FileState? {
         guard let handle = try? FileHandle(forReadingFrom: candidate.url) else { return nil }
         defer { try? handle.close() }
@@ -176,8 +186,8 @@ struct CodexRolloutScanner {
             guard let boundary = data.firstIndex(of: 10) else { return state }
             data.removeSubrange(...boundary)
         }
-        consume(data, state: &state, now: now, bootstrap: true, into: &observations)
-        if state.activeTurnID != nil, let activity = state.activityAt,
+        consume(data, state: &state, now: now, bootstrap: true, liveStartsSince: liveStartsSince, into: &observations)
+        if !state.visible, state.activeTurnID != nil, let activity = state.activityAt,
            now.timeIntervalSince(activity) >= -60, now.timeIntervalSince(activity) <= 3 * 60 {
             state.visible = true
             observations.append(CodexSessionObservation(event: event(.working, state: state, now: activity,
@@ -203,7 +213,7 @@ struct CodexRolloutScanner {
         consume(bytes, state: &state, now: now, bootstrap: false, into: &observations)
     }
 
-    private func consume(_ bytes: Data, state: inout FileState, now: Date, bootstrap: Bool,
+    private func consume(_ bytes: Data, state: inout FileState, now: Date, bootstrap: Bool, liveStartsSince: Date? = nil,
                          into observations: inout [CodexSessionObservation]) {
         var buffer = state.partial + bytes
         state.partial.removeAll(keepingCapacity: true)
@@ -212,11 +222,18 @@ struct CodexRolloutScanner {
             buffer.removeSubrange(...boundary)
             state.discardingLongLine = false
         }
+        var restoring = bootstrap
         while let boundary = buffer.firstIndex(of: 10) {
             let line = Data(buffer[..<boundary])
             buffer.removeSubrange(...boundary)
             if line.count <= maximumLineBytes, let record = json(line) {
-                consumeRecord(record, state: &state, now: now, bootstrap: bootstrap, into: &observations)
+                // Codex may create the rollout and append its first turn between two polls.
+                // Only a dated start in the observation window makes that turn live.
+                if let since = liveStartsSince, record["type"] as? String == "event_msg",
+                   let payload = record["payload"] as? [String: Any], payload["type"] as? String == "task_started" {
+                    restoring = !CodexSessionObservation.isLiveStart(recordDate(record), observedSince: since, now: now)
+                }
+                consumeRecord(record, state: &state, now: now, bootstrap: restoring, into: &observations)
             }
         }
         if buffer.count > maximumLineBytes { state.discardingLongLine = true }
@@ -232,11 +249,11 @@ struct CodexRolloutScanner {
             state.effort = Self.safeText(payload["effort"], maximum: 128) ?? state.effort
             if state.visible && !bootstrap {
                 observations.append(CodexSessionObservation(event: event(.usageUpdated, state: state,
-                    now: Self.recordDate(record) ?? now, id: "rollout:\(state.activeTurnID ?? "unknown"):model:\(state.offset)"), isBootstrap: false))
+                    now: recordDate(record) ?? now, id: "rollout:\(state.activeTurnID ?? "unknown"):model:\(state.offset)"), isBootstrap: false))
             }
             return
         }
-        guard let stamp = Self.recordDate(record) else { return }
+        guard let stamp = recordDate(record) else { return }
         if includeContent, kind == "response_item", payload["type"] as? String == "message" {
             let role = payload["role"] as? String
             if role == "user", let prompt = SessionSnippet.message(payload["content"]) { state.prompt = prompt; state.message = nil }
@@ -382,12 +399,17 @@ struct CodexRolloutScanner {
         return string
     }
 
-    private static func recordDate(_ record: [String: Any]) -> Date? {
+    private func recordDate(_ record: [String: Any]) -> Date? {
         guard let value = record["timestamp"] as? String else { return nil }
+        return fractionalTimestamp.date(from: value) ?? wholeTimestamp.date(from: value)
+    }
+
+    private let fractionalTimestamp: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
-    }
+        return formatter
+    }()
+    private let wholeTimestamp = ISO8601DateFormatter()
 
     private func json(_ data: Data) -> [String: Any]? {
         guard !data.isEmpty, data.count <= maximumLineBytes else { return nil }
@@ -485,6 +507,10 @@ final class CodexSessionObserver {
         generation &+= 1
         lifecycleLock.unlock()
         queue.async { [weak self] in
+            if let self {
+                self.scanner = CodexRolloutScanner(sessionsRoot: self.scanner.sessionsRoot, includeContent: true)
+                self.desktopScanner = CodexDesktopScanner()
+            }
             self?.timer?.cancel()
             self?.timer = nil
             self?.desktopStream?.stop()

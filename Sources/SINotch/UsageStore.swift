@@ -80,16 +80,26 @@ final class UsageStore {
     }
     static func merge(_ existing: UsageSession?, _ row: UsageSession) -> UsageSession {
         var result = existing ?? row
-        for (id, turn) in row.turns where result.turns[id] == nil || turn.counts.total > result.turns[id]!.counts.total { result.turns[id] = turn }
-        for (id, request) in row.requests ?? [:] {
-            result.requests = result.requests ?? [:]
-            if let prior = result.requests?[id] {
-                if !prior.matchesMeasurement(request) { result.partial = true }
-            } else { result.requests?[id] = request }
-        }
-        for (id, info) in row.turnInfo ?? [:] {
-            result.turnInfo = result.turnInfo ?? [:]
-            if result.turnInfo?[id] == nil || info.status != .working { result.turnInfo?[id] = info }
+        // A single source already owns these dictionaries. Only reconcile
+        // their contents when there is a second source for the same session.
+        if existing != nil {
+            for (id, turn) in row.turns where result.turns[id] == nil || turn.counts.total > result.turns[id]!.counts.total {
+                result.turns[id] = turn
+            }
+            if let requests = row.requests, !requests.isEmpty {
+                if result.requests == nil { result.requests = [:] }
+                for (id, request) in requests {
+                    if let prior = result.requests?[id] {
+                        if !prior.matchesMeasurement(request) { result.partial = true }
+                    } else { result.requests?[id] = request }
+                }
+            }
+            if let info = row.turnInfo, !info.isEmpty {
+                if result.turnInfo == nil { result.turnInfo = [:] }
+                for (id, turn) in info where result.turnInfo?[id] == nil || turn.status != .working {
+                    result.turnInfo?[id] = turn
+                }
+            }
         }
         result.updatedAt = max(result.updatedAt, row.updatedAt); result.partial = result.partial || row.partial
         if result.title == String(result.sessionID.prefix(12)) { result.title = row.title }
@@ -97,16 +107,21 @@ final class UsageStore {
         result.model = row.model ?? result.model; result.connectionName = row.connectionName ?? result.connectionName
         // Rotated/duplicated files may contain disjoint requests in the same turn.
         // The union of request identities is the minimum known total, component by component.
-        let sums = Dictionary(grouping: (result.requests ?? [:]).values, by: \.aggregateID)
-        for (id, requests) in sums {
-            let sum = requests.reduce(TokenCounts.zero) { $0.adding($1.counts) }
+        var sums: [String: (counts: TokenCounts, latest: Date, lastModel: String?)] = [:]
+        for request in (result.requests ?? [:]).values {
+            let prior = sums[request.aggregateID]
+            sums[request.aggregateID] = ((prior?.counts ?? .zero).adding(request.counts),
+                                         max(prior?.latest ?? request.date, request.date), request.model)
+        }
+        for (id, aggregate) in sums {
+            let sum = aggregate.counts
             let previous = result.turns[id]
             let prior = previous?.counts ?? .zero
             let input = max(prior.input, sum.input), output = max(prior.output, sum.output)
             let counts = input == sum.input && output == sum.output ? sum : TokenCounts(input: input, output: output,
                 cached: prior.cached, cacheWrite: prior.cacheWrite, reasoning: prior.reasoning)
-            result.turns[id] = UsageTurn(counts: counts, date: max(previous?.date ?? .distantPast, requests.map(\.date).max()!),
-                                        model: previous?.model ?? requests.last?.model, authoritative: previous?.authoritative ?? true)
+            result.turns[id] = UsageTurn(counts: counts, date: max(previous?.date ?? .distantPast, aggregate.latest),
+                                        model: previous?.model ?? aggregate.lastModel, authoritative: previous?.authoritative ?? true)
         }
         return result
     }

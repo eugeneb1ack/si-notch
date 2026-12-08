@@ -178,7 +178,7 @@ final class FullScreenTests: XCTestCase {
     }
 
     @MainActor
-    func testEnteringFullscreenDismissesExpansionAndRejectsAllOverlayReopenRoutes() async throws {
+    func testFullscreenSuppressesAmbientRoutesButAcceptsAnExplicitMenuOpen() async throws {
         _ = NSApplication.shared
         let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.fullscreen-tests." + UUID().uuidString)!)
         var fullScreen = false
@@ -214,6 +214,18 @@ final class FullScreenTests: XCTestCase {
         XCTAssertFalse(visible)
         XCTAssertEqual(focusCount, 1, "An invisible overlay must not steal keyboard focus")
         XCTAssertEqual(model.tab, .sessions, "A blocked expansion does not change the current tab")
+        let delegate = AppDelegate(model: model)
+        delegate.openIslandFromMenu()
+        XCTAssertTrue(model.expanded)
+        XCTAssertTrue(visible)
+        XCTAssertNotNil(model.menuFullscreenDisplayID)
+        XCTAssertFalse(adapter.canAutomaticallyReveal(for: nil))
+        model.setExpanded(false)
+        XCTAssertNil(model.menuFullscreenDisplayID)
+        XCTAssertFalse(visible)
+        delegate.toggleIsland()
+        model.hover(true)
+        XCTAssertFalse(model.expanded)
         fullScreen = false
         adapter.refresh()
         XCTAssertTrue(visible)

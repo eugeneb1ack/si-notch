@@ -70,6 +70,9 @@ def event_from_hook(hook):
         "id": "codex-hook-" + uuid.uuid4().hex,
         "timestamp": time.time(),
     }
+    turn = safe_identifier(hook.get("turn_id"))
+    if turn and name not in ("SessionStart", "SessionEnd"):
+        event["turn_id"] = turn
     # Codex sends null explicitly for threads without a local rollout.
     if "transcript_path" in hook and hook["transcript_path"] is None:
         event["codex_hook_transcriptless"] = True

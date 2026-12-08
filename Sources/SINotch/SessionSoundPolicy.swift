@@ -31,6 +31,10 @@ struct SessionSoundPolicy {
 
     mutating func consume(_ event: AgentEvent, status: AgentStatus,
                           restoring: Bool = false) -> EventSoundPlayer.Cue? {
+        // Desktop can hydrate an empty thread before its first prompt. Even a
+        // repeated idle snapshot carries no evidence that the session was heard.
+        if event.kind == .sessionStarted, status == .idle, event.turnID == nil,
+           event.id?.hasPrefix("desktop-stream:") == true, event.provider == "codex" { return nil }
         let id = Self.canonical(event.sessionID)
         let key = event.provider.lowercased() + "\0" + id
         var session = sessions[key] ?? Session()

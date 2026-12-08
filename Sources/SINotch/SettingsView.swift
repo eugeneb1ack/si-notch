@@ -321,7 +321,9 @@ struct SettingsView: View {
                     Label(L10n.tr("settings.resetDisplay"), systemImage: "arrow.counterclockwise")
                 }.controlSize(.small)
             }
+            #if SI_NATIVE_LIVE_ACTIVITY
             SessionLiveSettings(presentation: model.sessionPresentation, model: model)
+            #endif
             if model.sessionPresentation.mode == .notch {
                 GroupBox(L10n.tr("settings.visibility")) {
                     VStack(alignment: .leading, spacing: 10) {

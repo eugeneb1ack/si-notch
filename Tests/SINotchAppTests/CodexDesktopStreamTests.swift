@@ -108,6 +108,20 @@ final class CodexDesktopStreamTests: XCTestCase {
         }
     }
 
+    func testFirstActiveSnapshotClassifiesTheTurnByItsStartTime() {
+        let now = Date()
+        let id = UUID().uuidString
+        for offset in [-30.0, -1.0, 60.0] {
+            var feed = CodexDesktopFeed(observationBeganAt: now.addingTimeInterval(-2))
+            let turn: [String: Any] = ["id": UUID().uuidString, "status": "inProgress",
+                "turnStartedAtMs": now.addingTimeInterval(offset).timeIntervalSince1970 * 1000]
+            let update = feed.consume(id: id, host: "local", change: ["type": "snapshot",
+                "revision": 1, "conversationState": ["id": id, "turns": [turn]]], now: now)
+            XCTAssertEqual(update.event?.kind, .working)
+            XCTAssertEqual(update.bootstrap, offset != -1)
+        }
+    }
+
     func testAllParallelSessionsSubscribeBeyondEight() throws {
         let server = try DesktopSocket()
         defer { server.finish() }

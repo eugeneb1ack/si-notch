@@ -7,6 +7,12 @@ case "${SI_NATIVE_ACTIVITY:-off}" in
   required|auto) ;;
   *) echo 'SI_NATIVE_ACTIVITY must be auto, required or off' >&2; exit 2 ;;
 esac
+if [[ "$(python3 -c 'import json; print(json.load(open("release.json")).get("nativeActivity", True))')" == False ]]; then
+  if [[ "$SI_NATIVE_ACTIVITY" == required ]]; then
+    echo 'Live Activity is disabled for this release.' >&2; exit 1
+  fi
+  exit 0
+fi
 sdk="$(xcrun --sdk macosx --show-sdk-version)"
 major=${sdk%%.*}
 minor=${sdk#*.}; minor=${minor%%.*}

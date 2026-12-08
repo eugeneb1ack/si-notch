@@ -245,7 +245,7 @@
 "settings.hideWhenIdle" = "Hide when idle";
 "settings.hideWhenIdleHelp" = "The island hides after 30 seconds without active work or a pending request. New activity or interaction brings it back.";
 "settings.hideInFullScreen" = "Hide in full-screen apps";
-"settings.hideInFullScreenHelp" = "Hide the notch overlay in native full screen. The app never opens an overlay while this setting is on.";
+"settings.hideInFullScreenHelp" = "Keep the notch hidden in full screen until you choose Open si-notch from the menu bar.";
 "settings.suppressTargetFrontmost" = "Do not auto-expand over the target app";
 "settings.suppressTargetHelp" = "Uses the event’s app address to detect the frontmost app. This is an app-level approximation, not terminal-tab detection.";
 "settings.dismissOutside" = "Collapse automatic expansion on outside click";

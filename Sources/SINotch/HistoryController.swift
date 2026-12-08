@@ -176,7 +176,7 @@ private final class HistoryWorker {
                 return
             }
             do {
-                let entry = try store?.entry(id)
+                let entry = try store?.presentedEntry(id)
                 if let sessionKey, let entry, entry.summary.sessionKey != sessionKey {
                     completion(nil, true)
                 } else {
@@ -252,5 +252,5 @@ private final class HistoryWorker {
             queue.asyncAfter(deadline: .now() + 0.05, execute: work)
         }
     }
-    private func publish(error: Bool = false) { onChange?(store?.ordered ?? [], store?.bytes ?? 0, error) }
+    private func publish(error: Bool = false) { onChange?(store?.presentedSummaries() ?? [], store?.bytes ?? 0, error) }
 }

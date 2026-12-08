@@ -166,12 +166,12 @@ final class SessionSoundPolicyTests: XCTestCase {
     }
 
     @MainActor
-    func testEmptyDesktopBootstrapCannotConsumeTheFirstRealWorkCue() throws {
+    func testEmptyDesktopBootstrapPreservesSessionStartWhenWorkingSoundIsOff() throws {
         let suite = "si-notch.sound-desktop-bootstrap." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "sound")
-        defaults.set(true, forKey: "soundWorking")
+        defaults.set(false, forKey: "soundWorking")
         defaults.set(false, forKey: "autoExpand")
         var recordings: [Data] = []
         let player = EventSoundPlayer(defaults: defaults, output: { data, _ in
@@ -203,7 +203,7 @@ final class SessionSoundPolicyTests: XCTestCase {
         XCTAssertEqual(model.store.sessions[session]?.status, .working)
         try ingest(revision: 3, status: "completed")
         XCTAssertEqual(model.store.sessions[session]?.status, .completed)
-        XCTAssertEqual(recordings, [try XCTUnwrap(EventSoundPlayer.wavData(for: .working)),
+        XCTAssertEqual(recordings, [try XCTUnwrap(EventSoundPlayer.wavData(for: .sessionStart)),
                                     try XCTUnwrap(EventSoundPlayer.wavData(for: .completion))])
     }
 
