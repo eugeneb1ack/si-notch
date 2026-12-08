@@ -780,3 +780,15 @@
 "live.stopped" = "Системный индикатор закрыт";
 "live.switching" = "Завершаем Live Activity…";
 "live.openSessions" = "Открыть сессии";
+
+"request.count" = "Запросы · %d";
+"request.continuation" = "Продолжение";
+"request.expanded" = "Развёрнуто";
+"request.collapsed" = "Свёрнуто";
+"request.showMore" = "Ещё запросы";
+"request.noPrompt" = "Текст запроса недоступен";
+"request.openRecord" = "Открыть запись целиком";
+"request.noContent" = "Запись больше недоступна";
+"request.moreMessages" = "В полной записи есть ещё сообщения";
+"request.currentPending" = "Текущий запрос · нет в истории";
+"request.recordsCount" = "Записи · %d";

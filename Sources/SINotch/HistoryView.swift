@@ -7,6 +7,20 @@ struct HistoryView: View {
     @ObservedObject var usage: UsageController
     var presentationVisible = true
     var openUsage: (String) -> Void
+    @State private var expandedSessionKey: String?
+    private let timeline: @MainActor () -> HistorySessionTimeline
+
+    init(history: HistoryController, usage: UsageController, presentationVisible: Bool = true,
+         initialExpandedSessionKey: String? = nil,
+         timeline: @autoclosure @escaping @MainActor () -> HistorySessionTimeline = HistorySessionTimeline(),
+         openUsage: @escaping (String) -> Void) {
+        self.history = history
+        self.usage = usage
+        self.presentationVisible = presentationVisible
+        self.openUsage = openUsage
+        self.timeline = timeline
+        _expandedSessionKey = State(initialValue: initialExpandedSessionKey)
+    }
     var body: some View {
         VStack(spacing: 0) {
             if history.error {
@@ -69,7 +83,10 @@ struct HistoryView: View {
                     .textFieldStyle(.plain).font(.system(size: 12)).padding(10)
                     .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                     .padding(.horizontal, 20).padding(.bottom, 10)
-                    .onChange(of: history.search) { _, _ in history.visibleCount = 50 }
+                    .onChange(of: history.search) { _, _ in
+                        history.visibleCount = 50
+                        expandedSessionKey = nil
+                    }
                 if history.loading { ProgressView().controlSize(.small).padding(24) }
                 else if history.records.isEmpty {
                     VStack(spacing: 10) {
@@ -79,17 +96,34 @@ struct HistoryView: View {
                             .multilineTextAlignment(.center).frame(maxWidth: 330)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    let matches = history.matching
+                    let groups = history.sessionGroups(matching: history.search)
                     ScrollView {
-                        LazyVStack(spacing: 3) {
-                            ForEach(Array(matches.prefix(history.visibleCount))) { item in
-                                Button { history.open(item.id) } label: {
-                                    HistoryRow(summary: item, tokens: usage.task(session: item.sessionKey, turn: item.turnID)?.counts?.total,
-                                               partial: usage.task(session: item.sessionKey, turn: item.turnID)?.partial == true)
-                                }.buttonStyle(.plain)
+                        LazyVStack(spacing: 4) {
+                            ForEach(groups.prefix(history.visibleCount)) { group in
+                                let count = group.turnCount + group.partialCount
+                                let expandable = count > 1
+                                let expanded = expandable && expandedSessionKey == group.id
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Button {
+                                        if expandable { expandedSessionKey = expanded ? nil : group.id }
+                                        else { history.open(group.latest.id) }
+                                    } label: {
+                                        HistoryRow(summary: group.latest, isExpanded: expanded, entryCount: count,
+                                                   hasPartialRecords: group.partialCount > 0)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityValue(expandable ? L10n.tr(expanded ? "request.expanded" : "request.collapsed") : "")
+                                    .accessibilityIdentifier("history-session-\(group.id)")
+                                    if expanded {
+                                        SessionRequestList(history: history, sessionKey: group.id,
+                                            visible: presentationVisible, showsHeading: false,
+                                            matching: history.search, timeline: timeline(), openRecord: history.open)
+                                            .padding(.leading, 18).padding(.trailing, 4).padding(.bottom, 5)
+                                    }
+                                }
                             }
-                            if matches.isEmpty { Text(L10n.tr("history.noMatches")).font(.system(size: 12)).foregroundStyle(.secondary).padding(24) }
-                            if matches.count > history.visibleCount {
+                            if groups.isEmpty { Text(L10n.tr("history.noMatches")).font(.system(size: 12)).foregroundStyle(.secondary).padding(24) }
+                            if groups.count > history.visibleCount {
                                 Button(L10n.tr("history.more")) { history.visibleCount += 50 }.buttonStyle(.plain).font(.system(size: 11)).padding(12)
                             }
                         }.padding(.horizontal, 16).padding(.bottom, 12)
@@ -103,14 +137,16 @@ struct HistoryView: View {
             }.font(.system(size: 10)).foregroundStyle(NotchDesign.muted).padding(.horizontal, 22).padding(.vertical, 10)
         }.frame(maxHeight: .infinity, alignment: .top)
             .usagePresentation(usage, active: presentationVisible)
+            .onDisappear { history.releaseSessionGroups() }
     }
     private func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
 }
 
 private struct HistoryRow: View {
     let summary: HistorySummary
-    var tokens: Int?
-    var partial = false
+    var isExpanded: Bool
+    var entryCount: Int
+    var hasPartialRecords: Bool
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: summary.historySymbol)
@@ -122,9 +158,14 @@ private struct HistoryRow: View {
                 HStack(alignment: .top, spacing: 8) {
                     Text(summary.historyTitle).font(.system(size: 12, weight: .medium))
                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                    if let tokens { Text(TokenFormat.compact(tokens)).font(.system(size: 10)).monospacedDigit().foregroundStyle(NotchDesign.secondary).help(L10n.tr("task.tokens")) }
-                    if partial { Image(systemName: "info.circle").font(.caption).help(L10n.tr("tokens.partial")) }
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .medium))
+                    if entryCount > 1 {
+                        Text(L10n.tr(hasPartialRecords ? "request.recordsCount" : "request.count", entryCount))
+                            .font(.system(size: 9, weight: .medium)).monospacedDigit()
+                            .foregroundStyle(NotchDesign.secondary).lineLimit(1).fixedSize()
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(.white.opacity(0.06), in: Capsule())
+                    }
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .medium))
                         .foregroundStyle(NotchDesign.muted).padding(.top, 3).accessibilityHidden(true)
                 }
                 HStack(spacing: 6) {
@@ -145,7 +186,7 @@ private struct HistoryRow: View {
                 }.font(.system(size: 10)).foregroundStyle(NotchDesign.secondary)
             }
         }.padding(.horizontal, 11).padding(.vertical, 10)
-            .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+            .background(.white.opacity(isExpanded ? 0.07 : 0.045), in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())
             .help(L10n.tr("history.statusHelp", summary.status.historyLabel))
     }

@@ -104,6 +104,7 @@ final class AppModel: ObservableObject {
     private var expansionGeneration: UInt64 = 0
     private var revealGeneration: UInt64 = 0
     private var expansionOrigin: IslandExpansionOrigin = .manual
+    private var requestBrowseSessionID: String?
     private var codexServiceSessions = CodexServiceSessionFilter()
     private var observedAttention: [String: (id: String, seenAt: TimeInterval)] = [:]
     var pointerInside = false
@@ -115,7 +116,6 @@ final class AppModel: ObservableObject {
     let usage = UsageController()
     let quota: CodexQuotaController
     let history: HistoryController
-    private var historySubscription: AnyCancellable?
     private var sessionSounds = SessionSoundPolicy()
     private var presenceObservers: [NSObjectProtocol] = []
 
@@ -303,6 +303,14 @@ final class AppModel: ObservableObject {
     }
     var showingHistory: Bool { activeFilter == "history.title" }
 
+    // Provider approval handlers can set selectedID automatically. Do not
+    // mount an archive or surface old prompts on an ambient hover/reveal.
+    func canBrowseSessionRequests(sessionID: String) -> Bool {
+        expanded && expansionOrigin == .manual && tab == .sessions && !showingHistory &&
+            selectedID == sessionID && requestBrowseSessionID == sessionID &&
+            pending[sessionID] == nil && codexInteractions[sessionID]?.isEmpty != false
+    }
+
     func measureSessionCards(_ values: [String: CGFloat]) {
         let valid = values.filter { store.sessions[$0.key] != nil && $0.value.isFinite && (30...10000).contains($0.value) }
         guard valid.contains(where: { abs((measuredSessionHeights[$0.key] ?? 0) - $0.value) > 0.5 }) else { return }
@@ -329,7 +337,6 @@ final class AppModel: ObservableObject {
         self.remoteConnections = RemoteConnectionManager(defaults: defaults)
         self.soundPlayer = soundPlayer ?? EventSoundPlayer(defaults: defaults)
         self.history = HistoryController(policy: HistoryPolicy(defaults: defaults))
-        historySubscription = history.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         remoteSubscription = remoteConnections.objectWillChange.sink { [weak self] _ in
             Task { @MainActor in self?.revision += 1; self?.onLayout?() }
         }
@@ -765,7 +772,11 @@ final class AppModel: ObservableObject {
             for id in expired { cancelRequest(id) }
         }
         let after = changedStore ? sessions : before
-        if let selectedID, !after.contains(where: { $0.id == selectedID }) { self.selectedID = nil; changed = true }
+        if let selectedID, !after.contains(where: { $0.id == selectedID }) {
+            self.selectedID = nil
+            requestBrowseSessionID = nil
+            changed = true
+        }
         if changed || (changedStore && before.map(\.id) != after.map(\.id)) { revision += 1; onLayout?() }
     }
 
@@ -827,6 +838,7 @@ final class AppModel: ObservableObject {
         if let request = requests.first, let session = store.sessions[id], !sessionFilter.hides(path: session.projectPath, firstPrompt: session.firstPrompt) {
             inject(["event": request.isApproval ? "approval.request" : "agent.waiting", "provider": "codex",
                 "session_id": id, "attention_request_id": request.id])
+            if selectedID != id { requestBrowseSessionID = nil }
             selectedID = id
             showAgents = false
         }
@@ -877,7 +889,7 @@ final class AppModel: ObservableObject {
             appOwnedTitles[id] = nil
             appOwnedMessages[id] = nil
             measuredSessionHeights[id] = nil
-            if selectedID == id { selectedID = nil }
+            if selectedID == id { selectedID = nil; requestBrowseSessionID = nil }
         }
         revision += 1
         onLayout?()
@@ -905,6 +917,7 @@ final class AppModel: ObservableObject {
     func json(_ object: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8) }
     func setExpanded(_ value: Bool, origin: IslandExpansionOrigin = .manual, reason: String? = nil) {
         guard !value || (canExpandNotch && (origin == .manual || sessionPresentation.allowsNotch)) else { return }
+        if !value { requestBrowseSessionID = nil }
         if !value && livePanelPhase == .open {
             livePanelPointerEntered = false
             livePanelPhase = .closing
@@ -1071,6 +1084,7 @@ final class AppModel: ObservableObject {
             cancelRevealTimer()
             presentationPolicy?.expansionChanged(true, origin: .manual)
         }
+        requestBrowseSessionID = expanded ? id : nil
         selectedID = id
         if let id { reminders.cancel(id) }
         onLayout?()

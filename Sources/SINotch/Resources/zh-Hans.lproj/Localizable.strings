@@ -780,3 +780,15 @@
 "live.stopped" = "系统实时活动已关闭";
 "live.switching" = "正在结束实时活动…";
 "live.openSessions" = "打开会话";
+
+"request.count" = "请求 · %d";
+"request.continuation" = "后续请求";
+"request.expanded" = "已展开";
+"request.collapsed" = "已折叠";
+"request.showMore" = "更多请求";
+"request.noPrompt" = "请求文本不可用";
+"request.openRecord" = "打开完整记录";
+"request.noContent" = "这条记录已不可用";
+"request.moreMessages" = "完整记录中还有更多消息";
+"request.currentPending" = "当前请求 · 未在历史记录中";
+"request.recordsCount" = "记录 · %d";

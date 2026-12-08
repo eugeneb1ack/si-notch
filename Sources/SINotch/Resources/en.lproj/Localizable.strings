@@ -780,3 +780,15 @@
 "live.stopped" = "System Live Activity was dismissed";
 "live.switching" = "Ending Live Activity…";
 "live.openSessions" = "Open Sessions";
+
+"request.count" = "Requests · %d";
+"request.continuation" = "Follow-up";
+"request.expanded" = "Expanded";
+"request.collapsed" = "Collapsed";
+"request.showMore" = "More requests";
+"request.noPrompt" = "Request text unavailable";
+"request.openRecord" = "Open full record";
+"request.noContent" = "This record is no longer available";
+"request.moreMessages" = "More messages in the full record";
+"request.currentPending" = "Current request · not in History";
+"request.recordsCount" = "Records · %d";

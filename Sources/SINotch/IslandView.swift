@@ -311,7 +311,6 @@ struct SessionCard: View {
     let session: AgentSession
     @ObservedObject var model: AppModel
     @AppStorage("appLanguage") var appLanguage = "auto"
-    @State private var promptExpanded = false
     @AppStorage("fontSize") var fontSize = 11.0
     @AppStorage("showModel") var showModel = true
     @AppStorage("showReasoning") var showReasoning = true
@@ -449,14 +448,16 @@ struct SessionCard: View {
                             .lineSpacing(3).lineLimit(5).textSelection(.enabled)
                     }.padding(.top, 2)
                 }
-                if let prompt = info.taskPrompt {
-                    DisclosureGroup(isExpanded: $promptExpanded) {
-                        Text(prompt).font(.system(size: max(10, min(16, fontSize)))).foregroundStyle(NotchDesign.secondary)
-                            .lineSpacing(3).lineLimit(6).textSelection(.enabled)
-                    } label: {
-                        Text(L10n.tr("session.task")).font(.system(size: 10, weight: .medium)).foregroundStyle(NotchDesign.muted)
-                    }.tint(NotchDesign.muted).padding(.top, 2)
-                        .transaction { $0.animation = nil; $0.disablesAnimations = true }
+                if showActivity && !needsAgentResponse && model.canBrowseSessionRequests(sessionID: session.id) {
+                    SessionRequestList(history: model.history, sessionKey: HistoryStore.sessionKey(session),
+                        visible: model.expanded && model.tab == .sessions, fontSize: fontSize,
+                        fallbackPrompt: info.taskPrompt,
+                        currentTurnID: session.status == .working ? session.turnID : nil, openRecord: { id in
+                            model.activeFilter = "history.title"
+                            model.history.open(id)
+                        })
+                } else if let prompt = info.taskPrompt {
+                    SessionFallbackPrompt(prompt: prompt, fontSize: fontSize)
                 }
                 if showTasks, !session.tasks.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {

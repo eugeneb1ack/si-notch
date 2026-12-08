@@ -254,6 +254,8 @@ enum QAExporter {
                     try await exportScreenViews()
                 } else if CommandLine.arguments.contains("--qa-history-only") {
                     try await exportHistory()
+                } else if CommandLine.arguments.contains("--qa-session-requests-only") {
+                    try await exportSessionRequests()
                 } else if CommandLine.arguments.contains("--qa-service-only") {
                     try await exportMemoryServices()
                 } else if CommandLine.arguments.contains("--qa-interaction-only") {
@@ -625,6 +627,96 @@ enum QAExporter {
             model.history.clear(); model.history.shutdown(); try await pause(0.1)
             check("history-clear", model.history.records.isEmpty && model.sessions.isEmpty,
                   "Clear removes only the isolated QA archive and leaves the live session store alone.")
+        }
+
+        func exportSessionRequests() async throws {
+            // Executed before AppModel.start, with synthetic text and an
+            // exclusive archive. No real transcripts or services are used.
+            let model = delegate.model
+            let history = model.history
+            history.configure(HistoryPolicy(enabled: true, count: 50, megabytes: 5))
+            history.start(directory: directory.appendingPathComponent("session-requests-fixture"))
+            defer { history.shutdown() }
+            let base = Date()
+            let prompts = [
+                ("first", "Check the original requirements", "The requirements are ready to review."),
+                ("second", "What could we simplify?", "The session can stay open across repeated requests."),
+                ("third", "Show an example for Lane", "A worker can keep the same conversation identity."),
+                ("fourth", "Verify the result one more time", "The four requests have one parent session.")
+            ]
+            func append(_ prompt: (String, String, String), index: Int, connection: String) {
+                let at = base.addingTimeInterval(Double(index - 12) * 60)
+                var session = AgentSession(id: "qa-shared-session", provider: "hermes", title: "Request review",
+                    projectPath: "/qa/si-notch", status: .completed, createdAt: at)
+                session.connectionID = connection
+                let event = AgentEvent(sessionID: session.id, provider: session.provider, kind: .completed,
+                    timestamp: at, title: session.title, projectPath: session.projectPath,
+                    firstPrompt: prompt.1, turnID: "qa-turn-" + prompt.0,
+                    connectionID: connection, historyItems: [
+                        .init(id: "user-" + prompt.0, role: .user, text: prompt.1),
+                        .init(id: "reply-" + prompt.0, role: .assistant, text: prompt.2)
+                    ])
+                history.record(event, session: session)
+            }
+            for (index, prompt) in prompts.enumerated() { append(prompt, index: index, connection: "qa-connection-a") }
+            append(("other", "Unrelated request on the other host", "This belongs to the other card."), index: 4,
+                   connection: "qa-connection-b")
+            let flushed = await history.finishPendingWrites()
+            check("session-requests-fixture-durable", flushed && history.records.count == 5,
+                "Five synthetic native turns are indexed across two distinct remote connections.")
+            let groups = history.sessionGroups(matching: "")
+            guard let group = groups.first(where: { $0.turnCount == 4 }) else {
+                throw ExportError.fixtureNotApplied("session request groups")
+            }
+            check("session-requests-isolate-connection", groups.count == 2 && groups.map(\.turnCount).sorted() == [1, 4],
+                "The same upstream session identifier does not merge separate remote connections.")
+            let timeline = HistorySessionTimeline()
+            timeline.activate(history, sessionKey: group.id)
+            check("session-requests-initial-window", timeline.totalCount == 4 && timeline.rows.count == 3 && timeline.hasMore,
+                "The disclosure starts with three of the four newest known turns.")
+            timeline.showMore()
+            check("session-requests-show-more", timeline.rows.count == 4 && !timeline.hasMore,
+                  "Showing older requests stays inside this session.")
+            guard let newest = timeline.rows.first else { throw ExportError.fixtureNotApplied("session requests") }
+            timeline.toggle(newest.id)
+            for _ in 0..<20 {
+                if timeline.detail?.id == newest.id { break }
+                try await pause(0.03)
+            }
+            check("session-requests-open-exact-body", timeline.detail?.id == newest.id &&
+                timeline.detail?.items.contains(where: { $0.role == .user && $0.text == prompts[3].1 }) == true,
+                "A disclosure opens the exact user message of the chosen turn, not the other host’s turn.")
+            timeline.deactivate()
+
+            func openedTimeline() async throws -> HistorySessionTimeline {
+                let client = HistorySessionTimeline()
+                client.activate(history, sessionKey: group.id)
+                client.toggle(newest.id)
+                for _ in 0..<20 {
+                    if client.detail?.id == newest.id { return client }
+                    try await pause(0.03)
+                }
+                throw ExportError.fixtureNotApplied("session request disclosure")
+            }
+
+            for language in ["en", "ru", "zh-Hans"] {
+                overrides["appLanguage"] = language; applyOverrides()
+                let historyTimeline = try await openedTimeline()
+                try await captureHosted(
+                    HistoryView(history: history, usage: model.usage, initialExpandedSessionKey: group.id,
+                                timeline: historyTimeline, openUsage: { _ in })
+                        .preferredColorScheme(.dark).background(.black),
+                    name: "history-session-requests-\(language)", language: language, size: NSSize(width: 470, height: 660))
+                historyTimeline.deactivate()
+                let cardTimeline = try await openedTimeline()
+                try await captureHosted(
+                    SessionRequestList(history: history, sessionKey: group.id, visible: true, showsHeading: true,
+                                       matching: "", fontSize: 11, fallbackPrompt: nil, timeline: cardTimeline,
+                                       openRecord: { _ in })
+                        .padding(14).preferredColorScheme(.dark).background(.black),
+                    name: "session-card-requests-\(language)", language: language, size: NSSize(width: 380, height: 500))
+                cardTimeline.deactivate()
+            }
         }
 
         func clearFixtures() {

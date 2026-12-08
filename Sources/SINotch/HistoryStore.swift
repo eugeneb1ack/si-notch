@@ -66,7 +66,7 @@ final class HistoryStore {
     private(set) var summaries: [UUID: HistorySummary] = [:]
     private var cache: [UUID: HistoryEntry] = [:]
     private var dirty: Set<UUID> = []
-    private var current: [String: UUID] = [:]
+    private var currentUnidentified: [String: UUID] = [:]
     private var blockedTurns: Set<String> = []
     private var blockedOrder: [String] = []
     private var indexDirty = false
@@ -113,7 +113,9 @@ final class HistoryStore {
                 summaries[id] = summary
             }
         }
-        for summary in ordered.reversed() { current[summary.sessionKey] = summary.id }
+        for summary in ordered.reversed() where summary.turnID == nil {
+            currentUnidentified[summary.sessionKey] = summary.id
+        }
         indexDirty = true
         try flush()
     }
@@ -126,7 +128,9 @@ final class HistoryStore {
         if turn != nil, blockedTurns.contains(turnKey) { return false }
         var content = (event.historyItems ?? []).compactMap { item -> AgentHistoryItem? in
             guard let text = SessionSnippet.text(item.text, limit: Self.maximumTextCharacters) else { return nil }
-            return AgentHistoryItem(id: item.id, role: item.role, text: text)
+            let id = item.role == .user && isRolloutPromptMirror(item.id, event: event)
+                ? "prompt:" + digest(text) : item.id
+            return AgentHistoryItem(id: id, role: item.role, text: text)
         }
         if content.isEmpty && event.id?.hasPrefix("rollout:") != true {
             if let prompt = SessionSnippet.text(event.firstPrompt, limit: Self.maximumTextCharacters) {
@@ -151,15 +155,19 @@ final class HistoryStore {
                 blockedOrder = blockedOrder.filter { blockedTurns.contains($0) }
             } else if blockedTurns.contains(where: { $0.hasPrefix(key + ":prompt:") }) { return false }
         }
-        var id = current[key]
+        // Transport arrival order does not establish turn identity. Never
+        // promote a hook draft to the next reported native turn or write a
+        // turn-less callback over an identified turn. Retain those fragments
+        // in their original session, explicitly without a native turn ID.
+        var id: UUID?
         if let turn {
             id = summaries.values.first { $0.sessionKey == key && $0.turnID == turn }?.id
-            // Attach a newly discovered native turn to the hook's open draft.
-            if id == nil, let candidate = current[key], let summary = summaries[candidate],
-               summary.turnID == nil, !isTerminal(summary.status) { id = candidate }
-        } else if let candidate = id, let summary = summaries[candidate], isTerminal(summary.status),
-                  [.working, .sessionStarted].contains(event.kind), content.contains(where: { $0.role == .user }) {
-            id = nil
+        } else {
+            id = currentUnidentified[key]
+            if let candidate = id, let summary = summaries[candidate], isTerminal(summary.status),
+               [.working, .sessionStarted].contains(event.kind), content.contains(where: { $0.role == .user }) {
+                id = nil
+            }
         }
         guard id != nil || !content.isEmpty else { return false }
         var record = try id.flatMap { try entry($0) } ?? HistoryEntry(summary: HistorySummary(
@@ -180,13 +188,12 @@ final class HistoryStore {
             if item.text.count == Self.maximumTextCharacters && item.text.hasSuffix("…") { record.truncated = true }
             if let index = record.items.firstIndex(where: { $0.id == item.id && $0.role == item.role }) {
                 record.items[index] = item
-            } else if let index = record.items.firstIndex(where: {
-                item.role != .command && $0.role == item.role && ($0.text == item.text ||
-                    $0.text.hasPrefix(item.text.hasSuffix("…") ? String(item.text.dropLast()) : item.text) ||
-                    item.text.hasPrefix($0.text.hasSuffix("…") ? String($0.text.dropLast()) : $0.text))
-            }) {
-                // Native stream and rollout/hook may describe the same item.
-                // Keep the more complete copy, without appending each delta.
+            } else if let index = record.items.firstIndex(where: { canCoalesce($0, with: item) }) {
+                // Only source-known fallback prompt mirrors may be deduped
+                // by text. A second opaque user ID is a second utterance.
+                if item.role == .user, isFallbackPrompt(record.items[index].id), !isFallbackPrompt(item.id) {
+                    record.items[index].id = item.id
+                }
                 if item.text.count > record.items[index].text.count { record.items[index].text = item.text }
             } else {
                 record.items.append(item)
@@ -199,7 +206,7 @@ final class HistoryStore {
         while try encoder.encode(record).count > Self.maximumEntryBytes, record.items.count > 1 {
             record.items.remove(at: record.items.count > 2 ? 1 : 0); record.truncated = true
         }
-        current[key] = record.id
+        if turn == nil { currentUnidentified[key] = record.id }
         cache[record.id] = record; summaries[record.id] = record.summary; dirty.insert(record.id)
         indexDirty = true
         if cache.count > 8 { try flush() }
@@ -244,7 +251,15 @@ final class HistoryStore {
     }
 
     static func sessionKey(_ event: AgentEvent) throws -> String {
-        let data = try JSONEncoder().encode([event.provider.lowercased(), event.connectionID ?? "", event.sessionID])
+        try sessionKey(provider: event.provider, connection: event.connectionID, session: event.sessionID)
+    }
+
+    static func sessionKey(_ session: AgentSession) -> String {
+        (try? sessionKey(provider: session.provider, connection: session.connectionID, session: session.id)) ?? ""
+    }
+
+    private static func sessionKey(provider: String, connection: String?, session: String) throws -> String {
+        let data = try JSONEncoder().encode([provider.lowercased(), connection ?? "", session])
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -275,7 +290,7 @@ final class HistoryStore {
             }
         }
         for id in summaries.keys { try removeFile(id) }
-        cache.removeAll(); dirty.removeAll(); summaries.removeAll(); current.removeAll()
+        cache.removeAll(); dirty.removeAll(); summaries.removeAll(); currentUnidentified.removeAll()
         indexDirty = true; try flush()
     }
     func flush() throws {
@@ -298,7 +313,7 @@ final class HistoryStore {
             if let turn = oldest.turnID { block(oldest.sessionKey + ":" + turn) }
             try removeFile(oldest.id)
             summaries[oldest.id] = nil; cache[oldest.id] = nil
-            current = current.filter { $0.value != oldest.id }; indexDirty = true
+            currentUnidentified = currentUnidentified.filter { $0.value != oldest.id }; indexDirty = true
         }
         if indexDirty {
             try write(encoder.encode(Index(entries: ordered, blockedTurns: blockedOrder)), to: indexURL)
@@ -306,6 +321,39 @@ final class HistoryStore {
         }
         // Hot content is bounded separately from the much smaller metadata index.
         let keep = Set(ordered.prefix(8).map(\.id)); cache = cache.filter { keep.contains($0.key) }
+    }
+
+    private func isRolloutPromptMirror(_ itemID: String, event: AgentEvent) -> Bool {
+        guard event.provider.lowercased() == "codex", let eventID = event.id else { return false }
+        for (eventPrefix, itemPrefix) in [("rollout:user:", "user-"), ("rollout:message:", "message-")] {
+            guard eventID.hasPrefix(eventPrefix) else { continue }
+            let offset = eventID.dropFirst(eventPrefix.count)
+            return !offset.isEmpty && offset.utf8.allSatisfy { (48...57).contains($0) }
+                && itemID == itemPrefix + offset
+        }
+        return false
+    }
+
+    private func isFallbackPrompt(_ id: String) -> Bool {
+        guard id.hasPrefix("prompt:") else { return false }
+        let hash = id.utf8.dropFirst(7)
+        return hash.count == 64 && hash.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    private func canCoalesce(_ previous: AgentHistoryItem, with item: AgentHistoryItem) -> Bool {
+        guard previous.role == item.role, item.role != .command else { return false }
+        if item.role == .user {
+            guard isFallbackPrompt(previous.id) || isFallbackPrompt(item.id) else { return false }
+            // A real prefix can be a user's next independent message; only
+            // a truncated mirror may match the beginning of longer text.
+            return previous.text == item.text
+                || (item.text.hasSuffix("…") && previous.text.hasPrefix(String(item.text.dropLast())))
+                || (previous.text.hasSuffix("…") && item.text.hasPrefix(String(previous.text.dropLast())))
+        }
+        // Preserve the existing streamed-assistant and rollout mirror behavior.
+        return previous.text == item.text ||
+            previous.text.hasPrefix(item.text.hasSuffix("…") ? String(item.text.dropLast()) : item.text) ||
+            item.text.hasPrefix(previous.text.hasSuffix("…") ? String(previous.text.dropLast()) : previous.text)
     }
 
     private func isTerminal(_ status: AgentStatus) -> Bool { [.completed, .failed, .ended].contains(status) }
