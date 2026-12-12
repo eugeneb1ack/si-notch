@@ -2,3 +2,4 @@
 - See what active tools are doing with concise labels for common commands.
 - Clear resolved requests from Attention and return to the previous filter when the queue is empty.
 - Refine session colors and macOS controls, with a soft moving highlight for active Ultra sessions.
+- Reduce memory use when loading long sessions and keep the panel responsive during frequent updates.

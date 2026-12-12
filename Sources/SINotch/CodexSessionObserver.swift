@@ -206,12 +206,10 @@ struct CodexRolloutScanner {
         do { bytes = try handle.read(upToCount: bootstrapBytes) ?? Data() }
         catch { return nil }
         state.offset = start + UInt64(bytes.count)
-        var data = bytes
-        if start > firstLineEnd {
-            guard let boundary = data.firstIndex(of: 10) else { return state }
-            data.removeSubrange(...boundary)
-        }
-        consume(data, state: &state, now: now, bootstrap: true, liveStartsSince: liveStartsSince, into: &observations)
+        // A bounded tail may start midway through a record. The newline
+        // terminating it can arrive in a later poll.
+        state.discardingLongLine = start > firstLineEnd
+        consume(bytes, state: &state, now: now, bootstrap: true, liveStartsSince: liveStartsSince, into: &observations)
         if !state.visible, state.activeTurnID != nil, let activity = state.activityAt,
            now.timeIntervalSince(activity) >= -60, now.timeIntervalSince(activity) <= 3 * 60 {
             state.visible = true
@@ -240,18 +238,29 @@ struct CodexRolloutScanner {
 
     private func consume(_ bytes: Data, state: inout FileState, now: Date, bootstrap: Bool, liveStartsSince: Date? = nil,
                          into observations: inout [CodexSessionObservation]) {
-        var buffer = state.partial + bytes
-        state.partial.removeAll(keepingCapacity: true)
+        var start = bytes.startIndex
         if state.discardingLongLine {
-            guard let boundary = buffer.firstIndex(of: 10) else { return }
-            buffer.removeSubrange(...boundary)
+            guard let boundary = bytes.firstIndex(of: 10) else { return }
+            start = boundary + 1
             state.discardingLongLine = false
         }
         var restoring = bootstrap
-        while let boundary = buffer.firstIndex(of: 10) {
-            let line = Data(buffer[..<boundary])
-            buffer.removeSubrange(...boundary)
-            if line.count <= maximumLineBytes, let record = json(line) {
+        // Slice complete lines in place. Only a split record needs a copy.
+        while let boundary = bytes[start...].firstIndex(of: 10) {
+            let range = start..<boundary
+            start = boundary + 1
+            guard state.partial.count + range.count <= maximumLineBytes else {
+                state.partial = Data()
+                continue
+            }
+            let line: Data
+            if state.partial.isEmpty { line = bytes[range] }
+            else {
+                state.partial.append(bytes[range])
+                line = state.partial
+                state.partial = Data()
+            }
+            if let record = json(line) {
                 // Codex may create the rollout and append its first turn between two polls.
                 // Only a dated start in the observation window makes that turn live.
                 if let since = liveStartsSince, record["type"] as? String == "event_msg",
@@ -261,8 +270,12 @@ struct CodexRolloutScanner {
                 consumeRecord(record, state: &state, now: now, bootstrap: restoring, into: &observations)
             }
         }
-        if buffer.count > maximumLineBytes { state.discardingLongLine = true }
-        else { state.partial = buffer }
+        if state.partial.count + bytes.endIndex - start > maximumLineBytes {
+            state.partial = Data()
+            state.discardingLongLine = true
+        } else if start < bytes.endIndex {
+            state.partial.append(bytes[start...])
+        }
     }
 
     private func consumeRecord(_ record: [String: Any], state: inout FileState, now: Date,

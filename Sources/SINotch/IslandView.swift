@@ -95,25 +95,27 @@ struct IslandView: View {
     }
 
     var compactContent: some View {
-        let attention = model.attentionCount
-        let count = attention > 0 ? attention : model.sessions.count
+        let sessions = model.sessions
+        let status = model.dominantStatus(in: sessions)
+        let attention = model.attentionCount(in: sessions)
+        let count = attention > 0 ? attention : sessions.count
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
                 if model.paused {
                     Image(systemName: "pause.fill").foregroundStyle(.orange)
                 } else if showCompanion {
-                    CompanionView(status: model.dominantStatus, size: 20, interactive: false).allowsHitTesting(false)
+                    CompanionView(status: status, size: 20, interactive: false).allowsHitTesting(false)
                 } else {
-                    Image(systemName: model.dominantStatus.symbol).foregroundStyle(model.dominantStatus.tint)
+                    Image(systemName: status.symbol).foregroundStyle(status.tint)
                 }
             }.padding(.horizontal, 3).frame(width: model.compactWingWidth)
             Color.clear.frame(width: model.cameraWidth)
             Group {
-                if model.sessions.isEmpty { Circle().fill(model.dominantStatus.tint).frame(width: 5, height: 5) }
+                if sessions.isEmpty { Circle().fill(status.tint).frame(width: 5, height: 5) }
                 else {
                     Text(count > 99 ? "99+" : "\(count)")
                         .monospacedDigit().font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(model.dominantStatus.tint).lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(status.tint).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }.frame(width: model.compactStatusWidth)
         }
@@ -124,7 +126,7 @@ struct IslandView: View {
         .onTapGesture { openCompact() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(attention > 0 ? L10n.tr("Требуют внимания: %d", attention) :
-            L10n.tr("Открыть si-notch, %@, %@", L10n.count("sessions", model.sessions.count), model.dominantStatus.label))
+            L10n.tr("Открыть si-notch, %@, %@", L10n.count("sessions", sessions.count), status.label))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openCompact() }
         .help(shortcutLabel)

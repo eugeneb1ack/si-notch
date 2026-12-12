@@ -164,9 +164,9 @@ final class PresentationPolicy {
         if changed || forceVisibilityUpdate { onVisibilityChange(next.isVisible) }
     }
 
-    func noteActivity() {
+    func noteActivity(refreshImmediately: Bool = true) {
         policy.noteActivity(at: now())
-        refresh()
+        if refreshImmediately { refresh() }
     }
 
     /// Call even when the Bool was already true: a manual action can take over

@@ -5,6 +5,49 @@ import SINotchCore
 
 final class PresentationModelTests: XCTestCase {
     @MainActor
+    func testDiscardedSessionReleasesActivityAndCachedPresentation() {
+        let model = makeModel()
+        defer { model.shutdown() }
+        model.store = SessionStore(maximumSessions: 2)
+        func add(_ id: String) {
+            model.inject(["session_id": id, "event": "agent.completed", "message": "finished"])
+            model.appOwnedTitles[id] = "title"
+            model.appOwnedMessages[id] = "message"
+            model.measuredSessionHeights[id] = 100
+        }
+        add("one")
+        XCTAssertNotNil(model.activity["one"])
+        model.dismiss("one")
+        XCTAssertNil(model.activity["one"])
+        add("two")
+        add("three")
+        add("four")
+        XCTAssertEqual(Set(model.activity.keys), Set(model.store.sessions.keys))
+        XCTAssertEqual(Set(model.appOwnedTitles.keys), Set(model.store.sessions.keys))
+        XCTAssertEqual(Set(model.appOwnedMessages.keys), Set(model.store.sessions.keys))
+        XCTAssertEqual(Set(model.measuredSessionHeights.keys), Set(model.store.sessions.keys))
+        model.clearFinished()
+        XCTAssertTrue(model.activity.isEmpty)
+    }
+
+    @MainActor
+    func testPruningOldSessionsDropsCachedPresentation() {
+        let model = makeModel()
+        defer { model.shutdown() }
+        let id = "old-card"
+        let old = Date().addingTimeInterval(-90_000)
+        model.store.apply(AgentEvent(sessionID: id, kind: .completed, timestamp: old), receivedAt: old)
+        model.measuredSessionHeights[id] = 80
+        model.appOwnedTitles[id] = "title"
+        model.appOwnedMessages[id] = "message"
+        model.tick()
+        XCTAssertNil(model.store.sessions[id])
+        XCTAssertNil(model.measuredSessionHeights[id])
+        XCTAssertNil(model.appOwnedTitles[id])
+        XCTAssertNil(model.appOwnedMessages[id])
+    }
+
+    @MainActor
     func testClearBatchesFinishedSessionsWithoutRemovingActiveWorkOrOpeningPanel() {
         let model = makeModel()
         defer { model.shutdown() }

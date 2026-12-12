@@ -13,6 +13,35 @@ private final class EmptyFullscreenActivityBackend: SessionLiveBackend {
 }
 
 final class FullScreenTests: XCTestCase {
+    @MainActor
+    func testOnlyOneScreenReadPerEventAndNoneForReplay() {
+        _ = NSApplication.shared
+        let suite = "si-notch.fullscreen-tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let model = AppModel(defaults: defaults)
+        var reads = 0
+        var fullScreen = false
+        let adapter = PresentationPolicy(defaults: defaults, state: { model.presentationState },
+            panel: { nil }, onVisibilityChange: { _ in }, onAutoDismiss: {},
+            fullScreen: { reads += 1; return fullScreen })
+        model.presentationPolicy = adapter
+        model.onLayout = { adapter.refresh() }
+        defer { adapter.stop(); model.onLayout = nil; model.presentationPolicy = nil; model.shutdown()
+            defaults.removePersistentDomain(forName: suite) }
+        adapter.start()
+        reads = 0
+        let event = ["id": "step", "event": "tool.start", "session_id": "s", "tool_name": "Bash"]
+        model.inject(event)
+        XCTAssertEqual(reads, 1)
+        model.inject(event)
+        XCTAssertEqual(reads, 1)
+        fullScreen = true
+        model.inject(["id": "second", "event": "tool.finish", "session_id": "s", "tool_name": "Bash"])
+        XCTAssertEqual(reads, 2)
+        XCTAssertTrue(adapter.isFullScreen)
+        XCTAssertFalse(model.canExpandNotch)
+    }
+
     private let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
     private let external = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
 

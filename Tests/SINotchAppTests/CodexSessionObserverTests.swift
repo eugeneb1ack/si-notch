@@ -375,6 +375,39 @@ final class CodexSessionObserverTests: XCTestCase {
         XCTAssertEqual(CodexSessionOrigin.isWork(originator: "Codex Desktop"), false)
     }
 
+    func testBootstrapInsideOversizedLineDiscardsItsSuffixOnNextPoll() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try append(metadata(), to: file)
+        try append(Data(repeating: 120, count: 4 * 1024 * 1024 + 1), to: file)
+        var scanner = CodexRolloutScanner(sessionsRoot: root)
+        XCTAssertTrue(scanner.poll().isEmpty)
+        // Valid JSON on its own, but still part of the unterminated record.
+        try append(record("event_msg", ["type": "task_started", "turn_id": UUID().uuidString]), to: file)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID]), to: file)
+        XCTAssertEqual(scanner.poll().map(\.event.turnID), [turnID])
+    }
+
+    func testOversizedSplitLineDoesNotConsumeFollowingPartialRecord() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try append(metadata(), to: file)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID]), to: file)
+        var scanner = CodexRolloutScanner(sessionsRoot: root)
+        XCTAssertEqual(scanner.poll().map(\.event.kind), [.working])
+        for count in [240 * 1024, 32 * 1024, 32 * 1024] {
+            try append(Data(repeating: 120, count: count), to: file)
+            XCTAssertTrue(scanner.poll().isEmpty)
+        }
+        let done = try record("event_msg", ["type": "task_complete", "turn_id": turnID])
+        try append(done, to: file) // Suffix of the discarded line.
+        try append(Data(done.prefix(30)), to: file)
+        XCTAssertTrue(scanner.poll().isEmpty)
+        try append(Data(done.dropFirst(30)), to: file)
+        XCTAssertEqual(scanner.poll().map(\.event.kind), [.completed])
+        XCTAssertTrue(scanner.poll().isEmpty)
+    }
+
     func testIncrementalToolsAndPartialCompletion() throws {
         let (root, file) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
