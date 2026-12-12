@@ -41,10 +41,71 @@ enum SessionTint {
     }
 }
 
+enum UltraHighlight: Equatable {
+    case none, still, orbit
+
+    init(effort: String, status: AgentStatus, visible: Bool, paused: Bool, reduceMotion: Bool) {
+        guard effort.lowercased() == "ultra", status == .working else { self = .none; return }
+        self = visible && !paused && !reduceMotion ? .orbit : .still
+    }
+
+    static let period: TimeInterval = 3.2
+
+    /// A slightly flattened orbit keeps the light close to the long edges.
+    static func offset(time: TimeInterval, size: CGSize) -> CGSize {
+        let angle = time.truncatingRemainder(dividingBy: period) * 2 * .pi / period
+        let x = cos(angle)
+        return CGSize(width: x * size.width * 0.49,
+                      height: sin(angle) * (1 + 0.46 * x * x) * size.height * 0.49)
+    }
+}
+
+private struct UltraSurface: View {
+    let highlight: UltraHighlight
+    let sessionID: String
+    @State private var visible = false
+
+    var body: some View {
+        let rim = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let violet = SessionTint.color(0xB09BFF)
+        let rose = SessionTint.color(0xFF99CF)
+        ZStack {
+            rim.fill(LinearGradient(colors: [violet.opacity(0.23), rose.opacity(0.14)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            rim.strokeBorder(LinearGradient(colors: [violet.opacity(0.62), rose.opacity(0.46)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.75)
+            if highlight == .orbit && visible {
+                // Restored sessions can share a start time. Offset their lights
+                // without restarting an orbit when cards are reordered.
+                let phase = Double(sessionID.hashValue & 255) / 256 * UltraHighlight.period
+                GeometryReader { bounds in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { clock in
+                        Circle().fill(RadialGradient(colors: [.white, rose, violet.opacity(0.55), .clear],
+                                                      center: .center, startRadius: 0, endRadius: 21))
+                            .frame(width: 42, height: 42)
+                            .offset(UltraHighlight.offset(time: clock.date.timeIntervalSinceReferenceDate + phase,
+                                                          size: bounds.size))
+                    }
+                    .frame(width: bounds.size.width, height: bounds.size.height)
+                }
+                .mask {
+                    rim.fill(.white.opacity(0.19))
+                        .overlay(rim.strokeBorder(.white, lineWidth: 1))
+                }
+            }
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 struct SessionTraits: View {
-    let model: AppModel
+    @ObservedObject var model: AppModel
     let session: AgentSession
     let info: SessionCardContent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("showModel") private var showModel = true
     @AppStorage("showReasoning") private var showReasoning = true
     @AppStorage("fontSize") private var fontSize = 11.0
@@ -60,9 +121,18 @@ struct SessionTraits: View {
                 }
                 if showReasoning, let effort {
                     let detail = info.reasoningEffort.flatMap { $0 == effort ? nil : L10n.tr("session.effortDifference", effort, $0) }
-                    badge(effort, icon: "brain", rgb: SessionTint.effort(effort))
+                    let highlight = UltraHighlight(effort: effort, status: session.status,
+                        visible: model.expanded && model.canDrawPanel, paused: model.paused, reduceMotion: reduceMotion)
+                    badge(effort, icon: effort.lowercased() == "ultra" ? "sparkles" : "brain",
+                          rgb: highlight == .none ? SessionTint.effort(effort) : 0xFFD6EA)
                         .padding(.horizontal, 6).padding(.vertical, 3)
-                        .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 6))
+                        .background {
+                            if highlight == .none {
+                                RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.065))
+                            } else {
+                                UltraSurface(highlight: highlight, sessionID: session.id)
+                            }
+                        }
                         .layoutPriority(1).help(detail ?? effort).accessibilityLabel(detail ?? effort)
                 }
             }

@@ -260,6 +260,8 @@ enum QAExporter {
                     try await exportMemoryServices()
                 } else if CommandLine.arguments.contains("--qa-attention-only") {
                     try await exportAttention()
+                } else if CommandLine.arguments.contains("--qa-ultra-only") {
+                    try await exportUltra()
                 } else if CommandLine.arguments.contains("--qa-interaction-only") {
                     try await verifyInteractions()
                 } else if CommandLine.arguments.contains("--qa-display-only") {
@@ -390,6 +392,66 @@ enum QAExporter {
             try await send(.waiting, id: "echo-one", session: "qa-questions", question: "first")
             try await send(.waiting, id: "ask-two", session: "qa-questions", question: "second")
             check("audio-ipc-distinct-questions", outputs == 12, "Two questions in one turn produced two cues, including a silent echo.")
+        }
+
+        func exportUltra() async throws {
+            let model = delegate.model
+            overrides["appLanguage"] = "ru"
+            overrides["panelWidth"] = 520.0
+            overrides["showReasoning"] = true
+            overrides["showModel"] = true
+            overrides["fontSize"] = 11.0
+            overrides["quiet"] = false
+            applyOverrides()
+            let titles = ["Сборка приложения", "Проверка переводов", "Тесты интерфейса"]
+            for i in titles.indices.reversed() {
+                model.inject(["event": "agent.working", "session_id": "qa-level-\(i)", "title": titles[i],
+                              "provider": "codex", "model": "gpt-6.3-astra",
+                              "reasoning_effort": i == 1 ? "max" : "ultra"])
+            }
+            model.activeFilter = "В работе"
+            try await settle(expanded: true)
+            try capturePanel(name: "ultra-working", language: "ru")
+            guard let view = delegate.panel.contentView else { throw ExportError.unavailableView }
+            let size = view.bounds.size
+            // Cache just the first card's labels, leaving time on the main
+            // thread for the real timeline to advance between captures.
+            let labels = NSRect(x: size.width - 188, y: view.isFlipped ? 154 : size.height - 188,
+                                width: 168, height: 34)
+            let count = Int(UltraHighlight.period * 30)
+            var samples = Set<Data>()
+            let start = ProcessInfo.processInfo.systemUptime
+            for frame in 0..<count {
+                let delay = start + Double(frame) / 30 - ProcessInfo.processInfo.systemUptime
+                try await pause(max(0.002, delay))
+                let path = String(format: "motion/frame-%04d.png", frame)
+                _ = try capture(view, relativePath: path, region: labels)
+                if frame.isMultiple(of: count / 4) {
+                    samples.insert(try Data(contentsOf: directory.appendingPathComponent(path)))
+                }
+            }
+            check("ultra-motion", report.reduceMotion ? samples.count == 1 : samples.count > 1,
+                  "Label samples change during work only when system motion is enabled.")
+            check("ultra-layout", view.bounds.size == size && model.workingCount == 3,
+                  "Three working sessions retain the same panel size across a full orbit.")
+            model.paused = true
+            try await settle(expanded: true)
+            try capturePanel(name: "ultra-paused", language: "ru")
+            samples.removeAll()
+            for frame in 0...1 {
+                try await pause(0.25)
+                let path = "motion/paused-\(frame).png"
+                _ = try capture(view, relativePath: path, region: labels)
+                samples.insert(try Data(contentsOf: directory.appendingPathComponent(path)))
+            }
+            check("ultra-paused", samples.count == 1, "Pausing stops the highlight without removing the label.")
+            model.paused = false
+            overrides["panelWidth"] = 380.0
+            applyOverrides()
+            model.inject(["event": "agent.waiting", "session_id": "qa-level-0", "provider": "codex"])
+            model.activeFilter = "Все"
+            try await settle(expanded: true)
+            try capturePanel(name: "ultra-waiting", language: "ru")
         }
 
         func exportAttention() async throws {
@@ -1512,10 +1574,10 @@ enum QAExporter {
                 captureSeconds: ProcessInfo.processInfo.systemUptime - start))
         }
 
-        func capture(_ view: NSView, relativePath: String) throws -> (width: Int, height: Int) {
+        func capture(_ view: NSView, relativePath: String, region: NSRect? = nil) throws -> (width: Int, height: Int) {
             view.layoutSubtreeIfNeeded()
             view.displayIfNeeded()
-            let bounds = view.bounds
+            let bounds = region ?? view.bounds
             guard bounds.width > 0, bounds.height > 0,
                   let bitmap = view.bitmapImageRepForCachingDisplay(in: bounds) else { throw ExportError.unavailableView }
             view.cacheDisplay(in: bounds, to: bitmap)
