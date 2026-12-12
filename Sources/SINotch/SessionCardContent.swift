@@ -9,8 +9,8 @@ struct SessionCardContent: Equatable {
     let shortID: String
     let projectName: String?
     let projectIsTitle: Bool
-    let tool: String?
-    let toolSymbol: String
+    let toolActivity: ToolActivity?
+    var toolSymbol: String { toolActivity?.symbol ?? "wrench.and.screwdriver" }
     let summary: String?
     let message: String?
     let taskPrompt: String?
@@ -18,7 +18,8 @@ struct SessionCardContent: Equatable {
     let reasoningEffort: String?
     let isMemoryService: Bool
 
-    init(session: AgentSession, displayTitle: String? = nil, displayMessage: String? = nil, statusLabel: String? = nil) {
+    init(session: AgentSession, displayTitle: String? = nil, displayMessage: String? = nil, statusLabel: String? = nil,
+         command: String? = nil) {
         let rawID = ProviderArtwork.canonical(session.provider)
         providerID = rawID == "codex" && session.isWorkSession == true ? "work" : rawID
         providerName = providerID == "work" ? "Work" : Self.providerName(session.provider)
@@ -39,8 +40,7 @@ struct SessionCardContent: Equatable {
         let resolvedTitle = String((meaningful ?? projectName ?? providerName).prefix(160))
         primaryTitle = resolvedTitle
         projectIsTitle = projectName.map { Self.canonical($0) == Self.canonical(resolvedTitle) } ?? false
-        tool = Self.singleLine(session.currentTool, limit: 120)
-        toolSymbol = Self.symbol(for: tool)
+        toolActivity = ToolActivity(session.currentTool, command: command)
 
         let rawMessage = Self.clean(displayMessage ?? session.lastMessage)
         let duplicates = [suppliedTitle, prompt, statusLabel, providerName, primaryTitle].compactMap { $0 }.map(Self.canonical)
@@ -103,17 +103,5 @@ struct SessionCardContent: Equatable {
     private static func singleLine(_ value: String?, limit: Int) -> String? {
         guard let value = clean(value) else { return nil }
         return String(value.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(limit))
-    }
-
-    private static func symbol(for tool: String?) -> String {
-        let name = tool?.lowercased() ?? ""
-        if ["bash", "shell", "terminal", "exec", "command"].contains(where: name.contains) { return "terminal" }
-        if ["grep", "glob", "search", "find"].contains(where: name.contains) { return "magnifyingglass" }
-        if ["write", "edit", "patch"].contains(where: name.contains) { return "square.and.pencil" }
-        if ["read", "file"].contains(where: name.contains) { return "doc.text" }
-        if ["web", "fetch", "browser"].contains(where: name.contains) { return "globe" }
-        if ["subagent", "spawn", "delegate"].contains(where: name.contains) { return "person.2" }
-        if ["plan", "todo", "task"].contains(where: name.contains) { return "checklist" }
-        return "wrench.and.screwdriver"
     }
 }

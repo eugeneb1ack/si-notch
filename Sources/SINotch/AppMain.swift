@@ -48,6 +48,7 @@ final class AppModel: ObservableObject {
     @Published var pending: [String: PendingRequest] = [:] { didSet { pruneDrafts() } }
     @Published var codexInteractions: [String: [CodexInteraction]] = [:] { didSet { pruneDrafts() } }
     @Published private var localCodex: [String: CodexLocalSession] = [:]
+    private var answeredLocalRequests = Set<String>()
     @Published var interactionSubmitting: Set<String> = []
     @Published var interactionErrors: Set<String> = []
     var codexResponder: ((CodexInteraction, String?, [String: String], @escaping (Bool) -> Void) -> Void)?
@@ -60,7 +61,10 @@ final class AppModel: ObservableObject {
     @Published var activeFilter = "Все" {
         didSet {
             if oldValue != activeFilter {
-                if !showingAttention { filterBeforeAttention = nil }
+                if showingAttention {
+                    // Never reopen the conversation archive on an automatic dismissal.
+                    filterBeforeAttention = oldValue == "history.title" ? "Все" : oldValue
+                } else { filterBeforeAttention = nil }
                 sessionQueryChanged()
             }
         }
@@ -141,11 +145,26 @@ final class AppModel: ObservableObject {
     }
 
     var sessionFilter: SessionFilter { SessionFilter(directories: defaults.string(forKey: "blockedDirectories") ?? "", promptPrefixes: defaults.string(forKey: "blockedPromptPrefixes") ?? "") }
-    var sessions: [AgentSession] { visibleSessions(in: store.orderedSessions) }
+    var sessions: [AgentSession] { visibleSessions(in: store.sessions.values) }
 
-    private func visibleSessions(in ordered: [AgentSession]) -> [AgentSession] {
+    private func visibleSessions(in candidates: some Sequence<AgentSession>) -> [AgentSession] {
         let filter = sessionFilter
-        return ordered.filter { Self.isVisibleTask($0, filter: filter) }
+        let dates = store.phaseDates
+        func priority(_ status: AgentStatus) -> Int {
+            switch status {
+            case .approval, .waiting: return 0
+            case .working: return 1
+            case .failed: return 2
+            case .completed, .idle, .ended: return 3
+            }
+        }
+        return candidates.filter { Self.isVisibleTask($0, filter: filter) }.sorted { a, b in
+            let lhs = priority(a.status), rhs = priority(b.status)
+            if lhs != rhs { return lhs < rhs }
+            let first = dates[a.id] ?? a.createdAt, second = dates[b.id] ?? b.createdAt
+            if first != second { return first > second }
+            return a.id < b.id
+        }
     }
 
     private static func isVisibleTask(_ session: AgentSession, filter: SessionFilter) -> Bool {
@@ -242,8 +261,9 @@ final class AppModel: ObservableObject {
         guard let key = appOwnedMessages[session.id], message == key else { return message }
         return L10n.tr(key)
     }
-    var filtered: [AgentSession] {
-        sessions.filter { s in
+    var filtered: [AgentSession] { filtered(sessions) }
+    private func filtered(_ visible: [AgentSession]) -> [AgentSession] {
+        visible.filter { s in
             if showingAttention { return s.needsAttention }
             if attentionIdentity(s.id) != nil { return true }
             let matchesFilter = activeFilter == "Все" || (activeFilter == "В работе" && s.status == .working) || (activeFilter == "Готово" && s.status == .completed)
@@ -251,10 +271,11 @@ final class AppModel: ObservableObject {
             return matchesFilter && matchesSearch
         }
     }
-    var dominantStatus: AgentStatus {
+    var dominantStatus: AgentStatus { dominantStatus(in: sessions) }
+    func dominantStatus(in visible: [AgentSession]) -> AgentStatus {
         if serverError != nil { return .failed }
         for status: AgentStatus in [.approval, .waiting, .failed, .working, .completed] {
-            if sessions.contains(where: { $0.status == status }) { return status }
+            if visible.contains(where: { $0.status == status }) { return status }
         }
         return .idle
     }
@@ -287,20 +308,21 @@ final class AppModel: ObservableObject {
             else { content = 302 }
             return headerHeight + agentsSectionHeight + content
         }
+        let sessions = self.sessions
         if sessions.isEmpty { return headerHeight + (quiet ? 204 : 180) + agentsSectionHeight }
         let filters: CGFloat = 38
         let searchHeight: CGFloat = sessions.count > 3 || !search.isEmpty ? 44 : 0
         let footer: CGFloat = quiet || sessions.contains(where: { $0.status == .completed || $0.status == .failed }) ? 32 : 0
-        let visible = filtered.prefix(4)
+        let visible = filtered(sessions).prefix(4)
         let cards = visible.reduce(0.0) { height, session in
+            if let measured = measuredSessionHeights[session.id] { return height + measured }
             let estimate = SessionCardContent(session: session, displayTitle: displayTitle(session),
                 displayMessage: session.lastMessage.map { displayMessage(session, $0) })
                 .estimatedCollapsedHeight(fontSize: defaults.double(forKey: "fontSize"),
                                           showActivity: defaults.bool(forKey: "showActivity"),
                                           showModel: defaults.bool(forKey: "showModel"),
                                           showReasoning: defaults.bool(forKey: "showReasoning"))
-            return height + (measuredSessionHeights[session.id] ??
-                            (estimate + (selectedID == session.id || pending[session.id] != nil ? 100 : 0)))
+            return height + estimate + (selectedID == session.id || pending[session.id] != nil ? 100 : 0)
         }
         let stack = visible.isEmpty ? 78 : cards + 2 + CGFloat(visible.count - 1) * Self.cardSpacing
         return headerHeight + 14 + filters + searchHeight + footer + agentsSectionHeight + stack
@@ -334,13 +356,28 @@ final class AppModel: ObservableObject {
         if showingHistory { history.back() }
         onLayout?()
     }
+    var sessionFilters: [String] {
+        attentionCount > 0 ? ["Все", "В работе", "Внимание", "Готово", "history.title"] :
+            ["Все", "В работе", "Готово", "history.title"]
+    }
     var showingAttention: Bool { activeFilter == "Внимание" }
     private func openAttentionIfIdle() {
         guard !showingAttention else { return }
-        if showingHistory { activeFilter = "Внимание" }
-        else if !expanded && search.isEmpty {
-            filterBeforeAttention = activeFilter
-            activeFilter = "Внимание"
+        let idle = !expanded || (expansionOrigin == .automatic && !pointerInside)
+        if showingHistory || (idle && search.isEmpty) { activeFilter = "Внимание" }
+    }
+    private func closeEmptyAttention() {
+        guard showingAttention || selectedAttention != nil, !sessions.contains(where: \.needsAttention) else { return }
+        if let selection = selectedAttention {
+            selectedAttention = nil
+            if showingAttention && selectedID == selection.sessionID {
+                selectedID = nil
+                requestBrowseSessionID = nil
+            }
+        }
+        if showingAttention {
+            activeFilter = filterBeforeAttention ?? "Все"
+            resumeAutoDismiss()
         }
     }
     var showingHistory: Bool { activeFilter == "history.title" }
@@ -360,15 +397,22 @@ final class AppModel: ObservableObject {
         measuredSessionHeights.merge(valid) { _, new in new }
         onLayout?()
     }
-    var attentionCount: Int {
-        sessions.reduce(0) { total, session in
+    var attentionCount: Int { attentionCount(in: sessions) }
+    func attentionCount(in visible: [AgentSession]) -> Int {
+        visible.reduce(0) { total, session in
             guard session.needsAttention else { return total }
             return total + max(1, interactions(for: session.id).count + expiredQuestions(for: session).count)
         }
     }
     var workingCount: Int { sessions.filter { $0.status == .working }.count }
     var presentationState: IslandPresentationState {
-        IslandPresentationState(hasSessions: !sessions.isEmpty, hasWorkingSessions: workingCount > 0,
+        let filter = sessionFilter
+        var any = false, working = false
+        for session in store.sessions.values where Self.isVisibleTask(session, filter: filter) {
+            any = true
+            if session.status == .working { working = true; break }
+        }
+        return IslandPresentationState(hasSessions: any, hasWorkingSessions: working,
             hasPendingRequest: !pending.isEmpty || !codexInteractions.isEmpty, pointerInside: pointerInside,
             isExpanded: expanded, keepOpen: defaults.bool(forKey: "keepOpen"),
             admitsNativeFullscreenSessions: livePanelAdmittedInFullscreen || menuFullscreenDisplayID != nil)
@@ -533,6 +577,9 @@ final class AppModel: ObservableObject {
             }
             let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             let waitingForReply = raw["await_response"] as? Bool == true
+            // The request editor reads its full preview directly from raw. Never
+            // carry it over into the session's last message or tool timeline.
+            if waitingForReply { event.message = nil }
             if event.provider == "codex", !waitingForReply, raw["codex_hook_transcriptless"] as? Bool == true {
                 // Internal memory turns send a prompt hook but Codex excludes
                 // them from user Stop hooks and does not persist a rollout.
@@ -546,6 +593,7 @@ final class AppModel: ObservableObject {
                 }
             }
             // Background tools can continue while an async question is open.
+            var inheritedAttention = false
             if event.provider == "codex", !waitingForReply, event.id?.hasPrefix("interaction-submitted:") != true,
                let request = codexInteractions[event.sessionID]?.first,
                request.expiresAt > ProcessInfo.processInfo.systemUptime,
@@ -560,6 +608,7 @@ final class AppModel: ObservableObject {
                       let attention = attentionIdentity(event.sessionID) {
                 event.kind = store.sessions[event.sessionID]?.status == .approval ? .approvalRequested : .waiting
                 event.attentionRequestID = attention
+                inheritedAttention = true
             }
             if event.provider.lowercased() == "pi", event.id?.hasPrefix("pi-file:") != true {
                 piObserver?.markHookObserved(sessionID: event.sessionID)
@@ -584,6 +633,7 @@ final class AppModel: ObservableObject {
                 event.message = nil
                 event.approvalID = request.requestID
             }
+            if preservesPending || inheritedAttention { event.toolName = store.sessions[event.sessionID]?.currentTool }
             if event.kind == .agentPresence {
                 guard !waitingForReply else { reply(json(["ok": false, "error": "invalid_presence"])); return }
                 presenceNow = Date()
@@ -636,7 +686,11 @@ final class AppModel: ObservableObject {
             let disposition = nextStore.apply(event)
             receivedCount += 1
             guard disposition != .invalid else { reply(json(["ok": false, "error": "session_provider_conflict"])); return }
-            if disposition == .applied, codexServiceSessions.hides(event) {
+            guard disposition == .applied else {
+                reply(json(["ok": true, "disposition": String(describing: disposition)]))
+                return
+            }
+            if codexServiceSessions.hides(event) {
                 // Native source classifies the whole session, including a card
                 // discovered before provenance arrived. Prompt-only suggestions
                 // can instead be a background turn reusing a genuine user task.
@@ -644,89 +698,85 @@ final class AppModel: ObservableObject {
                     (previous?.firstPrompt.map { !CodexServiceSessionFilter.isSuggestionRequest($0) } ?? false)
                 if !hasUserTask {
                     dismiss(event.sessionID)
-                    activity[event.sessionID] = nil
-                    measuredSessionHeights[event.sessionID] = nil
                 }
                 reply(json(["ok": !waitingForReply, "disposition": "filtered", "decision": "filtered",
                             "request_id": raw["request_id"] as? String ?? ""]))
                 return
             }
-            if disposition == .applied, sessionFilter.hides(path: event.projectPath ?? previous?.projectPath, firstPrompt: previous?.firstPrompt ?? event.firstPrompt) {
+            if sessionFilter.hides(path: event.projectPath ?? previous?.projectPath, firstPrompt: previous?.firstPrompt ?? event.firstPrompt) {
                 dismiss(event.sessionID)
                 reply(json(["ok": !waitingForReply, "disposition": "filtered", "decision": "filtered", "request_id": raw["request_id"] as? String ?? ""]))
                 return
             }
+            if previous == nil, store.sessions.count == store.maximumSessions {
+                for id in store.sessions.keys where nextStore.sessions[id] == nil { forgetCard(id) }
+            }
             store = nextStore
-            if disposition == .applied {
-                if let request = codexInteractions[event.sessionID]?.first,
-                   [.completed, .failed, .sessionEnded].contains(event.kind) ||
-                    (event.kind == .working && event.turnID != nil && request.turnID != event.turnID) {
-                    codexInteractions[event.sessionID] = nil
+            if let request = codexInteractions[event.sessionID]?.first,
+               [.completed, .failed, .sessionEnded].contains(event.kind) ||
+                (event.kind == .working && event.turnID != nil && request.turnID != event.turnID) {
+                codexInteractions[event.sessionID] = nil
+            }
+            usage.record(event)
+            if !suppressPresentation, !waitingForReply, !preservesPending,
+               let session = store.sessions[event.sessionID] {
+                history.record(event, session: session)
+            }
+            if !suppressPresentation {
+                presenceNow = Date()
+                providerReceipts[event.provider.lowercased()] = presenceNow
+                if event.connectionID == nil { legacyProviderReceipts[event.provider] = presenceNow }
+                _ = noteConnection(event, at: presenceNow, origin: connectionOrigin)
+            }
+            if store.sessions[event.sessionID] != nil, let item = SessionActivity(event) {
+                var history = activity[event.sessionID] ?? []
+                if history.last?.kind != item.kind || history.last?.turnID != item.turnID ||
+                    history.last?.tool != item.tool || history.last?.message != item.message {
+                    history.append(item)
+                    activity[event.sessionID] = Array(history.suffix(12))
                 }
-                usage.record(event)
-                if !suppressPresentation, !waitingForReply, !preservesPending,
-                   let session = store.sessions[event.sessionID] {
-                    history.record(event, session: session)
-                }
-                if !suppressPresentation {
-                    presenceNow = Date()
-                    providerReceipts[event.provider.lowercased()] = presenceNow
-                    if event.connectionID == nil { legacyProviderReceipts[event.provider] = presenceNow }
-                    _ = noteConnection(event, at: presenceNow, origin: connectionOrigin)
-                }
-                if let item = SessionActivity(event) {
-                    var history = activity[event.sessionID] ?? []
-                    if history.last?.kind != item.kind || history.last?.tool != item.tool || history.last?.message != item.message {
-                        history.append(item)
-                        activity[event.sessionID] = Array(history.suffix(12))
-                    }
-                }
-                activity = activity.filter { store.sessions[$0.key] != nil }
             }
             if raw["title"] != nil { appOwnedTitles[event.sessionID] = nil }
             if raw["message"] != nil { appOwnedMessages[event.sessionID] = nil }
             let supersedesDecision: Set<AgentEventKind> = [.sessionStarted, .working, .toolStarted, .toolFinished, .toolFailed, .waiting, .approvalRequested, .completed, .failed, .sessionEnded]
-            if disposition == .applied && !preservesPending && supersedesDecision.contains(event.kind) { cancelRequest(event.sessionID) }
-            if waitingForReply && disposition == .applied && [.approval, .waiting].contains(store.sessions[event.sessionID]?.status ?? .idle), let rid = raw["request_id"] as? String, !rid.isEmpty, rid.count <= 160 {
+            if !preservesPending && supersedesDecision.contains(event.kind) { cancelRequest(event.sessionID) }
+            if waitingForReply && [.approval, .waiting].contains(store.sessions[event.sessionID]?.status ?? .idle), let rid = raw["request_id"] as? String, !rid.isEmpty, rid.count <= 160 {
                 let requestedTimeout = raw["response_timeout"] as? Double ?? 60
                 guard requestedTimeout.isFinite, (0.1...110).contains(requestedTimeout) else { reply(json(["ok": false, "decision": "invalid_timeout", "request_id": rid])); return }
                 pending[event.sessionID] = PendingRequest(expiresAt: ProcessInfo.processInfo.systemUptime + requestedTimeout, sessionID: event.sessionID, requestID: rid, message: raw["message"] as? String ?? raw["prompt"] as? String ?? "Агент ожидает ответа", messageIsAppOwned: raw["message"] == nil && raw["prompt"] == nil, question: raw["question"] as? Bool == true, receivedAt: Date(), reply: reply)
                 if showingHistory { activeFilter = "Внимание" }
             } else { reply(json(["ok": true, "disposition": String(describing: disposition)])) }
-            if disposition == .applied, let status = store.sessions[event.sessionID]?.status, ![.approval, .waiting].contains(status) { cancelRequest(event.sessionID) }
-            if disposition == .applied { presentationPolicy?.noteActivity() }
+            if let status = store.sessions[event.sessionID]?.status, ![.approval, .waiting].contains(status) { cancelRequest(event.sessionID) }
+            // onLayout refreshes the policy synchronously after the event.
+            presentationPolicy?.noteActivity(refreshImmediately: onLayout == nil)
             let newStatus = store.sessions[event.sessionID]?.status
-            if disposition == .applied {
-                if let id = event.attentionRequestID {
-                    observedAttention[event.sessionID] = (id, ProcessInfo.processInfo.systemUptime)
-                } else if event.id?.hasPrefix("desktop-stream:") == true || event.id?.hasPrefix("local-state:") == true ||
-                            (event.provider != "codex" && event.kind == .working) ||
-                            [.sessionStarted, .completed, .failed, .sessionEnded].contains(event.kind) {
-                    observedAttention[event.sessionID] = nil
-                }
-                let newAttention = attentionIdentity(event.sessionID)
-                if !suppressPresentation, let status = newStatus,
-                   oldStatus != newStatus || oldAttention != newAttention || event.attentionRequestID != previousObservedAttention {
-                    reminders.update(id: event.sessionID, status: status, now: ProcessInfo.processInfo.systemUptime,
-                        delay: defaults.double(forKey: "followupMinutes") * 60, includeCompleted: defaults.bool(forKey: "followupCompleted"))
-                    let repeatedObservation = event.attentionRequestID != nil && event.attentionRequestID == previousObservedAttention
-                    let needsAnswer = newAttention != nil && !repeatedObservation && defaults.bool(forKey: "attentionReveal")
-                    let completed = status == .completed && oldStatus != status && defaults.bool(forKey: "completionReveal")
-                    if (needsAnswer || completed), !quiet, defaults.bool(forKey: "autoExpand"),
-                       presentationPolicy?.canAutomaticallyReveal(for: store.sessions[event.sessionID]) ?? true {
-                        if needsAnswer {
-                            showAgents = false
-                            openAttentionIfIdle()
-                        }
-                        reveal(reason: needsAnswer ? "response-needed" : "completed")
-                    }
-                }
-                if let filterBeforeAttention, showingAttention, !sessions.contains(where: \.needsAttention) {
-                    activeFilter = filterBeforeAttention
-                }
-                if oldAttention != nil, newAttention == nil { resumeAutoDismiss() }
+            if let id = event.attentionRequestID, !inheritedAttention {
+                observedAttention[event.sessionID] = (id, ProcessInfo.processInfo.systemUptime)
+            } else if event.id?.hasPrefix("desktop-stream:") == true || event.id?.hasPrefix("local-state:") == true ||
+                        (event.provider != "codex" && event.kind == .working) ||
+                        [.sessionStarted, .completed, .failed, .sessionEnded].contains(event.kind) {
+                observedAttention[event.sessionID] = nil
             }
-            if disposition == .applied, let status = newStatus,
+            let newAttention = attentionIdentity(event.sessionID)
+            if !suppressPresentation, let status = newStatus,
+               oldStatus != newStatus || oldAttention != newAttention || event.attentionRequestID != previousObservedAttention {
+                reminders.update(id: event.sessionID, status: status, now: ProcessInfo.processInfo.systemUptime,
+                    delay: defaults.double(forKey: "followupMinutes") * 60, includeCompleted: defaults.bool(forKey: "followupCompleted"))
+                let repeatedObservation = event.attentionRequestID != nil && event.attentionRequestID == previousObservedAttention
+                let needsAnswer = newAttention != nil && !repeatedObservation && defaults.bool(forKey: "attentionReveal")
+                let completed = status == .completed && oldStatus != status && defaults.bool(forKey: "completionReveal")
+                if (needsAnswer || completed), !quiet, defaults.bool(forKey: "autoExpand"),
+                   presentationPolicy?.canAutomaticallyReveal(for: store.sessions[event.sessionID]) ?? true {
+                    if needsAnswer {
+                        showAgents = false
+                        openAttentionIfIdle()
+                    }
+                    reveal(reason: needsAnswer ? "response-needed" : "completed")
+                }
+            }
+            closeEmptyAttention()
+            if oldAttention != nil, newAttention == nil { resumeAutoDismiss() }
+            if let status = newStatus,
                let cue = sessionSounds.consume(event, status: status, restoring: suppressPresentation) {
                 soundPlayer.play(cue: cue, sessionID: event.sessionID,
                     enabled: defaults.bool(forKey: "sound"), quiet: quiet,
@@ -816,8 +866,7 @@ final class AppModel: ObservableObject {
         }
         if !quiet && !expanded && defaults.bool(forKey: "autoExpand") && defaults.double(forKey: "followupMinutes") > 0 && eligibleReminder { presentationPolicy?.noteActivity(); reveal(reason: "reminder") }
         for (id, request) in pending where monotonicNow >= request.expiresAt {
-            request.reply(json(["ok": false, "decision": "timeout", "request_id": request.requestID]))
-            pending.removeValue(forKey: id)
+            expireRequest(id, expectedToken: request.token)
             changed = true
         }
         for (id, requests) in codexInteractions where requests.contains(where: { $0.expiresAt <= monotonicNow }) {
@@ -839,6 +888,8 @@ final class AppModel: ObservableObject {
         if changedStore {
             store = nextStore
             for id in expired { cancelRequest(id) }
+            for id in pruned { forgetCard(id) }
+            closeEmptyAttention()
         }
         let after = changedStore ? sessions : before
         if let selectedID, !after.contains(where: { $0.id == selectedID }) {
@@ -859,7 +910,7 @@ final class AppModel: ObservableObject {
 
     func respond(_ id: String, expectedToken: String, decision: String, answer: String? = nil) {
         guard let request = pending[id], request.token == expectedToken else { return }
-        guard ProcessInfo.processInfo.systemUptime < request.expiresAt else { cancelRequest(id); return }
+        guard ProcessInfo.processInfo.systemUptime < request.expiresAt else { expireRequest(id, expectedToken: expectedToken); return }
         guard [.approval, .waiting].contains(store.sessions[id]?.status ?? .idle) else { cancelRequest(id); return }
         guard decision == "deny" || (decision == "allow" && !request.question) ||
               (decision == "answer" && request.question && answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false &&
@@ -867,12 +918,41 @@ final class AppModel: ObservableObject {
         pending.removeValue(forKey: id)
         var response: [String: Any] = ["ok": true, "decision": decision, "request_id": request.requestID]
         if let answer { response["answer"] = answer }
-        request.reply(json(response))
         observedAttention[id] = nil
         let messageKey = decision == "deny" ? "Вы отклонили действие" : decision == "answer" ? "Вы выбрали ответ. Ожидаем событие агента." : "Вы разрешили этот запрос. Ожидаем событие агента."
-        inject(["event": "waiting", "session_id": id, "provider": store.sessions[id]?.provider ?? "custom",
-                "id": "interaction-submitted:\(request.token)", "message": messageKey], appOwnedMessageKey: messageKey)
+        if !restoreIndependentQuestion(id) {
+            inject(["event": "waiting", "session_id": id, "provider": store.sessions[id]?.provider ?? "custom",
+                    "id": "interaction-submitted:\(request.token)", "message": messageKey], appOwnedMessageKey: messageKey)
+        }
+        request.reply(json(response))
         resumeAutoDismiss()
+    }
+    private func expireRequest(_ id: String, expectedToken: String) {
+        guard let request = pending[id], request.token == expectedToken else { return }
+        pending.removeValue(forKey: id)
+        observedAttention[id] = nil
+        if !restoreIndependentQuestion(id) {
+            store.expireInteraction(sessionID: id)
+            reminders.cancel(id)
+            closeEmptyAttention()
+            resumeAutoDismiss()
+            onLayout?()
+        }
+        request.reply(json(["ok": false, "decision": "timeout", "request_id": request.requestID]))
+    }
+    // A hook temporarily owns the reply controls. Its deadline and decision
+    // apply only to that hook, even if the same turn also has an async question.
+    private func restoreIndependentQuestion(_ id: String) -> Bool {
+        guard let session = store.sessions[id], session.provider == "codex",
+              let request = codexInteractions[id]?.first(where: {
+                  $0.turnID == session.turnID && $0.method == "thread-follower-steer-turn" &&
+                      $0.expiresAt > ProcessInfo.processInfo.systemUptime
+              }) ?? configuredThread(session)?.requests.first else { return false }
+        let event = AgentEvent(sessionID: id, provider: "codex", kind: .waiting,
+            turnID: request.turnID, attentionRequestID: request.id)
+        guard let data = try? JSONEncoder().encode(event) else { return false }
+        receive(data, suppressPresentation: true, reply: { _ in })
+        return true
     }
     func interactions(for id: String) -> [AgentInteraction] {
         // A live hook owns its reply channel; do not show a second set of
@@ -920,9 +1000,11 @@ final class AppModel: ObservableObject {
         selectedThreadSettings(session)?.effort ?? session.reasoningEffort
     }
 
-    func receiveLocalSessions(_ snapshots: [String: CodexLocalSession], bootstrap: Bool) {
+    func receiveLocalSessions(_ received: [String: CodexLocalSession], bootstrap: Bool) {
         guard defaults.bool(forKey: "codexAutoDetect"), !paused else { return }
+        let snapshots = received.mapValues { $0.excludingAnswered(answeredLocalRequests) }
         let previous = localCodex
+        guard previous != snapshots else { return }
         localCodex = snapshots
         for id in Set(previous.keys).union(snapshots.keys) where snapshots[id] != previous[id] {
             let current = snapshots[id]
@@ -932,12 +1014,26 @@ final class AppModel: ObservableObject {
                   codexInteractions[id]?.contains(where: { !$0.local }) != true else { continue }
             if current == nil || current?.turn != old?.turn {
                 if codexInteractions[id]?.first?.local == true { receiveCodexInteractions(id, requests: []) }
+                // Clear only the local wait we installed. A hook or a more
+                // recent Desktop request may already own the same session.
+                if let old, let owner = old.attentionID, observedAttention[id]?.id == owner,
+                   let session, session.turnID == old.turn, pending[id] == nil,
+                   session.status == .waiting || session.status == .approval {
+                    let event = AgentEvent(sessionID: id, provider: "codex", kind: .working,
+                        id: "local-state:" + UUID().uuidString, turnID: old.turn)
+                    if let data = try? JSONEncoder().encode(event) {
+                        receive(data, suppressPresentation: true, reply: { _ in })
+                    }
+                }
             }
             guard let current else { continue }
             if let session, let turn = session.turnID, turn != current.turn { continue }
             if let session, !session.status.isActive { continue }
             guard !sessionFilter.hides(path: session?.projectPath ?? current.path, firstPrompt: session?.firstPrompt) else { continue }
-            let resolved = old?.attention != nil && current.attention == nil
+            let localWait = old?.attentionID != nil && old?.attentionID == observedAttention[id]?.id
+            let passiveWait = session?.status == .waiting && session?.lastEventID?.hasPrefix("desktop-stream:") == true &&
+                observedAttention[id] == nil
+            let resolved = (localWait || passiveWait) && current.attention == nil
             let actionable = current.requests.filter { $0.expiresAt > ProcessInfo.processInfo.systemUptime }
             if actionable.isEmpty, codexInteractions[id]?.first?.local == true {
                 receiveCodexInteractions(id, requests: [])
@@ -997,6 +1093,10 @@ final class AppModel: ObservableObject {
         let completion: (Bool) -> Void = { [weak self] success in
             guard let self else { return }
             self.interactionSubmitting.remove(request.id)
+            if success, request.local, !request.isApproval {
+                self.answeredLocalRequests.insert(request.id)
+                self.receiveLocalSessions(self.localCodex, bootstrap: false)
+            }
             if !success, self.codexInteractions[request.sessionID]?.contains(where: { $0.id == request.id }) == true {
                 self.interactionErrors.insert(request.id)
             }
@@ -1020,9 +1120,15 @@ final class AppModel: ObservableObject {
     private func resumeAutoDismiss() {
         guard expanded, expansionOrigin == .automatic, !pointerInside,
               pending.isEmpty, codexInteractions.isEmpty, !sessions.contains(where: { attentionIdentity($0.id) != nil }) else { return }
-        reveal()
+        scheduleRevealDismiss(after: 0.45)
     }
     func dismiss(_ id: String) { dismissSessions([id]) }
+    private func forgetCard(_ id: String) {
+        activity[id] = nil
+        appOwnedTitles[id] = nil
+        appOwnedMessages[id] = nil
+        measuredSessionHeights[id] = nil
+    }
     private func dismissSessions(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         for id in ids {
@@ -1031,11 +1137,10 @@ final class AppModel: ObservableObject {
             codexInteractions[id] = nil
             observedAttention[id] = nil
             store.removeSession(id: id)
-            appOwnedTitles[id] = nil
-            appOwnedMessages[id] = nil
-            measuredSessionHeights[id] = nil
+            forgetCard(id)
             if selectedID == id { selectedID = nil; requestBrowseSessionID = nil }
         }
+        closeEmptyAttention()
         revision += 1
         onLayout?()
     }
@@ -1123,8 +1228,12 @@ final class AppModel: ObservableObject {
         if expanded, expansionOrigin != .automatic { return }
         setExpanded(true, origin: .automatic, reason: reason)
         guard pending.isEmpty, codexInteractions.isEmpty else { return }
+        scheduleRevealDismiss(after: max(2, defaults.double(forKey: "revealDwell")))
+    }
+    private func scheduleRevealDismiss(after delay: TimeInterval) {
+        cancelRevealTimer()
         let generation = revealGeneration
-        revealTimer = Timer.scheduledTimer(withTimeInterval: max(2, defaults.double(forKey: "revealDwell")), repeats: false) { [weak self] _ in
+        revealTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.revealGeneration == generation, self.expanded,
                       !self.pointerInside, self.pending.isEmpty, self.codexInteractions.isEmpty,
@@ -1856,9 +1965,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.hasShadow = placement.isFloating
         let width = min(screen.frame.width - 24, max(360, model.defaults.double(forKey: "panelWidth")))
         if model.expandedPanelWidth != width { model.expandedPanelWidth = width }
-        let maxHeight = max(345, model.defaults.double(forKey: "panelHeight"))
-        let height = model.panelHeight(limitedTo: min(screen.frame.height - 80, maxHeight))
-        if model.expandedPanelHeight != height { model.expandedPanelHeight = height }
+        // The closed island has no cards. Keep its previous expanded height
+        // for the collapse and measure the latest content on the next open.
+        if model.expanded {
+            let maxHeight = max(345, model.defaults.double(forKey: "panelHeight"))
+            let height = model.panelHeight(limitedTo: min(screen.frame.height - 80, maxHeight))
+            if model.expandedPanelHeight != height { model.expandedPanelHeight = height }
+        }
+        let height = model.expandedPanelHeight
         let menuMode = placement.isFloating
         let compactFrame = placement.compactFrame(leftWidth: model.compactWingWidth, rightWidth: model.compactStatusWidth)
         let rect = model.expanded

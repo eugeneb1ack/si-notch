@@ -463,6 +463,25 @@
 "session.lastResult" = "Last result";
 
 "session.activity.title" = "Activity";
+"tool.tests" = "Running tests";
+"tool.build" = "Building";
+"tool.changes" = "Checking changes";
+"tool.history" = "Reading Git history";
+"tool.search" = "Searching files";
+"tool.read" = "Reading a file";
+"tool.list" = "Listing files";
+"tool.command" = "Running a command";
+"tool.edit" = "Editing files";
+"tool.web" = "Searching the web";
+"tool.page" = "Opening a page";
+"tool.agent" = "Working with an agent";
+"tool.wait" = "Waiting for results";
+"tool.plan" = "Updating the plan";
+"tool.image" = "Generating an image";
+"tool.interface" = "Using the interface";
+"tool.script" = "Running code";
+"tool.other" = "Using a tool";
+"tool.last" = "Last tool";
 "session.activity.tool" = "Tool";
 "session.activity.finished" = "%@ finished";
 "session.activity.failed" = "%@ failed";

@@ -173,9 +173,10 @@ final class CodexDesktopStream: @unchecked Sendable {
               let id = params["conversationId"] as? String, subscribed.contains(id),
               let host = params["hostId"] as? String, ["local", "durable"].contains(host),
               let change = params["change"] as? [String: Any] else { return }
-        let update = feed.consume(id: id, host: host, change: change)
+        let owner = frame["sourceClientId"] as? String
+        let update = feed.consume(id: id, host: host, owner: owner, change: change, endedTurn: activity.ended[id])
         if update.needsSnapshot { interactions.remove(id) }
-        if !update.needsSnapshot, feed.acceptsHost(host, for: id), let owner = frame["sourceClientId"] as? String {
+        if update.accepted, let owner {
             interactions.consume(sessionID: id, host: host, owner: owner, change: change)
         }
         if update.needsSnapshot {
@@ -229,7 +230,7 @@ struct CodexDesktopActivity {
         let observedAt: Date
     }
     private var active: [String: Turn] = [:]
-    private var ended: [String: String] = [:]
+    private(set) var ended: [String: String] = [:]
 
     mutating func observe(_ event: AgentEvent) {
         guard [.working, .toolStarted, .waiting, .approvalRequested].contains(event.kind),
@@ -274,6 +275,7 @@ struct CodexDesktopFeed {
     private struct Entry {
         var state: CodexDesktopState
         var host: String
+        var owner: String?
         var updatedAt: Date
         var emittedAt: Date
         var fingerprint: AgentEvent
@@ -284,7 +286,6 @@ struct CodexDesktopFeed {
     private var entries: [String: Entry] = [:]
 
     func hasSnapshot(_ id: String) -> Bool { entries[id] != nil }
-    func acceptsHost(_ host: String, for id: String) -> Bool { entries[id]?.host == host }
 
     func isFresh(_ id: String, now: Date = Date()) -> Bool {
         guard let entry = entries[id] else { return false }
@@ -293,23 +294,36 @@ struct CodexDesktopFeed {
 
     mutating func remove(_ id: String) { entries[id] = nil }
 
-    mutating func consume(id: String, host: String, change: [String: Any], now: Date = Date())
-        -> (event: AgentEvent?, bootstrap: Bool, needsSnapshot: Bool) {
+    mutating func consume(id: String, host: String, owner: String? = nil, change: [String: Any],
+                          endedTurn: String? = nil, now: Date = Date())
+        -> (event: AgentEvent?, bootstrap: Bool, needsSnapshot: Bool, accepted: Bool) {
         let previous = entries[id]
         // Local and cloud hosts have separate revision histories. Never apply
         // one host's delta to the other host's snapshot.
-        if let previous, previous.host != host, isFresh(id, now: now) { return (nil, false, false) }
+        if let previous, previous.host != host, isFresh(id, now: now) { return (nil, false, false, false) }
+        // A delayed refresh must not restore an answered question in either
+        // projection. A new owner or connection starts its own revision history.
+        if let previous, previous.host == host, let owner, let oldOwner = previous.owner {
+            if owner != oldOwner, change["type"] as? String != "snapshot" { return (nil, false, true, false) }
+            if owner == oldOwner, let next = change["revision"] as? Int,
+               let current = previous.state.revision, next < current { return (nil, false, false, false) }
+        }
         var state = previous?.host == host ? previous!.state : CodexDesktopState()
         guard state.apply(change), var event = state.event(sessionID: id, now: now) else {
             if previous?.host == host { entries[id] = nil }
-            return (nil, false, true)
+            return (nil, false, true, false)
+        }
+        // Reject stale controls before the interaction bridge can publish
+        // them, including when a reconnect resets the revision counter.
+        if let endedTurn, event.turnID == endedTurn, [.working, .waiting, .approvalRequested].contains(event.kind) {
+            return (nil, false, false, false)
         }
         var fingerprint = event
         fingerprint.id = nil; fingerprint.timestamp = .distantPast
         let heartbeat = previous.map { now.timeIntervalSince($0.emittedAt) >= 30 } ?? true
         let emit = previous?.fingerprint != fingerprint || heartbeat
         if heartbeat { event.id = "desktop-stream:\(id):heartbeat:\(Int(now.timeIntervalSince1970))" }
-        entries[id] = Entry(state: state, host: host, updatedAt: now,
+        entries[id] = Entry(state: state, host: host, owner: owner, updatedAt: now,
                             emittedAt: emit ? now : previous!.emittedAt, fingerprint: fingerprint)
         var restoring = previous == nil
         if restoring, [.working, .waiting, .approvalRequested].contains(event.kind), event.turnID != nil,
@@ -317,6 +331,6 @@ struct CodexDesktopFeed {
             let start = Date(timeIntervalSince1970: millis / 1000)
             restoring = !CodexSessionObservation.isLiveStart(start, observedSince: observationBeganAt, now: now)
         }
-        return (emit ? event : nil, restoring, false)
+        return (emit ? event : nil, restoring, false, true)
     }
 }

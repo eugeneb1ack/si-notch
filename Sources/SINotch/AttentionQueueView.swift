@@ -49,9 +49,9 @@ struct AttentionQueueView: View {
                             }
                             if canJump(item) {
                                 Button(L10n.tr("interaction.openAgent", content(item).providerName)) { model.jump(item.session) }
-                                    .buttonStyle(.borderedProminent).tint(NotchDesign.control)
+                                    .buttonStyle(NotchActionButtonStyle(prominent: true, size: .large))
                             }
-                        }.padding(12).background(NotchDesign.surface, in: RoundedRectangle(cornerRadius: 12))
+                        }.padding(12).background(NotchDesign.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .id(item.id)
                     } else {
                         ScrollView {
@@ -89,13 +89,13 @@ struct AttentionQueueView: View {
                     HStack(spacing: 4) {
                         Image(systemName: item.status.symbol).foregroundStyle(selected ? tint : NotchDesign.muted)
                         Text(item.request?.questions.first?.title ?? item.expired?.questions.first?.title ??
-                             item.session.currentTool ?? item.status.label)
+                             info.toolActivity?.detail ?? item.status.label)
                             .foregroundStyle(selected ? NotchDesign.secondary : NotchDesign.muted).lineLimit(1)
                     }.font(.system(size: 10))
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 9).frame(height: 48)
-            .background(selected ? NotchDesign.selected : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .background(selected ? NotchDesign.surface : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(alignment: .leading) {
                 if selected { Capsule().fill(tint).frame(width: 2, height: 23) }
             }

@@ -46,6 +46,9 @@ final class AppModelTests: XCTestCase {
             XCTAssertEqual(replies.count, 1)
             XCTAssertEqual(replies[0]["decision"] as? String, "deny")
             XCTAssertEqual(replies[0]["request_id"] as? String, "one")
+            XCTAssertEqual(model.liveSessionCounts.attention, 0)
+            XCTAssertFalse([.approval, .waiting].contains(model.dominantStatus))
+            XCTAssertFalse(model.showingAttention)
             model.respondToInteraction(request, action: "allow")
             XCTAssertEqual(replies.count, 1)
         }
@@ -242,6 +245,10 @@ final class AppModelTests: XCTestCase {
         let deadline = model.pending["test"]!.expiresAt
         model.tick(at: deadline + 1)
         XCTAssertNil(model.pending["test"])
+        XCTAssertEqual(model.attentionCount, 0)
+        XCTAssertEqual(model.liveSessionCounts.attention, 0)
+        XCTAssertTrue(model.attentionItems.isEmpty)
+        XCTAssertFalse(model.showingAttention)
         XCTAssertEqual(replies.count, 1)
         let result = try! JSONSerialization.jsonObject(with: replies[0]) as! [String: Any]
         XCTAssertEqual(result["decision"] as? String, "timeout")

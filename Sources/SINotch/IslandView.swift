@@ -14,7 +14,7 @@ extension AgentStatus {
         switch self { case .idle: return L10n.tr("На связи"); case .working: return L10n.tr("В работе"); case .waiting: return L10n.tr("Ждёт ответа"); case .approval: return L10n.tr("Нужно разрешение"); case .completed: return L10n.tr("Готово"); case .failed: return L10n.tr("Ошибка"); case .ended: return L10n.tr("Завершена") }
     }
     var tint: Color {
-        switch self { case .working: return NotchPalette.work; case .approval, .waiting: return NotchPalette.attention; case .failed: return Color(red: 1, green: 0.47, blue: 0.43); case .completed: return Color(red: 0.69, green: 0.73, blue: 0.8); default: return .gray }
+        switch self { case .working: return NotchPalette.work; case .approval, .waiting: return NotchPalette.attention; case .failed: return Color(red: 1, green: 0.47, blue: 0.43); case .completed: return NotchPalette.finished.color; default: return .gray }
     }
     var symbol: String {
         switch self { case .idle: return "circle.dotted"; case .working: return "waveform"; case .waiting: return "bubble.left"; case .approval: return "hand.raised"; case .completed: return "checkmark"; case .failed: return "exclamationmark.triangle"; case .ended: return "stop" }
@@ -95,25 +95,27 @@ struct IslandView: View {
     }
 
     var compactContent: some View {
-        let attention = model.attentionCount
-        let count = attention > 0 ? attention : model.sessions.count
+        let sessions = model.sessions
+        let status = model.dominantStatus(in: sessions)
+        let attention = model.attentionCount(in: sessions)
+        let count = attention > 0 ? attention : sessions.count
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
                 if model.paused {
                     Image(systemName: "pause.fill").foregroundStyle(.orange)
                 } else if showCompanion {
-                    CompanionView(status: model.dominantStatus, size: 20, interactive: false).allowsHitTesting(false)
+                    CompanionView(status: status, size: 20, interactive: false).allowsHitTesting(false)
                 } else {
-                    Image(systemName: model.dominantStatus.symbol).foregroundStyle(model.dominantStatus.tint)
+                    Image(systemName: status.symbol).foregroundStyle(status.tint)
                 }
             }.padding(.horizontal, 3).frame(width: model.compactWingWidth)
             Color.clear.frame(width: model.cameraWidth)
             Group {
-                if model.sessions.isEmpty { Circle().fill(model.dominantStatus.tint).frame(width: 5, height: 5) }
+                if sessions.isEmpty { Circle().fill(status.tint).frame(width: 5, height: 5) }
                 else {
                     Text(count > 99 ? "99+" : "\(count)")
                         .monospacedDigit().font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(model.dominantStatus.tint).lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(status.tint).lineLimit(1).minimumScaleFactor(0.8)
                 }
             }.frame(width: model.compactStatusWidth)
         }
@@ -124,7 +126,7 @@ struct IslandView: View {
         .onTapGesture { openCompact() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(attention > 0 ? L10n.tr("Требуют внимания: %d", attention) :
-            L10n.tr("Открыть si-notch, %@, %@", L10n.count("sessions", model.sessions.count), model.dominantStatus.label))
+            L10n.tr("Открыть si-notch, %@, %@", L10n.count("sessions", sessions.count), status.label))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openCompact() }
         .help(shortcutLabel)
@@ -156,10 +158,13 @@ struct IslandView: View {
                     }.foregroundStyle(NotchDesign.secondary)
                 }
                 Spacer(minLength: 0)
-                Button { model.openUsage?(nil) } label: { Image(systemName: "chart.bar").font(.system(size: 12)) }
-                    .buttonStyle(IslandGlassButtonStyle()).controlSize(.small).help(L10n.tr("settings.usage")).accessibilityLabel(L10n.tr("settings.usage"))
-                Button { model.openSettings?() } label: { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(IslandGlassButtonStyle()).controlSize(.small).help(L10n.tr("Настройки")).accessibilityLabel(L10n.tr("Настройки"))
-                Button { model.setExpanded(false) } label: { Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold)) }.buttonStyle(IslandGlassButtonStyle()).controlSize(.small).padding(.leading, 4).help(L10n.tr("Свернуть")).accessibilityLabel(L10n.tr("Свернуть панель"))
+                HStack(spacing: 1) {
+                    toolbarButton("chart.bar", label: L10n.tr("settings.usage")) { model.openUsage?(nil) }
+                    toolbarButton("gearshape", label: L10n.tr("Настройки")) { model.openSettings?() }
+                    toolbarButton("chevron.up", label: L10n.tr("Свернуть панель")) { model.setExpanded(false) }
+                }
+                .padding(.horizontal, 3).padding(.vertical, 1)
+                .background { NotchControlSurface() }
             }
             .frame(height: model.headerHeight).padding(.horizontal, 20)
             // Navigation stays at the top while either tab adapts its height.
@@ -171,24 +176,42 @@ struct IslandView: View {
                 if model.tab == .crons { CronView(catalog: model.cronCatalog, connections: model.remoteConnections, visible: model.expanded) }
                 else if model.showAgents { agentsList } else {
                     if !model.showingHistory && !model.showingAttention && (model.sessions.count > 3 || !model.search.isEmpty) {
-                        TextField(L10n.tr("Поиск сессий"), text: $model.search).textFieldStyle(.plain).font(.system(size: 12)).padding(10).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal, 20).padding(.bottom, 10)
+                        HStack(spacing: 7) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(NotchDesign.muted)
+                            TextField(L10n.tr("Поиск сессий"), text: $model.search,
+                                prompt: Text(L10n.tr("Поиск сессий")).foregroundColor(NotchDesign.muted))
+                                .textFieldStyle(.plain)
+                        }
+                        .font(.system(size: 12)).padding(.horizontal, 12).frame(height: 34)
+                        .background(NotchDesign.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(NotchDesign.divider, lineWidth: 0.5).allowsHitTesting(false))
+                        .padding(.horizontal, 16).padding(.vertical, 5)
+                        .transition(.opacity)
                     }
                     filters
                     if model.showingHistory { HistoryView(history: model.history, usage: model.usage, presentationVisible: model.expanded, openUsage: { model.openUsage?($0) }) }
                     else if model.showingAttention { AttentionQueueView(model: model, items: model.attentionItems) }
                     else if model.sessions.isEmpty { emptyState }
                     else {
+                        let rows = model.filtered
                         ScrollView {
                             LazyVStack(spacing: AppModel.cardSpacing) {
-                                ForEach(model.filtered) { session in
+                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, session in
                                     SessionCard(session: session, model: model)
                                         .background(GeometryReader { geometry in
                                             Color.clear.preference(key: SessionHeightPreferenceKey.self,
                                                 value: [session.id: geometry.size.height])
                                         })
+                                        // A promoted card passes in front of the rows it overtakes.
+                                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(.black).padding(-2).allowsHitTesting(false))
+                                        .zIndex(Double(rows.count - index))
+                                        .transition(.opacity)
                                 }
-                                if model.filtered.isEmpty { Text(L10n.tr("Здесь пока нет сессий")).font(.system(size: 12)).foregroundStyle(.secondary).padding(30) }
-                            }.padding(.horizontal, 16).padding(.bottom, 14)
+                                if rows.isEmpty { Text(L10n.tr("Здесь пока нет сессий")).font(.system(size: 12)).foregroundStyle(.secondary).padding(30) }
+                            }
+                            .animation(reduceMotion || !model.expanded ? nil : .smooth(duration: 0.24), value: rows.map(\.id))
+                            .padding(.horizontal, 16).padding(.bottom, 14)
                         }.scrollIndicators(.hidden)
                         .id(model.activeFilter + "\0" + model.search)
                         .onPreferenceChange(SessionHeightPreferenceKey.self) { model.measureSessionCards($0) }
@@ -204,16 +227,27 @@ struct IslandView: View {
                     }
                 }
             }.frame(maxHeight: .infinity, alignment: .top)
+                .animation(reduceMotion || !model.expanded || !model.search.isEmpty ? nil : .smooth(duration: 0.24),
+                           value: model.sessions.count > 3)
         }
     }
+    private func toolbarButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .medium))
+                .frame(width: 28, height: 22)
+        }
+        .buttonStyle(NotchSegmentStyle(selected: false))
+        .help(label).accessibilityLabel(label)
+    }
+
     private var filters: some View {
         let narrow = model.expandedPanelWidth < 480
         return HStack(spacing: narrow ? 2 : 5) {
-            ForEach(["Все", "В работе", "Внимание", "Готово", "history.title"], id: \.self) { filter in
+            ForEach(model.sessionFilters, id: \.self) { filter in
                 let selected = model.activeFilter == filter
                 let attention = filter == "Внимание"
                 let count = attention ? model.attentionCount : filter == "В работе" ? model.workingCount : 0
-                let color = attention ? NotchDesign.attention : NotchDesign.work
+                let color = attention ? NotchDesign.attention : NotchDesign.secondary
                 Button { model.activeFilter = filter } label: {
                     HStack(spacing: 4) {
                         Text(L10n.tr(filter)).lineLimit(1).minimumScaleFactor(0.85)
@@ -226,10 +260,8 @@ struct IslandView: View {
                     }
                     .font(.system(size: narrow ? 10 : 11, weight: selected ? .semibold : .medium))
                     .padding(.horizontal, narrow ? 6 : 10).frame(height: 27)
-                    .foregroundStyle(selected ? .white : NotchDesign.secondary)
-                    .background(selected ? NotchDesign.selected : .clear, in: RoundedRectangle(cornerRadius: 7))
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }.buttonStyle(NotchSegmentStyle(selected: selected))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 0)
         }.padding(.horizontal, narrow ? 12 : 16).padding(.bottom, 8)
@@ -242,7 +274,7 @@ struct IslandView: View {
                 navigationTab(title: L10n.tr("agents.sessions"), symbol: "list.bullet", tab: .sessions)
                 navigationTab(title: L10n.tr("crons.title"), symbol: "clock", tab: .crons)
                 navigationTab(title: L10n.tr("agents.title"), symbol: "terminal", tab: .agents)
-            }.padding(3).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+            }.padding(3).background(NotchDesign.card, in: Capsule())
                 .padding(.horizontal, 16).frame(height: 39)
         }
     }
@@ -255,14 +287,12 @@ struct IslandView: View {
                 Text(title)
                 if tab == .agents && model.expandedPanelWidth >= 470 {
                     Text(L10n.tr("agents.onlineCount", model.agents.filter { $0.state == .online }.count))
-                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(NotchDesign.muted)
+                        .font(.system(size: 10)).monospacedDigit().foregroundStyle(NotchDesign.muted)
                         .help(L10n.tr("agents.presenceHelp"))
                 }
             }.font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).frame(height: 27)
-                .foregroundStyle(model.tab == tab ? .white : NotchDesign.secondary)
-                .background(model.tab == tab ? NotchDesign.selected : .clear, in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(model.tab == tab ? .isSelected : [])
+        }.buttonStyle(NotchSegmentStyle(selected: model.tab == tab, navigation: true))
+            .accessibilityAddTraits(model.tab == tab ? .isSelected : [])
     }
     var agentsList: some View {
         VStack(spacing: 0) {
@@ -346,6 +376,36 @@ struct IslandView: View {
     }
 }
 
+private struct ToolStatusView: View {
+    let tool: ToolActivity
+    let count: Int
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: tool.symbol).frame(width: 14).foregroundStyle(NotchDesign.work)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Text(tool.action).foregroundStyle(NotchDesign.secondary)
+                    identifier
+                }.fixedSize()
+                identifier
+            }
+            if count > 1 {
+                Text("+\(count - 1)").monospacedDigit().foregroundStyle(NotchDesign.secondary).fixedSize()
+            }
+        }
+        .font(.system(size: 10, weight: .medium)).lineLimit(1)
+        .help(tool.explanation)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(tool.explanation)
+    }
+
+    private var identifier: some View {
+        Text(tool.detail).fontDesign(.monospaced).truncationMode(.middle)
+            .foregroundStyle(.white.opacity(0.86)).padding(.horizontal, 6).padding(.vertical, 2)
+            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+}
+
 struct SessionCard: View {
     let session: AgentSession
     @ObservedObject var model: AppModel
@@ -362,11 +422,13 @@ struct SessionCard: View {
     }
     var content: SessionCardContent {
         SessionCardContent(session: session, displayTitle: model.displayTitle(session),
-                           displayMessage: session.lastMessage.map { model.displayMessage(session, $0) }, statusLabel: session.status.label)
+                           displayMessage: session.lastMessage.map { model.displayMessage(session, $0) }, statusLabel: session.status.label,
+                           command: model.store.runningTools[session.id]?.last?.command)
     }
     var body: some View {
         let _ = appLanguage
         let info = content
+        let liveTool = showActivity && session.status == .working ? info.toolActivity : nil
         let providerStyle = ProviderStyle(provider: info.providerID)
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .top, spacing: 7) {
@@ -412,23 +474,30 @@ struct SessionCard: View {
                     .accessibilityIdentifier("session-details-" + session.id)
             }
             HStack(spacing: 6) {
-                ZStack {
-                    if session.status == .working { PixelTerminalIndicator(color: session.status.tint).transition(.opacity) }
-                    else { Image(systemName: session.status.symbol).font(.system(size: 10, weight: .medium)).transition(.opacity) }
-                }.frame(width: 14, height: 15).animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
-                Text(session.status.label).font(.system(size: 10, weight: .medium)).contentTransition(.opacity)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
+                if let liveTool {
+                    ToolStatusView(tool: liveTool, count: model.store.runningTools[session.id]?.count ?? 1)
+                } else {
+                    ZStack {
+                        if session.status == .working { PixelTerminalIndicator(color: session.status.tint).transition(.opacity) }
+                        else { Image(systemName: session.status.symbol).font(.system(size: 10, weight: .medium)).transition(.opacity) }
+                    }.frame(width: 14, height: 15).animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
+                    Text(session.status.label).font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(session.status == .working ? NotchDesign.secondary : session.status.tint)
+                        .contentTransition(.opacity)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
+                    if showActivity, session.status == .working, let last = model.activity[session.id]?.last,
+                       last.turnID == session.turnID, [.toolFinished, .toolFailed].contains(last.kind), let tool = last.tool {
+                        Label(tool.detail, systemImage: last.kind == .toolFailed ? "exclamationmark.circle" : "checkmark.circle")
+                            .font(.system(size: 10)).foregroundStyle(NotchDesign.muted).lineLimit(1)
+                            .help(L10n.tr("tool.last") + " · " + last.label)
+                    }
+                }
                 if info.isMemoryService {
                     Label(L10n.tr("session.serviceMemory"), systemImage: "brain")
                         .font(.system(size: 9, weight: .medium)).foregroundStyle(NotchDesign.accent)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.white.opacity(0.07), in: Capsule())
                         .help(L10n.tr("session.serviceMemoryHelp"))
-                }
-                if showActivity, let tool = info.tool {
-                    Text("·").foregroundStyle(NotchDesign.muted)
-                    Label(tool, systemImage: info.toolSymbol).font(.system(size: 10, design: .monospaced))
-                        .lineLimit(1).foregroundStyle(NotchDesign.secondary)
                 }
                 Spacer()
                 if showTasks, !session.tasks.isEmpty {
@@ -438,15 +507,16 @@ struct SessionCard: View {
                 if showSubagents, !session.subagents.isEmpty { Label("\(session.subagents.count)", systemImage: "person.2").font(.system(size: 9)).foregroundStyle(NotchDesign.secondary) }
                 if model.expandedPanelWidth >= 500 {
                     SessionTraits(model: model, session: session, info: info)
+                        .layoutPriority(1)
                 }
-            }.foregroundStyle(session.status.tint)
+            }.frame(minHeight: 19).foregroundStyle(session.status.tint)
                 .contentShape(Rectangle()).onTapGesture { model.activateSession(session) }
             if model.expandedPanelWidth < 500 {
                 SessionTraits(model: model, session: session, info: info)
             }
             if !selected, showActivity, let summary = info.summary, model.pending[session.id] == nil {
                 Text(summary).font(.system(size: max(10, min(16, fontSize)))).foregroundStyle(NotchDesign.secondary)
-                    .lineSpacing(2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(2).lineLimit(2, reservesSpace: session.status == .working).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     .onTapGesture { model.activateSession(session) }
             }
@@ -556,12 +626,12 @@ struct SessionCard: View {
             }
         }
         .padding(13)
-        .background(RoundedRectangle(cornerRadius: 11).fill(selected ? NotchDesign.surface : .white.opacity(0.042)))
+        .background(selected ? NotchDesign.surface : NotchDesign.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             if needsAgentResponse || model.pending[session.id] != nil {
-                RoundedRectangle(cornerRadius: 11).strokeBorder(NotchDesign.attention.opacity(0.32), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NotchDesign.attention.opacity(0.32), lineWidth: 0.75)
             } else if selected {
-                RoundedRectangle(cornerRadius: 11).strokeBorder(NotchDesign.divider, lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NotchDesign.divider, lineWidth: 0.75)
             }
         }
     }

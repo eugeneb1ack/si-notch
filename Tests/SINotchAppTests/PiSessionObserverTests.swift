@@ -44,6 +44,55 @@ final class PiSessionObserverTests: XCTestCase {
         try handle.write(contentsOf: data)
     }
 
+    private func toolUse(_ id: String, calls: [(String, String)]) throws -> Data {
+        let blocks: [[String: Any]] = calls.map { key, name in
+            ["type": "toolCall", "id": key, "name": name, "arguments": ["path": "PRIVATE_ARGUMENT"]]
+        }
+        return try line("message", ["id": id, "message": ["role": "assistant", "stopReason": "toolUse", "content": blocks]])
+    }
+
+    private func toolResult(_ id: String, call: String) throws -> Data {
+        try line("message", ["id": id, "message": ["role": "toolResult", "toolCallId": call, "content": "PRIVATE_OUTPUT"]])
+    }
+
+    func testToolResultsClearOnlyMatchingCallsAndKeepPayloadsPrivate() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        try append(header(), to: f.file)
+        var scanner = PiSessionScanner(sessionsRoot: f.root, includeContent: true)
+        var metadata = PiSessionScanner(sessionsRoot: f.root)
+        _ = scanner.poll()
+        _ = metadata.poll()
+        try append(toolUse("calls", calls: [("a", "read"), ("b|item", "edit")]), to: f.file)
+        try append(toolResult("foreign", call: "other"), to: f.file)
+        try append(toolResult("second", call: "b|item"), to: f.file)
+        try append(toolResult("first", call: "a"), to: f.file)
+        let events = scanner.poll().map(\.event)
+        XCTAssertEqual(events.map(\.kind), [.working, .working, .working, .working])
+        XCTAssertEqual(events.map(\.toolName), ["edit", "edit", "read", nil])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(events), as: UTF8.self).contains("PRIVATE_"))
+        XCTAssertEqual(metadata.poll().map(\.event.toolName), [nil, nil, nil, nil])
+    }
+
+    func testToolIsClearedByNewTurnCompletionUnidentifiedResultAndSilence() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        try append(header(), to: f.file)
+        var scanner = PiSessionScanner(sessionsRoot: f.root, includeContent: true)
+        _ = scanner.poll()
+        try append(toolUse("first", calls: [("a", "read")]), to: f.file)
+        try append(message("user", id: "new-user"), to: f.file)
+        try append(toolUse("second", calls: [("b", "edit")]), to: f.file)
+        try append(message("assistant", id: "completed", stopReason: "stop"), to: f.file)
+        try append(toolUse("third", calls: [("c", "read")]), to: f.file)
+        try append(message("toolResult", id: "unidentified"), to: f.file)
+        try append(toolUse("fourth", calls: [("d", "edit")]), to: f.file)
+        XCTAssertEqual(scanner.poll().map(\.event.toolName), ["read", nil, "edit", nil, "read", nil, "edit"])
+        let idle = scanner.poll(now: Date().addingTimeInterval(scanner.silenceInterval + 1))
+        XCTAssertEqual(idle.map(\.event.kind), [.sessionStarted])
+        XCTAssertNil(idle.first?.event.toolName)
+    }
+
     func testRichLocalSessionUsesTaskAndAssistantText() throws {
         let f = try fixture()
         defer { try? FileManager.default.removeItem(at: f.root) }

@@ -7,11 +7,13 @@ final class CodexLocalSessionsTests: XCTestCase {
     private final class Server: CodexLocalRPC {
         let id = UUID().uuidString, turn = UUID().uuidString
         var activeTurn = ""
+        var status = "inProgress"
         var offered = true
         var sent = 0
         var accepted: [[String: Any]] = []
         var hint: CodexLocalHint { .init(sessionID: id, turnID: turn, questions: ["call": Date()]) }
         func call(_ method: String, _ params: [String: Any]) throws -> [String: Any] {
+            if method == "thread/loaded/list" { return ["data": [id]] }
             XCTAssertEqual(params["threadId"] as? String, id)
             switch method {
             case "thread/read":
@@ -23,7 +25,7 @@ final class CodexLocalSessionsTests: XCTestCase {
                     items.append(["type": "agentMessage", "id": "call", "questions": [["title": "Choose", "options": ["A", "B"]]]])
                 }
                 items += accepted
-                return ["data": [["id": activeTurn.isEmpty ? turn : activeTurn, "status": "inProgress", "items": items]]]
+                return ["data": [["id": activeTurn.isEmpty ? turn : activeTurn, "status": status, "items": items]]]
             case "turn/steer":
                 sent += 1
                 XCTAssertEqual(params["expectedTurnId"] as? String, turn)
@@ -36,6 +38,70 @@ final class CodexLocalSessionsTests: XCTestCase {
             default: XCTFail(method); return [:]
             }
         }
+    }
+
+    func testAnswerDuringPollDiscardsStaleSnapshotBeforePublication() {
+        let rpc = Server(), queue = DispatchQueue(label: "test.local.questions")
+        let published = expectation(description: "published latest state")
+        let monitor = CodexLocalMonitor(queue: queue, readClient: { rpc }) { sessions, _ in
+            XCTAssertEqual(sessions[rpc.id]?.turn, rpc.turn)
+            XCTAssertNil(sessions[rpc.id]?.attention)
+            XCTAssertEqual(sessions[rpc.id]?.requests, [])
+            published.fulfill()
+        }
+        queue.sync {
+            monitor.poll([rpc.hint])
+            monitor.poll([.init(sessionID: rpc.id, turnID: rpc.turn, questions: [:])])
+        }
+        withExtendedLifetime(monitor) { wait(for: [published], timeout: 3) }
+    }
+
+    func testOfflineFallbackUsesRemainingCallAfterVerifiedReply() throws {
+        let rpc = Server()
+        rpc.accepted = [["type": "agentMessage", "id": "next", "questions": [["title": "Next"]]]]
+        let both = CodexLocalHint(sessionID: rpc.id, turnID: rpc.turn, questions: ["call": Date(), "next": Date()])
+        let before = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: both, previous: nil))
+        XCTAssertEqual(before.requests.count, 2)
+        let remaining = CodexLocalHint(sessionID: rpc.id, turnID: rpc.turn, questions: ["next": Date()])
+        let waiting = try XCTUnwrap(CodexLocalSessions.observedQuestion(remaining, previous: before))
+            .excludingAnswered([try XCTUnwrap(before.requests.first?.id)])
+        XCTAssertEqual(waiting.attention, .waiting)
+        XCTAssertEqual(waiting.attentionID, before.requests.last?.id)
+        XCTAssertTrue(waiting.requests.isEmpty)
+        XCTAssertEqual(CodexLocalSessions.observedQuestion(remaining, previous: waiting), waiting)
+    }
+
+    func testPartialReceiptWinsOverDelayedReadButCannotAuthorizeWrite() throws {
+        let rpc = Server()
+        rpc.offered = false
+        rpc.accepted = [["type": "agentMessage", "id": "call", "questions": [["title": "A"], ["title": "B"]]]]
+        var hint = rpc.hint
+        let before = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: nil))
+        hint.partialAnswers = [#"["request_user_input_async","call",0]"#]
+        let current = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: before)?.requests.first)
+        XCTAssertEqual(current.questions.map(\.title), ["B"])
+        let question = try XCTUnwrap(current.questions.first)
+        XCTAssertFalse(try CodexLocalSessions.answer(rpc, request: current, answers: [question.id: "answer"]))
+        XCTAssertEqual(rpc.sent, 0)
+    }
+
+    func testRefreshDistinguishesAcceptedSteerAndInactiveTurnFromTransportFailure() throws {
+        let rpc = Server(), hint = rpc.hint
+        let before = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: nil))
+        let request = try XCTUnwrap(before.requests.first)
+        let response = try XCTUnwrap(request.response(action: nil, answers: [request.questions[0].id: "A"]))
+        let input = try XCTUnwrap(response.params["input"])
+        rpc.accepted = [["type": "steeringUserMessage", "status": "pending", "input": input]]
+        XCTAssertEqual(try CodexLocalSessions.read(rpc, hint: hint, previous: before)?.requests, [request])
+        rpc.accepted[0]["status"] = "accepted"
+        let updated = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: before))
+        XCTAssertTrue(updated.requests.isEmpty)
+        XCTAssertNil(updated.attention)
+        rpc.status = "completed"
+        XCTAssertNil(try CodexLocalSessions.read(rpc, hint: hint, previous: before))
+        rpc.status = "inProgress"
+        rpc.activeTurn = UUID().uuidString
+        XCTAssertNil(try CodexLocalSessions.read(rpc, hint: hint, previous: before))
     }
 
     func testUserAnswerRechecksQuestionAndRequiresMatchingReceipt() throws {

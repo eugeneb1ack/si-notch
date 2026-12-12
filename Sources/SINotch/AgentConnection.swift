@@ -93,6 +93,8 @@ struct AgentConnection: Identifiable, Equatable {
 
     static func isTask(_ session: AgentSession) -> Bool {
         guard session.status != .idle && session.status != .ended else { return false }
+        // Waiting for the agent to resume is not a user-facing request.
+        if session.status == .waiting, !session.needsAttention { return false }
         // Lifecycle-only Desktop fallback has no task context. Keep its provider
         // in Agents until the public-content stream or rollout supplies a task.
         if session.provider == "codex", session.lastEventID?.hasPrefix("desktop:") == true,

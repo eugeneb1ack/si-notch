@@ -40,6 +40,8 @@ public struct AgentEvent: Codable, Equatable, Sendable {
     public var projectPath: String?
     public var message: String?
     public var toolName: String?
+    /// Optional display metadata. Only a recognized, argument-free label may cross IPC.
+    public var toolCommand: String?
     public var task: AgentTask?
     public var subagent: AgentSubagent?
     public var usage: AgentUsage?
@@ -182,6 +184,7 @@ public struct AgentEvent: Codable, Equatable, Sendable {
         projectPath = try raw.string("cwd", "project_path", "projectPath")
         message = try raw.string("message", "last-assistant-message", "last_assistant_message", "prompt", "error")
         toolName = try raw.string("tool_name", "toolName")
+        toolCommand = ToolCommand.label(try raw.string("tool_command"))
         terminalBundleID = try raw.string("terminal_bundle_id", "terminalBundleID")
         targetURL = try raw.string("target_url", "targetURL")
         approvalID = try raw.string("approval_id", "request_id", "tool_use_id")
@@ -223,6 +226,7 @@ public struct AgentEvent: Codable, Equatable, Sendable {
                        ("target_url", targetURL), ("approval_id", approvalID),
                        ("model", modelName), ("reasoning_effort", reasoningEffort), ("first_prompt", firstPrompt), ("turn_id", turnID)]
         for (key, value) in strings { if let value { raw[key] = .string(value) } }
+        if let label = ToolCommand.label(toolCommand) { raw["tool_command"] = .string(label) }
         if let sequence { raw["sequence"] = .number(Double(sequence)) }
         if let isInternalSession { raw["is_internal_session"] = .bool(isInternalSession) }
         if let isWorkSession { raw["is_work_session"] = .bool(isWorkSession) }

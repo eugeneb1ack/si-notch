@@ -7,6 +7,15 @@ public enum EventDisposition: String, Equatable, Sendable {
 /// A synchronous value reducer. Callers own threading and persistence.
 public struct SessionStore: Sendable {
     public private(set) var sessions: [String: AgentSession] = [:]
+    /// Start of this execution or its outcome. Unlike updatedAt, tool traffic,
+    /// usage reports and a round trip through approval leave this clock alone.
+    public private(set) var phaseDates: [String: Date] = [:]
+    public struct RunningTool: Sendable {
+        public let name: String
+        public let command: String?
+        fileprivate let call: String?
+    }
+    public private(set) var runningTools: [String: [RunningTool]] = [:]
     public let maximumSessions: Int
     public let maximumRememberedEventIDs: Int
     public let maximumTasksPerSession: Int
@@ -64,6 +73,8 @@ public struct SessionStore: Sendable {
             createdAt: event.timestamp, updatedAt: receivedAt)
         if event.kind == .sessionStarted || (event.turnID != nil && event.turnID != session.turnID) {
             endedTurnIDs.remove(session.id)
+            runningTools[session.id] = nil
+            session.currentTool = nil
         }
         if let title = event.title, !title.isEmpty { session.title = title }
         if let connectionID = event.connectionID { session.connectionID = connectionID }
@@ -102,14 +113,14 @@ public struct SessionStore: Sendable {
                 session.approvalID = nil
             case .working, .toolStarted:
                 session.status = .working
-                session.currentTool = event.toolName
+                updateTools(event, session: &session)
                 session.approvalID = nil
             case .toolFinished, .toolFailed:
                 // A late tool completion cannot resurrect a completed turn.
                 if session.status.isActive || session.status == .idle {
                     session.status = .working
                 }
-                if event.toolName == nil || event.toolName == session.currentTool { session.currentTool = nil }
+                if session.status == .working { updateTools(event, session: &session) }
                 session.approvalID = nil
             case .waiting:
                 session.status = .waiting
@@ -153,12 +164,59 @@ public struct SessionStore: Sendable {
             session.updatedAt = max(session.updatedAt, receivedAt)
         }
         session.lastEventAt = max(session.lastEventAt, event.timestamp)
-        session.lastEventID = event.id
+        // A submitted reply stays in waiting until the agent continues. Child
+        // and usage updates must not turn its receipt back into a question.
+        let preservesReceipt = session.status == .waiting && session.lastEventID?.hasPrefix("interaction-submitted:") == true &&
+            [.usageUpdated, .taskUpdated, .subagentStarted, .subagentEnded].contains(event.kind)
+        if !preservesReceipt { session.lastEventID = event.id }
         if let sequence = event.sequence { session.lastSequence = sequence }
+        if session.status != .working { runningTools[session.id] = nil }
+        let prior = sessions[session.id]
+        if prior?.status.isActive != session.status.isActive ||
+            (!session.status.isActive && prior?.status != session.status) ||
+            (event.kind == .working && prior?.turnID != nil && prior?.turnID != session.turnID) {
+            phaseDates[session.id] = session.updatedAt
+        }
         sessions[session.id] = session
         if let dedupeKey { remember(dedupeKey) }
         trimSessions()
         return .applied
+    }
+
+    // Snapshots replace the active set. Only correlate deltas that identify
+    // individual calls; repeated name-only hooks are not evidence of parallelism.
+    private mutating func updateTools(_ event: AgentEvent, session: inout AgentSession) {
+        var tools = runningTools[session.id] ?? []
+        let call: String? = event.id.flatMap { id in
+            let suffix = event.kind == .toolStarted ? ":tool-start" : ":tool-finish"
+            if id.hasPrefix("rollout:"), id.hasSuffix(suffix) { return String(id.dropLast(suffix.count)) }
+            if id.hasPrefix(event.kind.rawValue + ":") { return String(id.dropFirst(event.kind.rawValue.count + 1)) }
+            return nil
+        }
+        if event.kind == .working || event.kind == .toolStarted {
+            if event.kind == .working || call == nil { tools.removeAll() }
+            else { tools.removeAll { $0.call == nil || $0.call == call } }
+            if let name = event.toolName {
+                if tools.count >= 32 { tools.removeFirst() }
+                tools.append(RunningTool(name: name, command: event.toolCommand, call: call))
+            }
+        } else if let call {
+            tools.removeAll { $0.call == call || ($0.call == nil && $0.name == event.toolName) }
+        } else if let name = event.toolName {
+            if let index = tools.lastIndex(where: { $0.name == name }) { tools.remove(at: index) }
+        } else { tools.removeAll() }
+        runningTools[session.id] = tools.isEmpty ? nil : tools
+        session.currentTool = tools.last?.name
+    }
+
+    /// The local reply channel closed without a decision. Leave the task
+    /// available for its next real event without inventing an outcome.
+    public mutating func expireInteraction(sessionID: String) {
+        guard var session = sessions[sessionID], [.waiting, .approval].contains(session.status) else { return }
+        session.status = .idle
+        session.approvalID = nil
+        session.currentTool = nil
+        sessions[sessionID] = session
     }
 
     /// Ends silent active/idle sessions. A fresh event can resume an expired session.
@@ -170,6 +228,7 @@ public struct SessionStore: Sendable {
             guard var session = sessions[id], Self.hasLiveWork(session),
                   now.timeIntervalSince(session.updatedAt) >= timeout else { continue }
             session.status = .ended
+            runningTools[id] = nil
             session.currentTool = nil
             session.approvalID = nil
             for index in session.subagents.indices where session.subagents[index].status.isActive {
@@ -193,12 +252,16 @@ public struct SessionStore: Sendable {
 
     public mutating func removeSession(id: String) {
         sessions.removeValue(forKey: id)
+        phaseDates.removeValue(forKey: id)
+        runningTools.removeValue(forKey: id)
         explicitlyEndedIDs.remove(id)
         endedTurnIDs.remove(id)
     }
 
     public mutating func clear() {
         sessions.removeAll()
+        phaseDates.removeAll()
+        runningTools.removeAll()
         rememberedIDs.removeAll()
         idOrder.removeAll()
         explicitlyEndedIDs.removeAll()

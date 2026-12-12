@@ -121,7 +121,8 @@ struct CodexRolloutScanner {
         files.values.compactMap { state in
             guard !state.ended, state.isInternalSession != true else { return nil }
             return CodexLocalHint(sessionID: state.sessionID, turnID: state.activeTurnID,
-                questions: state.questions.accepted.filter { now.timeIntervalSince($0.value) >= -1 })
+                questions: state.questions.accepted.filter { now.timeIntervalSince($0.value) >= -1 },
+                partialAnswers: state.questions.partialAnswers)
         }
     }
 
@@ -205,12 +206,10 @@ struct CodexRolloutScanner {
         do { bytes = try handle.read(upToCount: bootstrapBytes) ?? Data() }
         catch { return nil }
         state.offset = start + UInt64(bytes.count)
-        var data = bytes
-        if start > firstLineEnd {
-            guard let boundary = data.firstIndex(of: 10) else { return state }
-            data.removeSubrange(...boundary)
-        }
-        consume(data, state: &state, now: now, bootstrap: true, liveStartsSince: liveStartsSince, into: &observations)
+        // A bounded tail may start midway through a record. The newline
+        // terminating it can arrive in a later poll.
+        state.discardingLongLine = start > firstLineEnd
+        consume(bytes, state: &state, now: now, bootstrap: true, liveStartsSince: liveStartsSince, into: &observations)
         if !state.visible, state.activeTurnID != nil, let activity = state.activityAt,
            now.timeIntervalSince(activity) >= -60, now.timeIntervalSince(activity) <= 3 * 60 {
             state.visible = true
@@ -239,18 +238,29 @@ struct CodexRolloutScanner {
 
     private func consume(_ bytes: Data, state: inout FileState, now: Date, bootstrap: Bool, liveStartsSince: Date? = nil,
                          into observations: inout [CodexSessionObservation]) {
-        var buffer = state.partial + bytes
-        state.partial.removeAll(keepingCapacity: true)
+        var start = bytes.startIndex
         if state.discardingLongLine {
-            guard let boundary = buffer.firstIndex(of: 10) else { return }
-            buffer.removeSubrange(...boundary)
+            guard let boundary = bytes.firstIndex(of: 10) else { return }
+            start = boundary + 1
             state.discardingLongLine = false
         }
         var restoring = bootstrap
-        while let boundary = buffer.firstIndex(of: 10) {
-            let line = Data(buffer[..<boundary])
-            buffer.removeSubrange(...boundary)
-            if line.count <= maximumLineBytes, let record = json(line) {
+        // Slice complete lines in place. Only a split record needs a copy.
+        while let boundary = bytes[start...].firstIndex(of: 10) {
+            let range = start..<boundary
+            start = boundary + 1
+            guard state.partial.count + range.count <= maximumLineBytes else {
+                state.partial = Data()
+                continue
+            }
+            let line: Data
+            if state.partial.isEmpty { line = bytes[range] }
+            else {
+                state.partial.append(bytes[range])
+                line = state.partial
+                state.partial = Data()
+            }
+            if let record = json(line) {
                 // Codex may create the rollout and append its first turn between two polls.
                 // Only a dated start in the observation window makes that turn live.
                 if let since = liveStartsSince, record["type"] as? String == "event_msg",
@@ -260,8 +270,12 @@ struct CodexRolloutScanner {
                 consumeRecord(record, state: &state, now: now, bootstrap: restoring, into: &observations)
             }
         }
-        if buffer.count > maximumLineBytes { state.discardingLongLine = true }
-        else { state.partial = buffer }
+        if state.partial.count + bytes.endIndex - start > maximumLineBytes {
+            state.partial = Data()
+            state.discardingLongLine = true
+        } else if start < bytes.endIndex {
+            state.partial.append(bytes[start...])
+        }
     }
 
     private func consumeRecord(_ record: [String: Any], state: inout FileState, now: Date,
@@ -278,14 +292,7 @@ struct CodexRolloutScanner {
             return
         }
         guard let stamp = recordDate(record) else { return }
-        if includeContent, kind == "response_item" {
-            state.questions.observe(payload, at: stamp)
-            if payload["type"] as? String == "message", payload["role"] as? String == "user",
-               let blocks = payload["content"] as? [[String: Any]],
-               blocks.contains(where: { CodexDesktopState.replyQuestionIDs($0["text"] as? String ?? "") != nil }) {
-                return // A structured reply is control data, never a new title or a history item.
-            }
-        }
+        if includeContent, kind == "response_item", state.questions.observe(payload, at: stamp) { return }
         if includeContent, kind == "response_item", payload["type"] as? String == "message" {
             let role = payload["role"] as? String
             if role == "user", let prompt = SessionSnippet.message(payload["content"]) { state.prompt = prompt; state.message = nil }
@@ -302,7 +309,10 @@ struct CodexRolloutScanner {
         if kind == "event_msg" {
             switch payload["type"] as? String {
             case "user_message" where includeContent:
-                if let text = payload["message"] as? String, CodexDesktopState.replyQuestionIDs(text) != nil { return }
+                if let text = payload["message"] as? String, let answers = CodexDesktopState.replyQuestionIDs(text) {
+                    state.questions.resolve(answers)
+                    return
+                }
                 if let prompt = SessionSnippet.text(payload["message"]) { state.prompt = prompt; state.message = nil }
                 if state.visible && !bootstrap,
                    let item = HistoryContent.message(id: "user-\(state.offset)", role: .user, content: payload["message"]) {
@@ -404,13 +414,19 @@ struct CodexRolloutScanner {
             case "function_call", "custom_tool_call":
                 guard let name = Self.safeText(payload["name"], maximum: 80),
                       name.range(of: "^[A-Za-z0-9_.:-]+$", options: .regularExpression) != nil else { return }
-                if state.tools.count < 32 { state.tools[callID] = name }
+                guard state.tools.count < 32 else { return }
+                state.tools[callID] = name
                 state.activityAt = stamp
                 state.visible = true
                 state.idleAfterSilence = false
-                observations.append(CodexSessionObservation(event: event(.toolStarted, state: state,
-                    now: stamp, id: "rollout:\(callID):tool-start", toolName: name, historyItems: includeContent ?
-                        HistoryContent.command(id: callID, name: name, arguments: payload["arguments"] ?? payload["input"]).map { [$0] } : nil), isBootstrap: false))
+                let command = includeContent ? HistoryContent.command(id: callID, name: name,
+                    arguments: payload["arguments"] ?? payload["input"]) : nil
+                var start = event(.toolStarted, state: state, now: stamp, id: "rollout:\(callID):tool-start",
+                    toolName: name, historyItems: command.map { [$0] })
+                if let tool = name.split(separator: ".").last, ["exec_command", "shell_command", "shell", "bash", "terminal"].contains(tool) {
+                    start.toolCommand = ToolCommand.label(command?.text)
+                }
+                observations.append(CodexSessionObservation(event: start, isBootstrap: false))
             case "function_call_output", "custom_tool_call_output":
                 guard let name = state.tools.removeValue(forKey: callID) else { return }
                 state.activityAt = stamp

@@ -1,0 +1,1 @@
+- Spot active Ultra sessions with a soft moving highlight that respects Reduce Motion.

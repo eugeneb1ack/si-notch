@@ -1,0 +1,2 @@
+- Hide Attention and restore the previous session filter when the last request closes.
+- Clear outdated waiting indicators after a reply or timeout.

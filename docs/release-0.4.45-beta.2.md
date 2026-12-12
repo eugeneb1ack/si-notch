@@ -1,0 +1,2 @@
+- Keep answered questions out of Attention when updates arrive late or a session reconnects.
+- Keep unanswered questions visible when you reply to part of a group.

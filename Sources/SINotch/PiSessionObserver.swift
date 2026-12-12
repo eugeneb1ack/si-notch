@@ -38,7 +38,7 @@ struct PiSessionScanner {
         var turnID: String?
         var prompt: String?
         var message: String?
-        var tool: String?
+        var activeTools: [(id: String?, name: String)] = []
         var model: String?
         var effort: String?
         var visible = false
@@ -87,6 +87,7 @@ struct PiSessionScanner {
                   !state.idleAfterSilence,
                   now.timeIntervalSince(state.activityAt) >= silenceInterval else { continue }
             state.activity = .idle
+            state.activeTools.removeAll()
             state.idleAfterSilence = true
             if !suppressedSessionIDs.contains(state.sessionID) {
                 observations.append(PiSessionObservation(event: event(.sessionStarted, state: state,
@@ -214,28 +215,39 @@ struct PiSessionScanner {
         }
         guard type == "message", let message = record["message"] as? [String: Any],
               let role = message["role"] as? String else { return }
-        if role == "user" { state.turnID = safeID(record["id"]) ?? "turn-\(state.ordinal)-\(state.offset)" }
-        if includeContent {
-            if role == "user" { state.prompt = SessionSnippet.message(message["content"]); state.message = nil }
-            if role == "assistant" {
-                state.message = SessionSnippet.message(message["content"]) ?? state.message
-                if let blocks = message["content"] as? [[String: Any]] {
-                    state.tool = blocks.last(where: { $0["type"] as? String == "toolCall" })
-                        .flatMap { SessionSnippet.text($0["name"], limit: 80) }
-                }
-            }
-        }
         let activity: Activity
         switch role {
-        case "user", "toolResult": activity = .working
+        case "user":
+            state.turnID = safeID(record["id"]) ?? "turn-\(state.ordinal)-\(state.offset)"
+            state.activeTools.removeAll()
+            if includeContent { state.prompt = SessionSnippet.message(message["content"]); state.message = nil }
+            activity = .working
+        case "toolResult":
+            // Parallel calls may finish out of order. Without an ID a tool
+            // label cannot reliably be attributed to a still-running call.
+            let id = safeText(message["toolCallId"], maximum: 512)
+            state.activeTools.removeAll { id == nil || $0.id == nil || $0.id == id }
+            activity = .working
         case "assistant":
+            if includeContent { state.message = SessionSnippet.message(message["content"]) ?? state.message }
             state.model = safeText(message["model"], maximum: 256) ?? state.model
             state.effort = safeText(message["thinkingLevel"], maximum: 128) ?? state.effort
             switch message["stopReason"] as? String {
             case "stop": activity = .completed
-            case "toolUse": activity = .working
+            case "toolUse":
+                activity = .working
+                if includeContent, let blocks = message["content"] as? [[String: Any]] {
+                    for block in blocks where block["type"] as? String == "toolCall" {
+                        guard let name = SessionSnippet.text(block["name"], limit: 80) else { continue }
+                        let id = safeText(block["id"], maximum: 512)
+                        state.activeTools.removeAll { $0.id == id }
+                        state.activeTools.append((id, name))
+                        if state.activeTools.count > 64 { state.activeTools.removeFirst() }
+                    }
+                }
             default: activity = .idle
             }
+            if activity != .working { state.activeTools.removeAll() }
         default: return
         }
         state.activity = activity
@@ -267,7 +279,8 @@ struct PiSessionScanner {
     private func event(_ kind: AgentEventKind, state: FileState, stamp: Date, id: String, historyItems: [AgentHistoryItem]? = nil) -> AgentEvent {
         AgentEvent(sessionID: state.sessionID, provider: "pi", kind: kind, timestamp: stamp,
                    id: id, title: state.prompt.map { String($0.prefix(100)) }, projectPath: state.cwd,
-                   message: state.message, toolName: state.tool, modelName: state.model, reasoningEffort: state.effort, firstPrompt: state.prompt, turnID: state.turnID, historyItems: historyItems)
+                   message: state.message, toolName: kind == .working ? state.activeTools.last?.name : nil,
+                   modelName: state.model, reasoningEffort: state.effort, firstPrompt: state.prompt, turnID: state.turnID, historyItems: historyItems)
     }
 
     private func json(_ data: Data) -> [String: Any]? {

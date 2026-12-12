@@ -46,7 +46,7 @@ struct AgentInteractionView: View {
                         Text(request.detail).font(.system(size: 11, design: .monospaced)).lineSpacing(2)
                             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                            .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                            .background(.black.opacity(0.27), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     ForEach(request.questions) { question in editor(question) }
                     if !canOpenAgent && failed {
@@ -62,7 +62,7 @@ struct AgentInteractionView: View {
             } else if sending {
                 Label(L10n.tr("interaction.sending", providerName), systemImage: "hourglass").font(.system(size: 11)).foregroundStyle(NotchDesign.secondary)
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 if request.questions.count == 1, let question = request.questions.first {
                     answerField(question).disabled(blocked)
                 } else {
@@ -72,8 +72,8 @@ struct AgentInteractionView: View {
             }
         }
         .padding(12)
-        .background(NotchDesign.surface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(NotchDesign.divider, lineWidth: 0.5) }
+        .background(NotchDesign.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(NotchDesign.divider, lineWidth: 0.5) }
         .task(id: request.id) {
             ready = false
             answers = model.interactionDrafts[request.id] ?? [:]
@@ -113,14 +113,14 @@ struct AgentInteractionView: View {
                                 Spacer(minLength: 0)
                             }.font(.system(size: 12)).padding(.horizontal, 10).padding(.vertical, 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(selected ? NotchDesign.control.opacity(0.12) : .clear)
+                                .background(selected ? NotchDesign.control.opacity(0.15) : .clear)
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier("interaction-option-\(request.id)-\(question.id)-\(index)")
                     }
                 }
                 .background(.white.opacity(0.045))
-                .clipShape(RoundedRectangle(cornerRadius: 9))
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
             if request.questions.count > 1 { answerField(question) }
         }
@@ -137,11 +137,11 @@ struct AgentInteractionView: View {
             }
         }.textFieldStyle(.plain).font(.system(size: 12))
             .focused($focusedAnswer, equals: question.id)
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-            .background(.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(
+                RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(
                     focusedAnswer == question.id ? NotchDesign.control : NotchDesign.divider, lineWidth: 1)
                     .allowsHitTesting(false)
             }
@@ -169,12 +169,14 @@ struct AgentInteractionView: View {
         }
         ForEach(primary.sorted { $0.destructive && !$1.destructive }) { action in
             Button(L10n.tr(action.label)) { model.respondToInteraction(request, action: action.id) }
-                .buttonStyle(InteractionButtonStyle(primary: !action.destructive))
+                .buttonStyle(NotchActionButtonStyle(prominent: !action.destructive, size: .large))
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 .accessibilityIdentifier("interaction-action-" + request.id + "-" + action.id)
         }
         if !request.isApproval {
             Button(L10n.tr("Ответить")) { model.respondToInteraction(request, answers: answers) }
-                .buttonStyle(InteractionButtonStyle(primary: true))
+                .buttonStyle(NotchActionButtonStyle(prominent: true, size: .large))
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 .disabled(!request.accepts(answers: answers))
                 .accessibilityIdentifier("interaction-submit-" + request.id)
         }
@@ -187,22 +189,5 @@ struct AgentInteractionView: View {
 
     private func answer(_ id: String) -> Binding<String> {
         Binding(get: { answers[id] ?? "" }, set: { setAnswer($0, for: id) })
-    }
-}
-
-/// Identical metrics for all choices. Only the primary action uses the Mac's accent.
-private struct InteractionButtonStyle: ButtonStyle {
-    let primary: Bool
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12, weight: .medium))
-            .lineLimit(1).fixedSize()
-            .padding(.horizontal, 14).frame(minHeight: 30)
-            .foregroundStyle(.white)
-            .background(primary ? NotchDesign.control : NotchDesign.selected, in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
-            .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.72 : 1)
     }
 }

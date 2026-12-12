@@ -183,6 +183,28 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(store.expireStaleSessions(timeout: -1), [])
     }
 
+    func testMetadataKeepsSubmittedInteractionReceiptUntilNextRequest() {
+        var store = SessionStore()
+        let receipt = "interaction-submitted:token"
+        XCTAssertEqual(store.apply(event(.approvalRequested, id: "first")), .applied)
+        XCTAssertEqual(store.apply(event(.waiting, at: 101, id: receipt)), .applied)
+        var usage = event(.usageUpdated, at: 102, id: "usage", sequence: 2)
+        usage.usage = AgentUsage(outputTokens: 30)
+        XCTAssertEqual(store.apply(usage), .applied)
+        XCTAssertEqual(store.apply(usage), .duplicate)
+        XCTAssertEqual(store.sessions["s"]?.usage?.outputTokens, 30)
+        XCTAssertEqual(store.sessions["s"]?.lastEventAt, usage.timestamp)
+        XCTAssertEqual(store.sessions["s"]?.lastSequence, 2)
+        XCTAssertEqual(store.sessions["s"]?.lastEventID, receipt)
+        for kind: AgentEventKind in [.taskUpdated, .subagentStarted, .subagentEnded] {
+            XCTAssertEqual(store.apply(event(kind, at: 103)), .applied)
+            XCTAssertEqual(store.sessions["s"]?.status, .waiting)
+            XCTAssertEqual(store.sessions["s"]?.lastEventID, receipt)
+        }
+        XCTAssertEqual(store.apply(event(.waiting, at: 104, id: "next")), .applied)
+        XCTAssertEqual(store.sessions["s"]?.lastEventID, "next")
+    }
+
     func testTaskSubagentAndUsageUpdatesMergeWithoutResettingStatus() throws {
         var store = SessionStore()
         _ = store.apply(event(.working))

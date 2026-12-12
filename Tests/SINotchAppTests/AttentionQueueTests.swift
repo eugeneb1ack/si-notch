@@ -58,6 +58,135 @@ final class AttentionQueueTests: XCTestCase {
     }
 
     @MainActor
+    func testManualQueueDisappearsAfterLastAnswerAndRestoresPreviousFilter() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.activeFilter = "В работе"
+        model.search = "api"
+        model.setExpanded(true)
+        let first = question("one"), last = question("two")
+        model.receiveLocalSessions(snapshot([first, last]), bootstrap: false)
+        XCTAssertTrue(model.sessionFilters.contains("Внимание"))
+        model.activeFilter = "Внимание"
+        model.selectAttention(try XCTUnwrap(model.attentionItems.last?.id))
+        model.receiveLocalSessions(snapshot([last]), bootstrap: false)
+        XCTAssertEqual(model.selectedAttention?.requestID, last.id)
+        XCTAssertTrue(model.showingAttention)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        XCTAssertEqual(model.activeFilter, "В работе")
+        XCTAssertNil(model.selectedAttention)
+        XCTAssertNil(model.selectedID)
+        XCTAssertFalse(model.sessionFilters.contains("Внимание"))
+        XCTAssertEqual(model.search, "api")
+        XCTAssertTrue(model.expanded)
+        XCTAssertNil(model.revealTimer)
+    }
+
+    @MainActor
+    func testAutomaticQueueClosesPromptlyUnlessAnotherRequestArrives() async throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.receiveLocalSessions(snapshot([question("first")]), bootstrap: false)
+        XCTAssertTrue(model.expanded)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        let firstTimer = try XCTUnwrap(model.revealTimer)
+        model.receiveLocalSessions(snapshot([question("next")]), bootstrap: false)
+        XCTAssertFalse(firstTimer.isValid)
+        XCTAssertTrue(model.showingAttention)
+        XCTAssertEqual(model.attentionCount, 1)
+        let closed = expectation(description: "automatic reveal ended")
+        model.onLayout = { [weak model] in
+            if model?.expanded == false { closed.fulfill() }
+        }
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        await fulfillment(of: [closed], timeout: 1.5)
+        XCTAssertFalse(model.expanded)
+        XCTAssertEqual(model.activeFilter, "Все")
+    }
+
+    @MainActor
+    func testFreshWorkingSnapshotClearsPassiveWaitOnSameTurnOnly() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        let wait = AgentEvent(sessionID: id, provider: "codex", kind: .waiting,
+            id: "desktop-stream:passive", turnID: turn)
+        model.receiveCodexObservation(wait, bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 1)
+        model.receiveLocalSessions([:], bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 1)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 0)
+        XCTAssertEqual(model.workingCount, 1)
+    }
+
+    @MainActor
+    func testHookDecisionLeavesSeparateQuestionInTheSameSession() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.receiveLocalSessions(snapshot([question("separate")]), bootstrap: true)
+        let approval: [String: Any] = ["session_id": id, "turn_id": turn, "provider": "codex",
+            "event": "approval.request", "request_id": "permission", "await_response": true, "response_timeout": 60]
+        model.receive(try JSONSerialization.data(withJSONObject: approval)) { _ in }
+        let token = try XCTUnwrap(model.pending[id]?.token)
+        model.respond(id, expectedToken: token, decision: "deny")
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["separate"])
+        XCTAssertEqual(model.liveSessionCounts.attention, 1)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 0)
+    }
+
+    @MainActor
+    func testLostLocalQuestionDoesNotSurviveReconnectOrAnotherTool() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.activeFilter = "В работе"
+        model.receiveLocalSessions(snapshot([question("old")]), bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 1)
+        model.receiveLocalSessions([:], bootstrap: false)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        model.receive(try JSONEncoder().encode(AgentEvent(sessionID: id, provider: "codex", kind: .toolStarted,
+            turnID: turn))) { _ in }
+        XCTAssertNil(model.attentionIdentity(id))
+        XCTAssertEqual(model.attentionCount, 0)
+        XCTAssertEqual(model.workingCount, 1)
+        XCTAssertEqual(model.activeFilter, "В работе")
+        model.receiveLocalSessions(snapshot([question("new")]), bootstrap: false)
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["new"])
+    }
+
+    @MainActor
+    func testLossOfLocalQuestionLeavesLiveApprovalAlone() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.receiveLocalSessions(snapshot([question("old")]), bootstrap: true)
+        var replies = 0
+        let approval: [String: Any] = ["session_id": id, "turn_id": turn, "provider": "codex",
+            "event": "approval.request", "request_id": "permission", "await_response": true, "response_timeout": 60]
+        model.receive(try JSONSerialization.data(withJSONObject: approval)) { _ in replies += 1 }
+        model.receiveLocalSessions([:], bootstrap: false)
+        XCTAssertEqual(model.attentionIdentity(id), "reply:permission")
+        XCTAssertEqual(model.store.sessions[id]?.status, .approval)
+        XCTAssertEqual(model.attentionCount, 1)
+        XCTAssertEqual(replies, 0)
+    }
+
+    @MainActor
+    func testVerifiedReplyRetiresOnlyThatRequestEvenWhenSnapshotLags() {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        let first = question("first"), second = question("second"), third = question("third")
+        model.receiveLocalSessions(snapshot([first, second]), bootstrap: true)
+        model.codexResponder = { _, _, _, complete in complete(true) }
+        model.respondToInteraction(first.presentation, answers: ["q": "A"])
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["second"])
+        model.receiveLocalSessions(snapshot([first, second, third]), bootstrap: false)
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["second", "third"])
+        model.codexResponder = { _, _, _, complete in complete(false) }
+        model.respondToInteraction(second.presentation, answers: ["q": "B"])
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["second", "third"])
+    }
+
+    @MainActor
     func testToolTurnDoesNotHideThreadSettingsOrInheritAnotherTurnsQuestion() throws {
         let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
         defer { model.shutdown() }
@@ -158,5 +287,19 @@ final class AttentionQueueTests: XCTestCase {
         XCTAssertEqual(Set(names.map(SessionTint.model)).count, names.count)
         XCTAssertEqual(SessionTint.model("GPT-6.3-ASTRA"), SessionTint.model(names[0]))
         XCTAssertEqual(SessionTint.effort("X-High"), SessionTint.effort("xhigh"))
+    }
+
+    func testSmallEffortLabelsKeepContrastOnRaisedCards() {
+        func luminance(_ channels: [Double]) -> Double {
+            let linear = channels.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
+        }
+        for level in ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] {
+            let rgb = SessionTint.effort(level)
+            let text = [16, 8, 0].map { Double((rgb >> $0) & 255) / 255 }
+            // Conservatively bound the background above the brightest card and 10% tint.
+            let background = text.map { 0.90 * 0.16 + 0.10 * $0 }
+            XCTAssertGreaterThanOrEqual((luminance(text) + 0.05) / (luminance(background) + 0.05), 4.5, level)
+        }
     }
 }

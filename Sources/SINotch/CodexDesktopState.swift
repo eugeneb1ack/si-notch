@@ -97,7 +97,7 @@ struct CodexDesktopState {
         let usage = root["latestTokenUsageInfo"] as? [String: Any] ?? [:]
         let total = usage["total"] as? [String: Any] ?? [:]
         let last = usage["last"] as? [String: Any] ?? [:]
-        return AgentEvent(sessionID: sessionID, provider: "codex", kind: kind, timestamp: now,
+        var event = AgentEvent(sessionID: sessionID, provider: "codex", kind: kind, timestamp: now,
             id: "desktop-stream:\(sessionID):\(revision ?? 0)", title: SessionSnippet.text(root["title"], limit: 160),
             projectPath: SessionSnippet.text(root["cwd"], limit: 4096), message: SessionSnippet.text(message?["text"]),
             toolName: tool.flatMap(Self.toolName),
@@ -110,6 +110,10 @@ struct CodexDesktopState {
             attentionRequestID: attention,
             isWorkSession: CodexSessionOrigin.isWork(originator: root["originator"], serviceName: root["serviceName"]),
             historyItems: historyItems.isEmpty ? nil : historyItems)
+        if kind == .working, tool?["type"] as? String == "commandExecution" {
+            event.toolCommand = ToolCommand.label(tool?["command"] as? String)
+        }
+        return event
     }
 
     private static func attentionRequest(in root: [String: Any], turn: [String: Any]) -> String? {
@@ -128,14 +132,7 @@ struct CodexDesktopState {
         guard turn["status"] as? String == "inProgress", let turnID else { return nil }
         let items = turn["items"] as? [[String: Any]] ?? []
         let superseded = supersededAsyncQuestionMessageIDs(items)
-        let answered = Set(items.flatMap { item -> [String] in
-            let type = item["type"] as? String
-            guard type == "userMessage" || (type == "steeringUserMessage" && item["status"] as? String == "accepted"),
-                  let content = item[type == "userMessage" ? "content" : "input"] as? [[String: Any]],
-                  content.count == 1, content[0]["type"] as? String == "text",
-                  let text = content[0]["text"] as? String else { return [] }
-            return Self.replyQuestionIDs(text) ?? []
-        })
+        let answered = answeredQuestionIDs(items)
         for item in items where item["type"] as? String == "agentMessage" {
             guard let messageID = item["id"] as? String, !superseded.contains(messageID),
                   let questions = item["questions"] as? [Any] else { continue }
@@ -146,6 +143,17 @@ struct CodexDesktopState {
             }
         }
         return nil
+    }
+
+    /// An accepted answer may share a message with other text or attachments.
+    /// Status, controls and submission confirmation must agree on its identity.
+    static func answeredQuestionIDs(_ items: [[String: Any]]) -> Set<String> {
+        Set(items.flatMap { item -> [String] in
+            let type = item["type"] as? String
+            guard type == "userMessage" || (type == "steeringUserMessage" && item["status"] as? String == "accepted") else { return [] }
+            let blocks = (item["content"] ?? item["input"]) as? [[String: Any]] ?? []
+            return blocks.flatMap { replyQuestionIDs($0["text"] as? String ?? "") ?? [] }
+        })
     }
 
     /// Async question metadata remains on the original agent message after the
@@ -198,7 +206,7 @@ struct CodexDesktopState {
         case "fileChange": return "apply_patch"
         case "webSearch": return "web_search"
         case "imageGeneration": return "image_generation"
-        case "mcpToolCall": return SessionSnippet.text(item["tool"], limit: 100)
+        case "mcpToolCall", "dynamicToolCall": return SessionSnippet.text(item["tool"], limit: 100)
         default: return nil
         }
     }

@@ -189,10 +189,18 @@ final class CodexDesktopStreamTests: XCTestCase {
             try DesktopSocket.snapshot(fd, id: id, status: "inProgress")
             try DesktopSocket.snapshot(fd, id: id, status: "completed", revision: 2)
             try DesktopSocket.snapshot(fd, id: id, status: "completed", revision: 3, title: "Updated history")
+            let question: [String: Any] = ["type": "agentMessage", "id": "old", "questions": [["title": "Old question"]]]
+            let turn: [String: Any] = ["turnId": "22222222-2222-4222-8222-222222222222",
+                "status": "inProgress", "items": [question]]
+            try DesktopSocket.send(fd, ["type": "broadcast", "method": "thread-stream-state-changed", "version": 11,
+                "sourceClientId": UUID().uuidString, "params": ["conversationId": id, "hostId": "local",
+                    "change": ["type": "snapshot", "revision": 4, "conversationState": ["id": id, "turns": [turn]]]]])
         }
         let queue = DispatchQueue(label: "si-notch.desktop-history-replay-test")
         var kinds: [AgentEventKind] = []
-        let stream = CodexDesktopStream(queue: queue, socketURL: server.url) { event, _ in
+        let stream = CodexDesktopStream(queue: queue, socketURL: server.url, onInteractions: { _, requests in
+            if !requests.isEmpty { replay.fulfill() }
+        }) { event, _ in
             kinds.append(event.kind)
             if kinds.count <= 2 { received.fulfill() } else { replay.fulfill() }
         }

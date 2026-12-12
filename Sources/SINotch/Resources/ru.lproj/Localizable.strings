@@ -463,6 +463,25 @@
 "session.lastResult" = "Последний результат";
 
 "session.activity.title" = "Ход работы";
+"tool.tests" = "Запускает тесты";
+"tool.build" = "Собирает проект";
+"tool.changes" = "Проверяет изменения";
+"tool.history" = "Смотрит историю Git";
+"tool.search" = "Ищет в файлах";
+"tool.read" = "Читает файл";
+"tool.list" = "Просматривает папку";
+"tool.command" = "Выполняет команду";
+"tool.edit" = "Правит файлы";
+"tool.web" = "Ищет в интернете";
+"tool.page" = "Открывает страницу";
+"tool.agent" = "Работает с агентом";
+"tool.wait" = "Ждёт результат";
+"tool.plan" = "Обновляет план";
+"tool.image" = "Создаёт изображение";
+"tool.interface" = "Работает в интерфейсе";
+"tool.script" = "Выполняет код";
+"tool.other" = "Использует инструмент";
+"tool.last" = "Последний инструмент";
 "session.activity.tool" = "Инструмент";
 "session.activity.finished" = "%@ — завершено";
 "session.activity.failed" = "%@ — ошибка";
