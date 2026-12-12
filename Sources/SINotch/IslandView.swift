@@ -209,7 +209,7 @@ struct IslandView: View {
     private var filters: some View {
         let narrow = model.expandedPanelWidth < 480
         return HStack(spacing: narrow ? 2 : 5) {
-            ForEach(["Все", "В работе", "Внимание", "Готово", "history.title"], id: \.self) { filter in
+            ForEach(model.sessionFilters, id: \.self) { filter in
                 let selected = model.activeFilter == filter
                 let attention = filter == "Внимание"
                 let count = attention ? model.attentionCount : filter == "В работе" ? model.workingCount : 0

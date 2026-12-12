@@ -461,6 +461,7 @@ enum QAExporter {
             overrides["appLanguage"] = "ru"
             overrides["codexAutoDetect"] = true
             applyOverrides()
+            model.activeFilter = "В работе"
             let titles = ["Сборка приложения", "Миграция данных", "Вёрстка сайта", "Снимки экрана", "Каталог музыки",
                           "Проверка переводов", "Тесты интерфейса", "Обновление пакетов", "Архив отчётов", "Поиск по истории"]
             let agents = ["codex", "claude", "pi", "hermes"]
@@ -507,9 +508,11 @@ enum QAExporter {
             overrides["panelWidth"] = 680.0
             overrides["panelHeight"] = 560.0
             applyOverrides()
-            model.activeFilter = "В работе"
             for i in 0..<10 { model.dismiss("qa-b129c2e\(i)") }
             try await settle(expanded: true)
+            check("queue-cleared", model.attentionCount == 0 && !model.sessionFilters.contains("Внимание") &&
+                model.activeFilter == "В работе" && model.selectedAttention == nil && model.workingCount == 4,
+                "After the last request closes, only the original working sessions remain.")
             try capturePanel(name: "session-colors", language: "ru")
         }
 

@@ -165,6 +165,16 @@ public struct SessionStore: Sendable {
         return .applied
     }
 
+    /// The local reply channel closed without a decision. Leave the task
+    /// available for its next real event without inventing an outcome.
+    public mutating func expireInteraction(sessionID: String) {
+        guard var session = sessions[sessionID], [.waiting, .approval].contains(session.status) else { return }
+        session.status = .idle
+        session.approvalID = nil
+        session.currentTool = nil
+        sessions[sessionID] = session
+    }
+
     /// Ends silent active/idle sessions. A fresh event can resume an expired session.
     @discardableResult
     public mutating func expireStaleSessions(now: Date = Date(), timeout: TimeInterval = 1800) -> [String] {

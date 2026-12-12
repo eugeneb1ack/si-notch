@@ -61,7 +61,10 @@ final class AppModel: ObservableObject {
     @Published var activeFilter = "Все" {
         didSet {
             if oldValue != activeFilter {
-                if !showingAttention { filterBeforeAttention = nil }
+                if showingAttention {
+                    // Never reopen the conversation archive on an automatic dismissal.
+                    filterBeforeAttention = oldValue == "history.title" ? "Все" : oldValue
+                } else { filterBeforeAttention = nil }
                 sessionQueryChanged()
             }
         }
@@ -335,13 +338,28 @@ final class AppModel: ObservableObject {
         if showingHistory { history.back() }
         onLayout?()
     }
+    var sessionFilters: [String] {
+        attentionCount > 0 ? ["Все", "В работе", "Внимание", "Готово", "history.title"] :
+            ["Все", "В работе", "Готово", "history.title"]
+    }
     var showingAttention: Bool { activeFilter == "Внимание" }
     private func openAttentionIfIdle() {
         guard !showingAttention else { return }
-        if showingHistory { activeFilter = "Внимание" }
-        else if !expanded && search.isEmpty {
-            filterBeforeAttention = activeFilter
-            activeFilter = "Внимание"
+        let idle = !expanded || (expansionOrigin == .automatic && !pointerInside)
+        if showingHistory || (idle && search.isEmpty) { activeFilter = "Внимание" }
+    }
+    private func closeEmptyAttention() {
+        guard showingAttention || selectedAttention != nil, !sessions.contains(where: \.needsAttention) else { return }
+        if let selection = selectedAttention {
+            selectedAttention = nil
+            if showingAttention && selectedID == selection.sessionID {
+                selectedID = nil
+                requestBrowseSessionID = nil
+            }
+        }
+        if showingAttention {
+            activeFilter = filterBeforeAttention ?? "Все"
+            resumeAutoDismiss()
         }
     }
     var showingHistory: Bool { activeFilter == "history.title" }
@@ -724,9 +742,7 @@ final class AppModel: ObservableObject {
                         reveal(reason: needsAnswer ? "response-needed" : "completed")
                     }
                 }
-                if let filterBeforeAttention, showingAttention, !sessions.contains(where: \.needsAttention) {
-                    activeFilter = filterBeforeAttention
-                }
+                closeEmptyAttention()
                 if oldAttention != nil, newAttention == nil { resumeAutoDismiss() }
             }
             if disposition == .applied, let status = newStatus,
@@ -819,8 +835,7 @@ final class AppModel: ObservableObject {
         }
         if !quiet && !expanded && defaults.bool(forKey: "autoExpand") && defaults.double(forKey: "followupMinutes") > 0 && eligibleReminder { presentationPolicy?.noteActivity(); reveal(reason: "reminder") }
         for (id, request) in pending where monotonicNow >= request.expiresAt {
-            request.reply(json(["ok": false, "decision": "timeout", "request_id": request.requestID]))
-            pending.removeValue(forKey: id)
+            expireRequest(id, expectedToken: request.token)
             changed = true
         }
         for (id, requests) in codexInteractions where requests.contains(where: { $0.expiresAt <= monotonicNow }) {
@@ -842,6 +857,7 @@ final class AppModel: ObservableObject {
         if changedStore {
             store = nextStore
             for id in expired { cancelRequest(id) }
+            closeEmptyAttention()
         }
         let after = changedStore ? sessions : before
         if let selectedID, !after.contains(where: { $0.id == selectedID }) {
@@ -862,7 +878,7 @@ final class AppModel: ObservableObject {
 
     func respond(_ id: String, expectedToken: String, decision: String, answer: String? = nil) {
         guard let request = pending[id], request.token == expectedToken else { return }
-        guard ProcessInfo.processInfo.systemUptime < request.expiresAt else { cancelRequest(id); return }
+        guard ProcessInfo.processInfo.systemUptime < request.expiresAt else { expireRequest(id, expectedToken: expectedToken); return }
         guard [.approval, .waiting].contains(store.sessions[id]?.status ?? .idle) else { cancelRequest(id); return }
         guard decision == "deny" || (decision == "allow" && !request.question) ||
               (decision == "answer" && request.question && answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false &&
@@ -870,12 +886,41 @@ final class AppModel: ObservableObject {
         pending.removeValue(forKey: id)
         var response: [String: Any] = ["ok": true, "decision": decision, "request_id": request.requestID]
         if let answer { response["answer"] = answer }
-        request.reply(json(response))
         observedAttention[id] = nil
         let messageKey = decision == "deny" ? "Вы отклонили действие" : decision == "answer" ? "Вы выбрали ответ. Ожидаем событие агента." : "Вы разрешили этот запрос. Ожидаем событие агента."
-        inject(["event": "waiting", "session_id": id, "provider": store.sessions[id]?.provider ?? "custom",
-                "id": "interaction-submitted:\(request.token)", "message": messageKey], appOwnedMessageKey: messageKey)
+        if !restoreIndependentQuestion(id) {
+            inject(["event": "waiting", "session_id": id, "provider": store.sessions[id]?.provider ?? "custom",
+                    "id": "interaction-submitted:\(request.token)", "message": messageKey], appOwnedMessageKey: messageKey)
+        }
+        request.reply(json(response))
         resumeAutoDismiss()
+    }
+    private func expireRequest(_ id: String, expectedToken: String) {
+        guard let request = pending[id], request.token == expectedToken else { return }
+        pending.removeValue(forKey: id)
+        observedAttention[id] = nil
+        if !restoreIndependentQuestion(id) {
+            store.expireInteraction(sessionID: id)
+            reminders.cancel(id)
+            closeEmptyAttention()
+            resumeAutoDismiss()
+            onLayout?()
+        }
+        request.reply(json(["ok": false, "decision": "timeout", "request_id": request.requestID]))
+    }
+    // A hook temporarily owns the reply controls. Its deadline and decision
+    // apply only to that hook, even if the same turn also has an async question.
+    private func restoreIndependentQuestion(_ id: String) -> Bool {
+        guard let session = store.sessions[id], session.provider == "codex",
+              let request = codexInteractions[id]?.first(where: {
+                  $0.turnID == session.turnID && $0.method == "thread-follower-steer-turn" &&
+                      $0.expiresAt > ProcessInfo.processInfo.systemUptime
+              }) ?? configuredThread(session)?.requests.first else { return false }
+        let event = AgentEvent(sessionID: id, provider: "codex", kind: .waiting,
+            turnID: request.turnID, attentionRequestID: request.id)
+        guard let data = try? JSONEncoder().encode(event) else { return false }
+        receive(data, suppressPresentation: true, reply: { _ in })
+        return true
     }
     func interactions(for id: String) -> [AgentInteraction] {
         // A live hook owns its reply channel; do not show a second set of
@@ -953,7 +998,10 @@ final class AppModel: ObservableObject {
             if let session, let turn = session.turnID, turn != current.turn { continue }
             if let session, !session.status.isActive { continue }
             guard !sessionFilter.hides(path: session?.projectPath ?? current.path, firstPrompt: session?.firstPrompt) else { continue }
-            let resolved = old?.attentionID != nil && old?.attentionID == observedAttention[id]?.id && current.attention == nil
+            let localWait = old?.attentionID != nil && old?.attentionID == observedAttention[id]?.id
+            let passiveWait = session?.status == .waiting && session?.lastEventID?.hasPrefix("desktop-stream:") == true &&
+                observedAttention[id] == nil
+            let resolved = (localWait || passiveWait) && current.attention == nil
             let actionable = current.requests.filter { $0.expiresAt > ProcessInfo.processInfo.systemUptime }
             if actionable.isEmpty, codexInteractions[id]?.first?.local == true {
                 receiveCodexInteractions(id, requests: [])
@@ -1040,7 +1088,7 @@ final class AppModel: ObservableObject {
     private func resumeAutoDismiss() {
         guard expanded, expansionOrigin == .automatic, !pointerInside,
               pending.isEmpty, codexInteractions.isEmpty, !sessions.contains(where: { attentionIdentity($0.id) != nil }) else { return }
-        reveal()
+        scheduleRevealDismiss(after: 0.45)
     }
     func dismiss(_ id: String) { dismissSessions([id]) }
     private func dismissSessions(_ ids: [String]) {
@@ -1056,6 +1104,7 @@ final class AppModel: ObservableObject {
             measuredSessionHeights[id] = nil
             if selectedID == id { selectedID = nil; requestBrowseSessionID = nil }
         }
+        closeEmptyAttention()
         revision += 1
         onLayout?()
     }
@@ -1143,8 +1192,12 @@ final class AppModel: ObservableObject {
         if expanded, expansionOrigin != .automatic { return }
         setExpanded(true, origin: .automatic, reason: reason)
         guard pending.isEmpty, codexInteractions.isEmpty else { return }
+        scheduleRevealDismiss(after: max(2, defaults.double(forKey: "revealDwell")))
+    }
+    private func scheduleRevealDismiss(after delay: TimeInterval) {
+        cancelRevealTimer()
         let generation = revealGeneration
-        revealTimer = Timer.scheduledTimer(withTimeInterval: max(2, defaults.double(forKey: "revealDwell")), repeats: false) { [weak self] _ in
+        revealTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.revealGeneration == generation, self.expanded,
                       !self.pointerInside, self.pending.isEmpty, self.codexInteractions.isEmpty,

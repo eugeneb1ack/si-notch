@@ -58,6 +58,84 @@ final class AttentionQueueTests: XCTestCase {
     }
 
     @MainActor
+    func testManualQueueDisappearsAfterLastAnswerAndRestoresPreviousFilter() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.activeFilter = "В работе"
+        model.search = "api"
+        model.setExpanded(true)
+        let first = question("one"), last = question("two")
+        model.receiveLocalSessions(snapshot([first, last]), bootstrap: false)
+        XCTAssertTrue(model.sessionFilters.contains("Внимание"))
+        model.activeFilter = "Внимание"
+        model.selectAttention(try XCTUnwrap(model.attentionItems.last?.id))
+        model.receiveLocalSessions(snapshot([last]), bootstrap: false)
+        XCTAssertEqual(model.selectedAttention?.requestID, last.id)
+        XCTAssertTrue(model.showingAttention)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        XCTAssertEqual(model.activeFilter, "В работе")
+        XCTAssertNil(model.selectedAttention)
+        XCTAssertNil(model.selectedID)
+        XCTAssertFalse(model.sessionFilters.contains("Внимание"))
+        XCTAssertEqual(model.search, "api")
+        XCTAssertTrue(model.expanded)
+        XCTAssertNil(model.revealTimer)
+    }
+
+    @MainActor
+    func testAutomaticQueueClosesPromptlyUnlessAnotherRequestArrives() async throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.receiveLocalSessions(snapshot([question("first")]), bootstrap: false)
+        XCTAssertTrue(model.expanded)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        let firstTimer = try XCTUnwrap(model.revealTimer)
+        model.receiveLocalSessions(snapshot([question("next")]), bootstrap: false)
+        XCTAssertFalse(firstTimer.isValid)
+        XCTAssertTrue(model.showingAttention)
+        XCTAssertEqual(model.attentionCount, 1)
+        let closed = expectation(description: "automatic reveal ended")
+        model.onLayout = { [weak model] in
+            if model?.expanded == false { closed.fulfill() }
+        }
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        await fulfillment(of: [closed], timeout: 1.5)
+        XCTAssertFalse(model.expanded)
+        XCTAssertEqual(model.activeFilter, "Все")
+    }
+
+    @MainActor
+    func testFreshWorkingSnapshotClearsPassiveWaitOnSameTurnOnly() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        let wait = AgentEvent(sessionID: id, provider: "codex", kind: .waiting,
+            id: "desktop-stream:passive", turnID: turn)
+        model.receiveCodexObservation(wait, bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 1)
+        model.receiveLocalSessions([:], bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 1)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 0)
+        XCTAssertEqual(model.workingCount, 1)
+    }
+
+    @MainActor
+    func testHookDecisionLeavesSeparateQuestionInTheSameSession() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.receiveLocalSessions(snapshot([question("separate")]), bootstrap: true)
+        let approval: [String: Any] = ["session_id": id, "turn_id": turn, "provider": "codex",
+            "event": "approval.request", "request_id": "permission", "await_response": true, "response_timeout": 60]
+        model.receive(try JSONSerialization.data(withJSONObject: approval)) { _ in }
+        let token = try XCTUnwrap(model.pending[id]?.token)
+        model.respond(id, expectedToken: token, decision: "deny")
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["separate"])
+        XCTAssertEqual(model.liveSessionCounts.attention, 1)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 0)
+    }
+
+    @MainActor
     func testLostLocalQuestionDoesNotSurviveReconnectOrAnotherTool() throws {
         let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
         defer { model.shutdown() }
