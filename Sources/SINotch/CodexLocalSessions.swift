@@ -23,9 +23,15 @@ struct CodexQuestionHints: Equatable {
     /// Returns true for structured replies, which must stay out of history.
     mutating func observe(_ item: [String: Any], at date: Date) -> Bool {
         let call = item["call_id"] as? String
-        switch item["type"] as? String {
-        case "function_call" where item["name"] as? String == "request_user_input_async":
-            guard let call, call.utf8.count <= 160, calls[call] == nil, calls.count < 32 else { break }
+        let type = item["type"] as? String
+        switch type {
+        case "function_call", "custom_tool_call":
+            guard let call, !call.isEmpty, call.utf8.count <= 160, calls[call] == nil,
+                  let name = item["name"] as? String, !name.isEmpty else { break }
+            // A new call after a free reply shows the agent has moved on.
+            // An output from an earlier background call does not.
+            retireReplied()
+            guard type == "function_call", name == "request_user_input_async", calls.count < 32 else { break }
             var count = 1
             if let arguments = item["arguments"] as? String, arguments.utf8.count <= AgentEvent.maximumPayloadBytes,
                let body = try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any],
@@ -50,13 +56,21 @@ struct CodexQuestionHints: Equatable {
                     resolve(answers)
                     return true
                 }
-                for (id, call) in calls where call.accepted { calls[id]?.replied = true }
+                notePlainReply()
             } else if item["role"] as? String == "assistant", item["phase"] as? String != "analysis" {
-                for (id, call) in calls where call.replied { calls[id] = nil }
+                retireReplied()
             }
         default: break
         }
         return false
+    }
+
+    mutating func notePlainReply() {
+        for (id, call) in calls where call.accepted { calls[id]?.replied = true }
+    }
+
+    private mutating func retireReplied() {
+        for (id, call) in calls where call.replied { calls[id] = nil }
     }
 
     /// Both rollout streams can report the same receipt, even before the
@@ -187,7 +201,11 @@ enum CodexLocalSessions {
         guard let items = turn["items"] as? [[String: Any]] else { throw IPCError.invalidMessage }
         // Project only question metadata and reply identities. In particular,
         // command output and reasoning items never enter the interaction state.
-        let relevant = items.filter { ["userMessage", "steeringUserMessage", "agentMessage"].contains($0["type"] as? String ?? "") }
+        let relevant = items.compactMap { item -> [String: Any]? in
+            guard let type = item["type"] as? String else { return nil }
+            if CodexDesktopState.isToolStart(item) { return ["type": type] }
+            return ["userMessage", "steeringUserMessage", "agentMessage"].contains(type) ? item : nil
+        }
         var state = CodexInteractionState()
         guard state.apply(["type": "snapshot", "revision": 1, "conversationState": ["id": id,
             "turns": [["turnId": current, "status": "inProgress", "items": relevant]]]]) else { throw IPCError.invalidMessage }

@@ -30,6 +30,22 @@ final class CodexSessionObserverTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(scanner.localHints().first).questions.keys.sorted(), ["new"])
     }
 
+    func testEventOnlyReplyRetiresQuestionOnNextCommand() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try append(metadata(), to: file)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID]), to: file)
+        try append(record("response_item", ["type": "function_call", "name": "request_user_input_async", "call_id": "ask"]), to: file)
+        try append(record("response_item", ["type": "function_call_output", "call_id": "ask", "output": #"{"accepted":true}"#]), to: file)
+        try append(record("event_msg", ["type": "user_message", "message": "Continue"]), to: file)
+        var scanner = CodexRolloutScanner(sessionsRoot: root, includeContent: true)
+        _ = scanner.poll()
+        XCTAssertNotNil(try XCTUnwrap(scanner.localHints().first).questions["ask"])
+        try append(record("response_item", ["type": "function_call", "name": "exec_command", "call_id": "next"]), to: file)
+        _ = scanner.poll()
+        XCTAssertTrue(try XCTUnwrap(scanner.localHints().first).questions.isEmpty)
+    }
+
     func testEventOnlyReceiptsRetireOnlyAnsweredQuestionIndices() throws {
         let (root, file) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
