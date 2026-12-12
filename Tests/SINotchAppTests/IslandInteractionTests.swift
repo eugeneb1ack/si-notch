@@ -6,6 +6,24 @@ import SINotchCore
 
 final class IslandInteractionTests: XCTestCase {
     @MainActor
+    func testShowDesktopKeepsPanelStationaryAcrossHoverAndFullscreenMenu() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let panel = try XCTUnwrap(fixture.delegate.panel)
+        let screen = try XCTUnwrap(fixture.delegate.selectedScreen())
+        let hoverBehavior = panel.collectionBehavior
+        XCTAssertEqual(hoverBehavior.intersection([.managed, .transient, .stationary]), .stationary)
+        XCTAssertFalse(hoverBehavior.contains(.canJoinAllApplications))
+
+        fixture.model.setExpanded(false)
+        XCTAssertEqual(panel.collectionBehavior, hoverBehavior)
+        fixture.model.openFromFullscreenMenu(on: fixture.delegate.screenID(screen))
+        XCTAssertEqual(panel.collectionBehavior, hoverBehavior.union(.canJoinAllApplications))
+        fixture.model.setExpanded(false)
+        XCTAssertEqual(panel.collectionBehavior, hoverBehavior)
+    }
+
+    @MainActor
     func testClearKeepsPanelOpenAtStationaryFooterAndClosesOnRealLeave() async throws {
         for sessionsOnly in [false, true] {
             let fixture = try Fixture(sessionsOnly: sessionsOnly)
