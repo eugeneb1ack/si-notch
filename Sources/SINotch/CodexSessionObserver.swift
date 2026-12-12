@@ -89,7 +89,7 @@ struct CodexRolloutScanner {
             }
         }
         for key in files.keys.sorted() {
-            guard var state = files[key], let activity = state.activityAt,
+            guard var state = files[key], let activity = state.activityAt, state.questions.accepted.isEmpty,
                   state.activeTurnID != nil, state.visible, !state.idleAfterSilence,
                   now.timeIntervalSince(activity) >= silenceInterval else { continue }
             state.idleAfterSilence = true
@@ -121,7 +121,7 @@ struct CodexRolloutScanner {
         files.values.compactMap { state in
             guard !state.ended, state.isInternalSession != true else { return nil }
             return CodexLocalHint(sessionID: state.sessionID, turnID: state.activeTurnID,
-                questions: state.questions.accepted.filter { (-1..<300).contains(now.timeIntervalSince($0.value)) })
+                questions: state.questions.accepted.filter { now.timeIntervalSince($0.value) >= -1 })
         }
     }
 

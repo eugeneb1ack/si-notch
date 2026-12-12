@@ -102,7 +102,8 @@ enum CodexLocalSessions {
     /// A confirmed call in the active rollout can be shown even if the
     /// daemon is unreachable. It never grants a reply capability on its own.
     static func observedQuestion(_ hint: CodexLocalHint, previous: CodexLocalSession?) -> CodexLocalSession? {
-        guard let turn = hint.turnID, let call = hint.questions.min(by: { $0.value < $1.value })?.key else { return nil }
+        guard let turn = hint.turnID, let call = hint.questions.filter({ Date().timeIntervalSince($0.value) < 300 })
+            .min(by: { $0.value < $1.value })?.key else { return nil }
         let source = previous?.turn == turn ? previous : nil
         return CodexLocalSession(id: hint.sessionID, turn: turn, model: source?.model, effort: source?.effort,
             title: source?.title, path: source?.path, requests: [], attention: .waiting,
@@ -142,7 +143,7 @@ enum CodexLocalSessions {
         var requests: [CodexInteraction] = []
         if reuseQuestions, let previous, !previous.requests.isEmpty, !hint.questions.isEmpty {
             turnID = previous.turn
-            requests = previous.requests.filter { $0.expiresAt > uptime }
+            requests = previous.requests
         } else if !hint.questions.isEmpty {
             let (turn, state) = try snapshot(rpc, id: id, turnID: turnID)
             turnID = turn
@@ -150,11 +151,13 @@ enum CodexLocalSessions {
                 guard let question = request.questions.first,
                       let key = try? JSONSerialization.jsonObject(with: Data(question.id.utf8)) as? [Any],
                       key.count == 3, let call = key[1] as? String, let stamp = hint.questions[call],
-                      (-1..<300).contains(now.timeIntervalSince(stamp)) else { continue }
+                      now.timeIntervalSince(stamp) >= -1 else { continue }
+                // The five-minute deadline disables replies, not visibility.
+                // Keep the original deadline even across monitor refreshes.
                 request.expiresAt = previous?.requests.first(where: { $0.id == request.id })?.expiresAt ??
                     (uptime + 300 - max(0, now.timeIntervalSince(stamp)))
                 request.local = true
-                if request.expiresAt > uptime { requests.append(request) }
+                requests.append(request)
             }
         } else if turnID == nil {
             turnID = try latest(rpc, id: id, full: false)["id"] as? String
@@ -166,7 +169,8 @@ enum CodexLocalSessions {
             effort: SessionSnippet.text(thread["reasoningEffort"], limit: 128),
             title: SessionSnippet.text(thread["name"], limit: 160), path: SessionSnippet.text(thread["cwd"], limit: 4096),
             requests: requests, attention: attention,
-            attentionID: requests.first?.id ?? attention.map { "local:\(turnID):\($0.rawValue)" })
+            attentionID: requests.first(where: { $0.expiresAt > uptime })?.id ?? requests.first?.id ??
+                attention.map { "local:\(turnID):\($0.rawValue)" })
     }
 
     /// A fresh snapshot must still contain exactly this question on this turn.

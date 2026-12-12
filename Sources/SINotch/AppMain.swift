@@ -363,7 +363,7 @@ final class AppModel: ObservableObject {
     var attentionCount: Int {
         sessions.reduce(0) { total, session in
             guard session.needsAttention else { return total }
-            return total + max(1, interactions(for: session.id).count)
+            return total + max(1, interactions(for: session.id).count + expiredQuestions(for: session).count)
         }
     }
     var workingCount: Int { sessions.filter { $0.status == .working }.count }
@@ -930,21 +930,23 @@ final class AppModel: ObservableObject {
             if let session, !session.status.isActive { continue }
             guard !sessionFilter.hides(path: session?.projectPath ?? current.path, firstPrompt: session?.firstPrompt) else { continue }
             let resolved = old?.attention != nil && current.attention == nil
-            if current.requests.isEmpty, codexInteractions[id]?.first?.local == true {
+            let actionable = current.requests.filter { $0.expiresAt > ProcessInfo.processInfo.systemUptime }
+            if actionable.isEmpty, codexInteractions[id]?.first?.local == true {
                 receiveCodexInteractions(id, requests: [])
             }
             if pending[id] == nil, session == nil || session?.turnID == nil || resolved ||
-               (current.attention != nil && current.requests.isEmpty && old?.attentionID != current.attentionID) {
+               (current.attention != nil && actionable.isEmpty && old?.attentionID != current.attentionID) {
                 let event = AgentEvent(sessionID: id, provider: "codex", kind: current.attention ?? .working,
                     id: "local-state:" + UUID().uuidString, title: session == nil ? current.title : nil,
                     projectPath: current.path, targetURL: "codex://threads/\(id)", modelName: current.model,
                     turnID: current.turn, attentionRequestID: current.attentionID)
                 if let data = try? JSONEncoder().encode(event) {
-                    receive(data, suppressPresentation: bootstrap || current.attention == nil, reply: { _ in })
+                    let expired = actionable.isEmpty && !current.requests.isEmpty
+                    receive(data, suppressPresentation: bootstrap || expired || current.attention == nil, reply: { _ in })
                 }
             }
-            if !current.requests.isEmpty, store.sessions[id]?.status.isActive == true {
-                receiveCodexInteractions(id, requests: current.requests, restoring: bootstrap)
+            if !actionable.isEmpty, store.sessions[id]?.status.isActive == true {
+                receiveCodexInteractions(id, requests: actionable, restoring: bootstrap)
             }
         }
         onLayout?()
@@ -1001,6 +1003,8 @@ final class AppModel: ObservableObject {
     func attentionIdentity(_ id: String, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
         if let request = pending[id], now < request.expiresAt { return "reply:\(request.requestID)" }
         if let request = codexInteractions[id]?.first(where: { now < $0.expiresAt }) { return request.id }
+        if let session = store.sessions[id], session.status == .waiting || session.status == .approval,
+           let current = configuredThread(session), current.attention != nil { return current.attentionID }
         guard let request = observedAttention[id], (0..<45).contains(now - request.seenAt),
               let status = store.sessions[id]?.status, [.waiting, .approval].contains(status) else { return nil }
         return request.id

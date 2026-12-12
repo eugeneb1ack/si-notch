@@ -8,7 +8,8 @@ struct AttentionItem: Identifiable {
     }
     let session: AgentSession
     let request: AgentInteraction?
-    var id: ID { ID(sessionID: session.id, requestID: request?.id) }
+    var expired: CodexInteraction?
+    var id: ID { ID(sessionID: session.id, requestID: request?.id ?? expired?.id) }
     var status: AgentStatus {
         guard let request else { return session.status }
         return request.isApproval ? .approval : .waiting
@@ -23,12 +24,20 @@ extension AgentSession {
 }
 
 @MainActor extension AppModel {
+    func expiredQuestions(for session: AgentSession) -> [CodexInteraction] {
+        guard pending[session.id] == nil, let thread = configuredThread(session) else { return [] }
+        let now = ProcessInfo.processInfo.systemUptime
+        return thread.requests.filter { !$0.isApproval && $0.expiresAt <= now }
+    }
+
     var attentionItems: [AttentionItem] {
         let now = ProcessInfo.processInfo.systemUptime
         return sessions.filter(\.needsAttention).flatMap { session -> [AttentionItem] in
             let requests = interactions(for: session.id).filter { $0.expiresAt > now }
-            if requests.isEmpty { return [.init(session: session, request: nil)] }
-            return requests.map { .init(session: session, request: $0) }
+            let expired = expiredQuestions(for: session)
+            if requests.isEmpty && expired.isEmpty { return [.init(session: session, request: nil)] }
+            return requests.map { .init(session: session, request: $0) } +
+                expired.map { .init(session: session, request: nil, expired: $0) }
         }.sorted { a, b in
             if a.priority != b.priority { return a.priority < b.priority }
             if let x = a.request, let y = b.request {

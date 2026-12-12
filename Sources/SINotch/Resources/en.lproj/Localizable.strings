@@ -799,3 +799,4 @@
 "attention.remaining" = "Time left to reply in the island";
 "attention.more" = "More decisions";
 "session.effortDifference" = "The session is set to %@. The current turn started with %@.";
+"attention.expired" = "The reply window in the notch has closed. Answer in %@.";

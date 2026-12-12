@@ -799,3 +799,4 @@
 "attention.remaining" = "在灵动岛中回复的剩余时间";
 "attention.more" = "更多选项";
 "session.effortDifference" = "会话设置为 %@。当前轮次以 %@ 开始。";
+"attention.expired" = "在刘海中回复的时间已过。请在 %@ 中回复。";
