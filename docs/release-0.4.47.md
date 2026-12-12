@@ -1,0 +1,1 @@
+- Keep the notch at the top of the screen when it expands while Show Desktop is active.

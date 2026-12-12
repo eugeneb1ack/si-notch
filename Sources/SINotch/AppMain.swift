@@ -1926,7 +1926,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     static func sessionsPanelBehavior(inFullscreen fullscreen: Bool) -> NSWindow.CollectionBehavior {
-        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        // Show Desktop can slide a transient panel offscreen as it expands
+        // without changing its AppKit frame. Keep the overlay stationary.
+        var behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         if fullscreen { behavior.insert(.canJoinAllApplications) }
         return behavior
     }
@@ -2084,8 +2086,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidMove(_ notification: Notification) {
         guard notification.object as? IslandPanel === panel, let targetPanelFrame,
               abs(panel.frame.maxY - targetPanelFrame.maxY) >= 0.5 else { return }
-        // Show Desktop and focus transitions can reposition a nonactivating
-        // panel. Keep the top anchor without ordering it above Exposé.
+        // Repair actual frame changes without ordering a hidden panel front.
         layout(allowAnimation: false)
     }
     func rebuildMenu() {
