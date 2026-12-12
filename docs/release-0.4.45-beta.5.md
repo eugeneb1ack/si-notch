@@ -1,0 +1,3 @@
+- See what each tool is doing, with concise labels for common commands.
+- Keep sessions in place during routine updates and smoothly move new work, requests and completed tasks into order.
+- Clear outdated tool indicators after calls finish.

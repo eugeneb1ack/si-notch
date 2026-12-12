@@ -184,23 +184,32 @@ struct IslandView: View {
                         .background(NotchDesign.card, in: Capsule())
                         .overlay(Capsule().strokeBorder(NotchDesign.divider, lineWidth: 0.5).allowsHitTesting(false))
                         .padding(.horizontal, 16).padding(.vertical, 5)
+                        .transition(.opacity)
                     }
                     filters
                     if model.showingHistory { HistoryView(history: model.history, usage: model.usage, presentationVisible: model.expanded, openUsage: { model.openUsage?($0) }) }
                     else if model.showingAttention { AttentionQueueView(model: model, items: model.attentionItems) }
                     else if model.sessions.isEmpty { emptyState }
                     else {
+                        let rows = model.filtered
                         ScrollView {
                             LazyVStack(spacing: AppModel.cardSpacing) {
-                                ForEach(model.filtered) { session in
+                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, session in
                                     SessionCard(session: session, model: model)
                                         .background(GeometryReader { geometry in
                                             Color.clear.preference(key: SessionHeightPreferenceKey.self,
                                                 value: [session.id: geometry.size.height])
                                         })
+                                        // A promoted card passes in front of the rows it overtakes.
+                                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(.black).padding(-2).allowsHitTesting(false))
+                                        .zIndex(Double(rows.count - index))
+                                        .transition(.opacity)
                                 }
-                                if model.filtered.isEmpty { Text(L10n.tr("Здесь пока нет сессий")).font(.system(size: 12)).foregroundStyle(.secondary).padding(30) }
-                            }.padding(.horizontal, 16).padding(.bottom, 14)
+                                if rows.isEmpty { Text(L10n.tr("Здесь пока нет сессий")).font(.system(size: 12)).foregroundStyle(.secondary).padding(30) }
+                            }
+                            .animation(reduceMotion || !model.expanded ? nil : .smooth(duration: 0.24), value: rows.map(\.id))
+                            .padding(.horizontal, 16).padding(.bottom, 14)
                         }.scrollIndicators(.hidden)
                         .id(model.activeFilter + "\0" + model.search)
                         .onPreferenceChange(SessionHeightPreferenceKey.self) { model.measureSessionCards($0) }
@@ -216,6 +225,8 @@ struct IslandView: View {
                     }
                 }
             }.frame(maxHeight: .infinity, alignment: .top)
+                .animation(reduceMotion || !model.expanded || !model.search.isEmpty ? nil : .smooth(duration: 0.24),
+                           value: model.sessions.count > 3)
         }
     }
     private func toolbarButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -363,6 +374,36 @@ struct IslandView: View {
     }
 }
 
+private struct ToolStatusView: View {
+    let tool: ToolActivity
+    let count: Int
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: tool.symbol).frame(width: 14).foregroundStyle(NotchDesign.work)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Text(tool.action).foregroundStyle(NotchDesign.secondary)
+                    identifier
+                }.fixedSize()
+                identifier
+            }
+            if count > 1 {
+                Text("+\(count - 1)").monospacedDigit().foregroundStyle(NotchDesign.secondary).fixedSize()
+            }
+        }
+        .font(.system(size: 10, weight: .medium)).lineLimit(1)
+        .help(tool.explanation)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(tool.explanation)
+    }
+
+    private var identifier: some View {
+        Text(tool.detail).fontDesign(.monospaced).truncationMode(.middle)
+            .foregroundStyle(.white.opacity(0.86)).padding(.horizontal, 6).padding(.vertical, 2)
+            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+}
+
 struct SessionCard: View {
     let session: AgentSession
     @ObservedObject var model: AppModel
@@ -379,11 +420,13 @@ struct SessionCard: View {
     }
     var content: SessionCardContent {
         SessionCardContent(session: session, displayTitle: model.displayTitle(session),
-                           displayMessage: session.lastMessage.map { model.displayMessage(session, $0) }, statusLabel: session.status.label)
+                           displayMessage: session.lastMessage.map { model.displayMessage(session, $0) }, statusLabel: session.status.label,
+                           command: model.store.runningTools[session.id]?.last?.command)
     }
     var body: some View {
         let _ = appLanguage
         let info = content
+        let liveTool = showActivity && session.status == .working ? info.toolActivity : nil
         let providerStyle = ProviderStyle(provider: info.providerID)
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .top, spacing: 7) {
@@ -429,25 +472,30 @@ struct SessionCard: View {
                     .accessibilityIdentifier("session-details-" + session.id)
             }
             HStack(spacing: 6) {
-                ZStack {
-                    if session.status == .working { PixelTerminalIndicator(color: session.status.tint).transition(.opacity) }
-                    else { Image(systemName: session.status.symbol).font(.system(size: 10, weight: .medium)).transition(.opacity) }
-                }.frame(width: 14, height: 15).animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
-                Text(session.status.label).font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(session.status == .working ? NotchDesign.secondary : session.status.tint)
-                    .contentTransition(.opacity)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
+                if let liveTool {
+                    ToolStatusView(tool: liveTool, count: model.store.runningTools[session.id]?.count ?? 1)
+                } else {
+                    ZStack {
+                        if session.status == .working { PixelTerminalIndicator(color: session.status.tint).transition(.opacity) }
+                        else { Image(systemName: session.status.symbol).font(.system(size: 10, weight: .medium)).transition(.opacity) }
+                    }.frame(width: 14, height: 15).animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
+                    Text(session.status.label).font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(session.status == .working ? NotchDesign.secondary : session.status.tint)
+                        .contentTransition(.opacity)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
+                    if showActivity, session.status == .working, let last = model.activity[session.id]?.last,
+                       last.turnID == session.turnID, [.toolFinished, .toolFailed].contains(last.kind), let tool = last.tool {
+                        Label(tool.detail, systemImage: last.kind == .toolFailed ? "exclamationmark.circle" : "checkmark.circle")
+                            .font(.system(size: 10)).foregroundStyle(NotchDesign.muted).lineLimit(1)
+                            .help(L10n.tr("tool.last") + " · " + last.label)
+                    }
+                }
                 if info.isMemoryService {
                     Label(L10n.tr("session.serviceMemory"), systemImage: "brain")
                         .font(.system(size: 9, weight: .medium)).foregroundStyle(NotchDesign.accent)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.white.opacity(0.07), in: Capsule())
                         .help(L10n.tr("session.serviceMemoryHelp"))
-                }
-                if showActivity, let tool = info.tool {
-                    Text("·").foregroundStyle(NotchDesign.muted)
-                    Label(tool, systemImage: info.toolSymbol).font(.system(size: 10, design: .monospaced))
-                        .lineLimit(1).foregroundStyle(NotchDesign.secondary)
                 }
                 Spacer()
                 if showTasks, !session.tasks.isEmpty {
@@ -457,15 +505,16 @@ struct SessionCard: View {
                 if showSubagents, !session.subagents.isEmpty { Label("\(session.subagents.count)", systemImage: "person.2").font(.system(size: 9)).foregroundStyle(NotchDesign.secondary) }
                 if model.expandedPanelWidth >= 500 {
                     SessionTraits(model: model, session: session, info: info)
+                        .layoutPriority(1)
                 }
-            }.foregroundStyle(session.status.tint)
+            }.frame(minHeight: 19).foregroundStyle(session.status.tint)
                 .contentShape(Rectangle()).onTapGesture { model.activateSession(session) }
             if model.expandedPanelWidth < 500 {
                 SessionTraits(model: model, session: session, info: info)
             }
             if !selected, showActivity, let summary = info.summary, model.pending[session.id] == nil {
                 Text(summary).font(.system(size: max(10, min(16, fontSize)))).foregroundStyle(NotchDesign.secondary)
-                    .lineSpacing(2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(2).lineLimit(2, reservesSpace: session.status == .working).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     .onTapGesture { model.activateSession(session) }
             }

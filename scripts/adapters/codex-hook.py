@@ -23,6 +23,31 @@ MAX_PERMISSION_BYTES = 12000
 MAX_CONTEXT_BYTES = 2 * 1024 * 1024
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$")
 SAFE_TOOL = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+# Same fixed labels and simple wrappers as SINotchCore.ToolCommand.
+COMMAND_LABELS = (
+    "swift test", "swift build", "swift run", "git diff", "git status", "git log", "git show",
+    "npm test", "npm run build", "swift", "git", "npm", "rg", "grep", "cat", "ls", "find",
+    "sed", "head", "tail", "python", "python3", "node", "pytest", "make", "xcodebuild",
+    "scripts/test.sh", "scripts/build-app.sh",
+)
+
+
+def command_label(command):
+    if not isinstance(command, str) or len(command.encode("utf-8", "surrogatepass")) > 16384:
+        return None
+    text = command.strip()
+    shell = re.match(r"^(?:/bin/)?(?:zsh|bash|sh)[ \t]+-l?c[ \t]+", text)
+    if shell:
+        text = text[shell.end():]
+        if text.startswith(("'", '"')):
+            if len(text) < 2 or text[-1] != text[0]:
+                return None
+            text = text[1:-1]
+    prefix = (r"^[ \t]*(?:(?:/usr/bin/)?env[ \t]+)?(?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@+,-]*[ \t]+)*"
+              r"(?:/usr/bin/|/bin/|/opt/homebrew/bin/|\./(?=scripts/))?")
+    words = re.sub(prefix, "", text).split(None, 3)
+    return next((label for label in COMMAND_LABELS if words[:1 + label.count(" ")] == label.split()), None)
+
 
 EVENTS = {
     "SessionStart": "session.start",
@@ -101,6 +126,11 @@ def event_from_hook(hook):
         tool = hook.get("tool_name")
         if isinstance(tool, str) and SAFE_TOOL.fullmatch(tool):
             event["tool_name"] = tool
+        inputs = hook.get("tool_input")
+        if name in ("PreToolUse", "PostToolUse") and tool == "Bash" and isinstance(inputs, dict):
+            label = command_label(inputs.get("command"))
+            if label:
+                event["tool_command"] = label
     if name == "PermissionRequest":
         # This is observation only. A decision must remain in Codex itself.
         event["message"] = "Approval requested in Codex"

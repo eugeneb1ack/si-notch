@@ -463,6 +463,25 @@
 "session.lastResult" = "最近结果";
 
 "session.activity.title" = "活动";
+"tool.tests" = "正在运行测试";
+"tool.build" = "正在构建项目";
+"tool.changes" = "正在检查更改";
+"tool.history" = "正在查看 Git 历史";
+"tool.search" = "正在搜索文件";
+"tool.read" = "正在读取文件";
+"tool.list" = "正在查看文件夹";
+"tool.command" = "正在执行命令";
+"tool.edit" = "正在编辑文件";
+"tool.web" = "正在搜索网页";
+"tool.page" = "正在打开网页";
+"tool.agent" = "正在与智能体协作";
+"tool.wait" = "正在等待结果";
+"tool.plan" = "正在更新计划";
+"tool.image" = "正在生成图像";
+"tool.interface" = "正在操作界面";
+"tool.script" = "正在执行代码";
+"tool.other" = "正在使用工具";
+"tool.last" = "上一个工具";
 "session.activity.tool" = "工具";
 "session.activity.finished" = "%@ 已完成";
 "session.activity.failed" = "%@ 失败";

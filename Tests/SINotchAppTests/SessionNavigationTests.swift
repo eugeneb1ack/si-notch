@@ -4,6 +4,46 @@ import SINotchCore
 
 final class SessionNavigationTests: XCTestCase {
     @MainActor
+    func testCardOrderFollowsWorkAndAttentionInsteadOfToolTraffic() {
+        let model = model()
+        defer { model.shutdown() }
+        var time = Date()
+        func send(_ id: String, _ kind: AgentEventKind, turn: String = "t1") {
+            time.addTimeInterval(1)
+            let event = AgentEvent(sessionID: id, provider: "codex", kind: kind,
+                timestamp: time, toolName: kind == .toolStarted ? "Bash" : nil, turnID: turn)
+            XCTAssertEqual(model.store.apply(event, receivedAt: time), .applied)
+        }
+        for id in ["a", "b", "c", "d", "e"] { send(id, .working) }
+        model.setExpanded(true)
+        model.measureSessionCards(["a": 190, "b": 130, "c": 90, "d": 80, "e": 150])
+        let initial = ["e", "d", "c", "b", "a"]
+        let height = model.desiredPanelHeight
+        XCTAssertEqual(model.filtered.map(\.id), initial)
+        for kind: AgentEventKind in [.toolStarted, .usageUpdated, .toolFinished, .working, .taskUpdated] {
+            send("a", kind)
+            send("c", .usageUpdated)
+        }
+        XCTAssertEqual(model.filtered.map(\.id), initial)
+        XCTAssertEqual(model.desiredPanelHeight, height)
+        XCTAssertTrue(model.handlePanelKey(18, characters: "1"))
+        XCTAssertEqual(model.selectedID, "e")
+        send("a", .waiting)
+        send("b", .toolStarted)
+        XCTAssertEqual(model.filtered.map(\.id), ["a", "e", "d", "c", "b"])
+        send("a", .working)
+        XCTAssertEqual(model.filtered.map(\.id), initial)
+        send("e", .completed)
+        XCTAssertEqual(model.filtered.map(\.id), ["d", "c", "b", "a", "e"])
+        send("b", .working, turn: "t2")
+        XCTAssertEqual(model.filtered.map(\.id), ["b", "d", "c", "a", "e"])
+        XCTAssertEqual(model.selectedID, "e")
+        model.activeFilter = "В работе"
+        XCTAssertEqual(model.filtered.map(\.id), ["b", "d", "c", "a"])
+        XCTAssertFalse(model.handlePanelKey(36, characters: nil))
+    }
+
+    @MainActor
     func testRemoteNavigationExplainsLocationWithoutOpeningLocalAppAndExpires() async {
         let model = model()
         defer { model.shutdown() }

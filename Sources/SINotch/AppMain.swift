@@ -145,11 +145,26 @@ final class AppModel: ObservableObject {
     }
 
     var sessionFilter: SessionFilter { SessionFilter(directories: defaults.string(forKey: "blockedDirectories") ?? "", promptPrefixes: defaults.string(forKey: "blockedPromptPrefixes") ?? "") }
-    var sessions: [AgentSession] { visibleSessions(in: store.orderedSessions) }
+    var sessions: [AgentSession] { visibleSessions(in: store.sessions.values) }
 
-    private func visibleSessions(in ordered: [AgentSession]) -> [AgentSession] {
+    private func visibleSessions(in candidates: some Sequence<AgentSession>) -> [AgentSession] {
         let filter = sessionFilter
-        return ordered.filter { Self.isVisibleTask($0, filter: filter) }
+        let dates = store.phaseDates
+        func priority(_ status: AgentStatus) -> Int {
+            switch status {
+            case .approval, .waiting: return 0
+            case .working: return 1
+            case .failed: return 2
+            case .completed, .idle, .ended: return 3
+            }
+        }
+        return candidates.filter { Self.isVisibleTask($0, filter: filter) }.sorted { a, b in
+            let lhs = priority(a.status), rhs = priority(b.status)
+            if lhs != rhs { return lhs < rhs }
+            let first = dates[a.id] ?? a.createdAt, second = dates[b.id] ?? b.createdAt
+            if first != second { return first > second }
+            return a.id < b.id
+        }
     }
 
     private static func isVisibleTask(_ session: AgentSession, filter: SessionFilter) -> Bool {
@@ -552,6 +567,9 @@ final class AppModel: ObservableObject {
             }
             let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             let waitingForReply = raw["await_response"] as? Bool == true
+            // The request editor reads its full preview directly from raw. Never
+            // carry it over into the session's last message or tool timeline.
+            if waitingForReply { event.message = nil }
             if event.provider == "codex", !waitingForReply, raw["codex_hook_transcriptless"] as? Bool == true {
                 // Internal memory turns send a prompt hook but Codex excludes
                 // them from user Stop hooks and does not persist a rollout.
@@ -605,6 +623,7 @@ final class AppModel: ObservableObject {
                 event.message = nil
                 event.approvalID = request.requestID
             }
+            if preservesPending || inheritedAttention { event.toolName = store.sessions[event.sessionID]?.currentTool }
             if event.kind == .agentPresence {
                 guard !waitingForReply else { reply(json(["ok": false, "error": "invalid_presence"])); return }
                 presenceNow = Date()
@@ -697,7 +716,8 @@ final class AppModel: ObservableObject {
                 }
                 if let item = SessionActivity(event) {
                     var history = activity[event.sessionID] ?? []
-                    if history.last?.kind != item.kind || history.last?.tool != item.tool || history.last?.message != item.message {
+                    if history.last?.kind != item.kind || history.last?.turnID != item.turnID ||
+                        history.last?.tool != item.tool || history.last?.message != item.message {
                         history.append(item)
                         activity[event.sessionID] = Array(history.suffix(12))
                     }

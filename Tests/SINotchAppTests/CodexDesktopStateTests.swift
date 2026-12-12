@@ -41,6 +41,8 @@ final class CodexDesktopStateTests: XCTestCase {
         XCTAssertEqual(event.firstPrompt, "Show session context")
         XCTAssertEqual(event.message, "Checking the event stream")
         XCTAssertEqual(event.toolName, "terminal")
+        XCTAssertEqual(event.toolCommand, "swift test")
+        XCTAssertEqual(try AgentEvent.parse(data: JSONEncoder().encode(event)).toolCommand, "swift test")
         XCTAssertEqual(event.modelName, "test-model")
         XCTAssertEqual(event.kind, .working)
         XCTAssertEqual(event.turnID, "01a1496d-a1d8-7629-abb4-f8a799d63039")

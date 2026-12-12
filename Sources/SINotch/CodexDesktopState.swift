@@ -97,7 +97,7 @@ struct CodexDesktopState {
         let usage = root["latestTokenUsageInfo"] as? [String: Any] ?? [:]
         let total = usage["total"] as? [String: Any] ?? [:]
         let last = usage["last"] as? [String: Any] ?? [:]
-        return AgentEvent(sessionID: sessionID, provider: "codex", kind: kind, timestamp: now,
+        var event = AgentEvent(sessionID: sessionID, provider: "codex", kind: kind, timestamp: now,
             id: "desktop-stream:\(sessionID):\(revision ?? 0)", title: SessionSnippet.text(root["title"], limit: 160),
             projectPath: SessionSnippet.text(root["cwd"], limit: 4096), message: SessionSnippet.text(message?["text"]),
             toolName: tool.flatMap(Self.toolName),
@@ -110,6 +110,10 @@ struct CodexDesktopState {
             attentionRequestID: attention,
             isWorkSession: CodexSessionOrigin.isWork(originator: root["originator"], serviceName: root["serviceName"]),
             historyItems: historyItems.isEmpty ? nil : historyItems)
+        if kind == .working, tool?["type"] as? String == "commandExecution" {
+            event.toolCommand = ToolCommand.label(tool?["command"] as? String)
+        }
+        return event
     }
 
     private static func attentionRequest(in root: [String: Any], turn: [String: Any]) -> String? {
@@ -202,7 +206,7 @@ struct CodexDesktopState {
         case "fileChange": return "apply_patch"
         case "webSearch": return "web_search"
         case "imageGeneration": return "image_generation"
-        case "mcpToolCall": return SessionSnippet.text(item["tool"], limit: 100)
+        case "mcpToolCall", "dynamicToolCall": return SessionSnippet.text(item["tool"], limit: 100)
         default: return nil
         }
     }

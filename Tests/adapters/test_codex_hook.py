@@ -17,6 +17,38 @@ spec.loader.exec_module(hook_adapter)
 
 
 class CodexHookTests(unittest.TestCase):
+    def test_bash_status_only_adds_a_fixed_command_label(self):
+        examples = {
+            "swift test --filter PRIVATE": "swift test",
+            "/bin/zsh -lc 'git diff -- /private/file'": "git diff",
+            '/bin/bash -c "env TOKEN=PRIVATE /usr/bin/git log -1"': "git log",
+            "TOKEN=PRIVATE /opt/homebrew/bin/rg password /private": "rg",
+            "python3 -c 'PRIVATE'": "python3",
+            "npm run build -- PRIVATE": "npm run build",
+            "./scripts/test.sh": "scripts/test.sh",
+            "git PRIVATE": "git",
+        }
+        for name in ("PreToolUse", "PostToolUse"):
+            for command, expected in examples.items():
+                event = hook_adapter.event_from_hook({"hook_event_name": name, "session_id": "thread",
+                    "tool_name": "Bash", "tool_input": {"command": command, "description": "PRIVATE"},
+                    "tool_response": "PRIVATE", "tool_command": "PRIVATE"})
+                self.assertEqual(event["tool_name"], "Bash")
+                self.assertEqual(event["tool_command"], expected)
+                self.assertNotIn("PRIVATE", json.dumps(event))
+                self.assertNotIn("/private", json.dumps(event))
+        for label in hook_adapter.COMMAND_LABELS:
+            self.assertEqual(hook_adapter.command_label(label), label)
+
+    def test_unrecognized_commands_other_tools_and_permissions_omit_labels(self):
+        for command in (None, {}, "", "/private/git diff", "git-private", "rg=PRIVATE", "echo PRIVATE && swift build",
+                        "/bin/zsh -lc 'git diff", "cat " + "x" * 16384):
+            self.assertIsNone(hook_adapter.command_label(command))
+        for name, tool in (("PreToolUse", "Read"), ("PermissionRequest", "Bash")):
+            event = hook_adapter.event_from_hook({"hook_event_name": name, "session_id": "thread",
+                "tool_name": tool, "tool_input": {"command": "git status"}, "tool_command": "PRIVATE"})
+            self.assertNotIn("tool_command", event)
+
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)

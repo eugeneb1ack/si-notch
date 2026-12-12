@@ -126,6 +126,12 @@ private func hookObservation(_ raw: [String: Any], provider: String, timestamp: 
                 "model", "model_name", "reasoning_effort", "task_id", "task_subject", "task_description"] {
         if let value = raw[key] as? String { observation[key] = value }
     }
+    if provider == "claude", raw["tool_name"] as? String == "Bash",
+       let name = raw["hook_event_name"] as? String, ["PreToolUse", "PostToolUse"].contains(name),
+       let input = raw["tool_input"] as? [String: Any],
+       let label = ToolCommand.label(input["command"] as? String) {
+        observation["tool_command"] = label
+    }
     return observation
 }
 

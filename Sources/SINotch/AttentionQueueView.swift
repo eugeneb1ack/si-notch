@@ -89,7 +89,7 @@ struct AttentionQueueView: View {
                     HStack(spacing: 4) {
                         Image(systemName: item.status.symbol).foregroundStyle(selected ? tint : NotchDesign.muted)
                         Text(item.request?.questions.first?.title ?? item.expired?.questions.first?.title ??
-                             item.session.currentTool ?? item.status.label)
+                             info.toolActivity?.detail ?? item.status.label)
                             .foregroundStyle(selected ? NotchDesign.secondary : NotchDesign.muted).lineLimit(1)
                     }.font(.system(size: 10))
                 }.frame(maxWidth: .infinity, alignment: .leading)

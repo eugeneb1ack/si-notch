@@ -262,6 +262,8 @@ enum QAExporter {
                     try await exportAttention()
                 } else if CommandLine.arguments.contains("--qa-ultra-only") {
                     try await exportUltra()
+                } else if CommandLine.arguments.contains("--qa-tools-only") {
+                    try await exportTools()
                 } else if CommandLine.arguments.contains("--qa-interaction-only") {
                     try await verifyInteractions()
                 } else if CommandLine.arguments.contains("--qa-display-only") {
@@ -392,6 +394,54 @@ enum QAExporter {
             try await send(.waiting, id: "echo-one", session: "qa-questions", question: "first")
             try await send(.waiting, id: "ask-two", session: "qa-questions", question: "second")
             check("audio-ipc-distinct-questions", outputs == 12, "Two questions in one turn produced two cues, including a silent echo.")
+        }
+
+        func exportTools() async throws {
+            let model = delegate.model
+            overrides["appLanguage"] = "ru"
+            overrides["panelWidth"] = 520.0
+            for key in ["showModel", "showReasoning", "showActivity"] { overrides[key] = true }
+            overrides["quiet"] = false
+            applyOverrides()
+            let titles = ["Проверка проекта", "Обзор изменений", "Редактор настроек"]
+            let tools = ["Bash", "exec_command", "apply_patch"]
+            let commands = ["swift test", "git diff", ""]
+            let ids = titles.indices.map { "tools-\($0)" }
+            func update(_ i: Int, turn: String = "one") {
+                model.inject(["session_id": ids[i], "provider": i == 1 ? "claude" : "codex",
+                    "event": "agent.working", "title": titles[i], "tool_name": tools[i],
+                    "tool_command": commands[i], "turn_id": turn, "model": i == 1 ? "claude-sonnet" : "gpt-6.3-astra",
+                    "reasoning_effort": ["ultra", "high", "max"][i]])
+            }
+            for i in titles.indices.reversed() { update(i) }
+            try await settle(expanded: true)
+            try await captureControlPanel(name: "tools")
+            let size = delegate.panel.frame.size
+            var stable = true
+            for i in 0..<12 {
+                update(i % 3)
+                try await pause(0.035)
+                stable = stable && model.filtered.map(\.id) == ids && delegate.panel.frame.size == size
+            }
+            check("tools-stable", stable, "Tool updates preserve panel dimensions and card order.")
+            func sample(_ direction: String) async throws {
+                guard #available(macOS 14.4, *), CommandLine.arguments.contains("--qa-native-controls") else { return }
+                for index in 0..<7 {
+                    try await captureOwnWindow(delegate.panel, name: "\(direction)-\(index)", language: "ru")
+                }
+            }
+            update(2, turn: "two")
+            try await sample("rank")
+            try await captureControlPanel(name: "tools-promoted")
+            check("tools-promoted", model.filtered.map(\.id) == [ids[2], ids[0], ids[1]], "New turns rise above other work.")
+            model.inject(["session_id": ids[2], "provider": "codex", "event": "agent.completed", "turn_id": "two"])
+            try await sample("finish")
+            try await captureControlPanel(name: "tools-completed")
+            check("tools-demoted", model.filtered.map(\.id) == ids, "Finished sessions move below active work.")
+            overrides["panelWidth"] = 380.0
+            applyOverrides()
+            try await settle(expanded: true)
+            try await captureControlPanel(name: "tools-narrow")
         }
 
         func exportUltra() async throws {

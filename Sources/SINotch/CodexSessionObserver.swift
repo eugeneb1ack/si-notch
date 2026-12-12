@@ -401,13 +401,19 @@ struct CodexRolloutScanner {
             case "function_call", "custom_tool_call":
                 guard let name = Self.safeText(payload["name"], maximum: 80),
                       name.range(of: "^[A-Za-z0-9_.:-]+$", options: .regularExpression) != nil else { return }
-                if state.tools.count < 32 { state.tools[callID] = name }
+                guard state.tools.count < 32 else { return }
+                state.tools[callID] = name
                 state.activityAt = stamp
                 state.visible = true
                 state.idleAfterSilence = false
-                observations.append(CodexSessionObservation(event: event(.toolStarted, state: state,
-                    now: stamp, id: "rollout:\(callID):tool-start", toolName: name, historyItems: includeContent ?
-                        HistoryContent.command(id: callID, name: name, arguments: payload["arguments"] ?? payload["input"]).map { [$0] } : nil), isBootstrap: false))
+                let command = includeContent ? HistoryContent.command(id: callID, name: name,
+                    arguments: payload["arguments"] ?? payload["input"]) : nil
+                var start = event(.toolStarted, state: state, now: stamp, id: "rollout:\(callID):tool-start",
+                    toolName: name, historyItems: command.map { [$0] })
+                if let tool = name.split(separator: ".").last, ["exec_command", "shell_command", "shell", "bash", "terminal"].contains(tool) {
+                    start.toolCommand = ToolCommand.label(command?.text)
+                }
+                observations.append(CodexSessionObservation(event: start, isBootstrap: false))
             case "function_call_output", "custom_tool_call_output":
                 guard let name = state.tools.removeValue(forKey: callID) else { return }
                 state.activityAt = stamp
