@@ -119,6 +119,33 @@ final class CodexInteractionTests: XCTestCase {
                                       ["type": "agentMessage", "id": "new-question", "questions": [["title": "Still needed?"]]]], revision: 5))
         XCTAssertEqual(state.requests(sessionID: session).first?.questions.map(\.title), ["Still needed?"])
     }
+    func testOutsideReplyFollowedByToolClearsOnlyTheOldAsyncQuestion() throws {
+        var state = CodexInteractionState()
+        let reply: [String: Any] = ["type": "userMessage", "content": [["type": "text", "text": "Go ahead"]]]
+        let command: [String: Any] = ["type": "commandExecution", "status": "completed"]
+        let resumed = [question(), command, reply, ["type": "reasoning"]]
+        XCTAssertTrue(state.apply(snapshot(resumed)))
+        XCTAssertEqual(state.requests(sessionID: session).count, 1)
+        XCTAssertTrue(state.apply(snapshot(resumed + [command], requests: [approval()], revision: 2)))
+        let remaining = state.requests(sessionID: session)
+        XCTAssertEqual(remaining.count, 1)
+        XCTAssertTrue(remaining.first?.isApproval == true)
+        let next: [String: Any] = ["type": "agentMessage", "id": "next", "questions": [["title": "Next?"]]]
+        XCTAssertTrue(state.apply(snapshot(resumed + [command, next], revision: 3)))
+        XCTAssertEqual(state.requests(sessionID: session).flatMap(\.questions).map(\.title), ["Next?"])
+    }
+
+    func testToolAloneOrUnacceptedSteeringDoesNotAnswerAQuestion() {
+        for status in ["pending", "rejected", "accepted"] {
+            var state = CodexInteractionState()
+            let steering: [String: Any] = ["type": "steeringUserMessage", "status": status,
+                "input": [["type": "text", "text": "Proceed"]]]
+            let tool: [String: Any] = ["type": "mcpToolCall", "status": "inProgress"]
+            XCTAssertTrue(state.apply(snapshot([question(), tool, steering, tool])))
+            XCTAssertEqual(state.requests(sessionID: session).isEmpty, status == "accepted")
+        }
+    }
+
     func testApprovalOnlyOffersAdvertisedDecisionsAndExactRule() throws {
         var state = CodexInteractionState()
         let rule = ["acceptWithExecpolicyAmendment": ["execpolicy_amendment": ["printf", "test"]]]

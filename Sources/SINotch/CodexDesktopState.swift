@@ -156,9 +156,18 @@ struct CodexDesktopState {
         })
     }
 
-    /// Async question metadata remains on the original agent message after the
-    /// conversation has moved on. A user reply followed by agent output retires
-    /// those questions even when the reply did not use the structured form.
+    /// Items appear in start order. A status patch to an earlier tool stays
+    /// before the reply and must not count as new work.
+    static func isToolStart(_ item: [String: Any]) -> Bool {
+        switch item["type"] as? String {
+        case "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall",
+             "webSearch", "imageGeneration", "collabAgentToolCall": return true
+        default: return false
+        }
+    }
+
+    /// A plain reply is confirmed by the next visible message or new tool.
+    /// Background tools alone never resolve an outstanding question.
     static func supersededAsyncQuestionMessageIDs(_ items: [[String: Any]]) -> Set<String> {
         var open: Set<String> = [], replied: Set<String> = [], superseded: Set<String> = []
         for item in items {
@@ -170,14 +179,16 @@ struct CodexDesktopState {
                 if !blocks.contains(where: { replyQuestionIDs($0["text"] as? String ?? "") != nil }) {
                     replied.formUnion(open)
                 }
-            case "agentMessage" where item["phase"] as? String != "analysis":
-                superseded.formUnion(replied)
-                open.subtract(replied)
-                replied.removeAll()
-                if let id = item["id"] as? String, (item["questions"] as? [Any])?.isEmpty == false {
+            default:
+                let message = item["type"] as? String == "agentMessage" && item["phase"] as? String != "analysis"
+                if !replied.isEmpty, message || isToolStart(item) {
+                    superseded.formUnion(replied)
+                    open.subtract(replied)
+                    replied.removeAll()
+                }
+                if message, let id = item["id"] as? String, (item["questions"] as? [Any])?.isEmpty == false {
                     open.insert(id)
                 }
-            default: break
             }
         }
         return superseded

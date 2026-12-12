@@ -175,6 +175,23 @@ final class CodexDesktopStateTests: XCTestCase {
         XCTAssertNotNil(state.event(sessionID: id)?.attentionRequestID)
     }
 
+    func testNewToolAfterOutsideReplyClearsAttentionBeforeCommentary() throws {
+        let question: [String: Any] = ["type": "agentMessage", "id": "ask", "questions": [[:]]]
+        let user: [String: Any] = ["type": "userMessage", "content": [["type": "text", "text": "Yes"]]]
+        let command: [String: Any] = ["type": "commandExecution", "id": "new", "status": "inProgress"]
+        var state = CodexDesktopState()
+        XCTAssertTrue(state.apply(["type": "snapshot", "revision": 1, "conversationState": [
+            "id": id, "threadRuntimeStatus": ["type": "active", "activeFlags": []],
+            "turns": [["turnId": id, "status": "inProgress", "items": [question, user, ["type": "reasoning"]]]]]]))
+        XCTAssertEqual(state.event(sessionID: id)?.kind, .waiting)
+        XCTAssertTrue(state.apply(["type": "patches", "baseRevision": 1, "revision": 2, "patches": [
+            ["op": "add", "path": ["turns", 0, "items", 3], "value": command]]]))
+        let event = try XCTUnwrap(state.event(sessionID: id))
+        XCTAssertNil(event.attentionRequestID)
+        XCTAssertEqual(event.kind, .working)
+        XCTAssertEqual(event.toolName, "terminal")
+    }
+
     func testDeltasKeepIndicesButNeverRetainToolOutput() throws {
         var state = CodexDesktopState(); XCTAssertTrue(state.apply(snapshot()))
         let base: [Any] = ["turnHistory", "history", "entitiesByKey", key, "items"]

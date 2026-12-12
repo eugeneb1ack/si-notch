@@ -313,7 +313,11 @@ struct CodexRolloutScanner {
                     state.questions.resolve(answers)
                     return
                 }
-                if let prompt = SessionSnippet.text(payload["message"]) { state.prompt = prompt; state.message = nil }
+                if let prompt = SessionSnippet.text(payload["message"]) {
+                    state.questions.notePlainReply()
+                    state.prompt = prompt
+                    state.message = nil
+                }
                 if state.visible && !bootstrap,
                    let item = HistoryContent.message(id: "user-\(state.offset)", role: .user, content: payload["message"]) {
                     observations.append(CodexSessionObservation(event: event(.usageUpdated, state: state,

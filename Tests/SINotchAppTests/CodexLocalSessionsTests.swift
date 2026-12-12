@@ -40,6 +40,74 @@ final class CodexLocalSessionsTests: XCTestCase {
         }
     }
 
+    func testRolloutFreeReplyRetiresOldQuestionOnNextToolStartOnly() {
+        var hints = CodexQuestionHints()
+        let now = Date()
+        let accept = #"{"accepted":true}"#
+        func observe(_ item: [String: Any]) { _ = hints.observe(item, at: now) }
+        observe(["type": "function_call", "name": "request_user_input_async", "call_id": "old",
+                 "arguments": #"{"questions":[{"question":"A"},{"question":"B"}]}"#])
+        observe(["type": "function_call_output", "call_id": "old", "output": accept])
+        let partial = #"<send_user_message_question_reply>[{"questionItemId":"[\"request_user_input_async\",\"old\",0]","question":"A","answer":"Yes"}]</send_user_message_question_reply>"#
+        observe(["type": "message", "role": "user", "content": [["type": "input_text", "text": partial]]])
+        observe(["type": "function_call", "namespace": "functions", "name": "exec_command", "call_id": "running"])
+        XCTAssertEqual(hints.partialAnswers, [#"["request_user_input_async","old",0]"#])
+        observe(["type": "message", "role": "user", "content": [["type": "input_text", "text": "Go ahead"]]])
+        observe(["type": "reasoning"])
+        observe(["type": "function_call_output", "call_id": "running", "output": "done"])
+        XCTAssertEqual(hints.accepted, ["old": now])
+        let replied = hints
+        observe(["type": "function_call", "namespace": "functions", "name": "exec_command", "call_id": "next"])
+        XCTAssertTrue(hints.accepted.isEmpty)
+        hints = replied
+        observe(["type": "custom_tool_call", "name": "apply_patch", "call_id": "edit"])
+        XCTAssertTrue(hints.accepted.isEmpty)
+        hints = replied
+        observe(["type": "function_call", "name": "request_user_input_async", "call_id": "new"])
+        observe(["type": "function_call_output", "call_id": "new", "output": accept])
+        XCTAssertEqual(hints.accepted, ["new": now])
+    }
+
+    func testLocalSnapshotUsesOnlyToolTypeAfterFreeReply() throws {
+        let rpc = Server()
+        rpc.accepted = [
+            ["type": "userMessage", "content": [["type": "text", "text": "Go ahead"]]],
+            ["type": "reasoning"],
+            ["type": "commandExecution", "id": "private", "status": "completed",
+             "command": "private", "aggregatedOutput": "private"]
+        ]
+        let (_, state) = try CodexLocalSessions.snapshot(rpc, id: rpc.id, turnID: rpc.turn)
+        XCTAssertTrue(state.requests(sessionID: rpc.id).isEmpty)
+        let turns = try XCTUnwrap(state.root["turns"] as? [[String: Any]])
+        let items = try XCTUnwrap(turns.first?["items"] as? [[String: Any]])
+        XCTAssertEqual(items.last as? [String: String], ["type": "commandExecution"])
+    }
+
+    @MainActor
+    func testOutsideReplyAndNewCommandDismissAutomaticPanelWithoutWaitingForText() async throws {
+        let rpc = Server(), hint = rpc.hint
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.activeFilter = "В работе"
+        let waiting = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: nil))
+        model.receiveLocalSessions([rpc.id: waiting], bootstrap: false)
+        XCTAssertTrue(model.expanded && model.showingAttention)
+        rpc.accepted = [["type": "userMessage", "content": [["type": "text", "text": "Go ahead"]]],
+                        ["type": "reasoning"], ["type": "commandExecution", "status": "inProgress"]]
+        let resumed = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: waiting))
+        let closed = expectation(description: "auto-opened panel closed")
+        model.onLayout = { [weak model] in
+            if model?.expanded == false { closed.fulfill() }
+        }
+        model.receiveLocalSessions([rpc.id: resumed], bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 0)
+        XCTAssertEqual(model.activeFilter, "В работе")
+        XCTAssertEqual(model.store.sessions[rpc.id]?.status, .working)
+        await fulfillment(of: [closed], timeout: 1.5)
+        XCTAssertFalse(model.expanded)
+        XCTAssertEqual(rpc.sent, 0)
+    }
+
     func testAnswerDuringPollDiscardsStaleSnapshotBeforePublication() {
         let rpc = Server(), queue = DispatchQueue(label: "test.local.questions")
         let published = expectation(description: "published latest state")
