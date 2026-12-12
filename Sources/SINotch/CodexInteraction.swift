@@ -95,19 +95,11 @@ struct CodexInteractionState {
         let history = ((root["turnHistory"] as? [String: Any])?["history"] as? [String: Any])?["entitiesByKey"] as? [String: Any]
         let turns = (history?.values.compactMap { $0 as? [String: Any] } ?? []) + (root["turns"] as? [[String: Any]] ?? [])
         guard let turn = turns.first(where: { ($0["turnId"] as? String ?? $0["id"] as? String) == request.turnID }) else { return false }
-        let answered = Self.answeredIDs(turn["items"] as? [[String: Any]] ?? [])
+        let answered = CodexDesktopState.answeredQuestionIDs(turn["items"] as? [[String: Any]] ?? [])
         return Set(request.questions.map(\.id)).isSubset(of: answered)
     }
 
-    private static func answeredIDs(_ items: [[String: Any]]) -> Set<String> {
-        Set(items.flatMap { item -> [String] in
-            guard item["type"] as? String == "userMessage" || (item["type"] as? String == "steeringUserMessage" && item["status"] as? String == "accepted") else { return [] }
-            let blocks = (item["content"] ?? item["input"]) as? [[String: Any]] ?? []
-            return blocks.flatMap { CodexDesktopState.replyQuestionIDs($0["text"] as? String ?? "") ?? [] }
-        })
-    }
-
-    func requests(sessionID: String) -> [CodexInteraction] {
+    func requests(sessionID: String, knownAnswers: Set<String> = []) -> [CodexInteraction] {
         guard root["id"] as? String == sessionID else { return [] }
         let history = ((root["turnHistory"] as? [String: Any])?["history"] as? [String: Any])?["entitiesByKey"] as? [String: Any]
         let turns = (history?.values.compactMap { $0 as? [String: Any] } ?? []) + (root["turns"] as? [[String: Any]] ?? [])
@@ -165,7 +157,7 @@ struct CodexInteractionState {
             result.append(.init(id: Self.hash(fingerprint), sessionID: sessionID, turnID: turnID, method: route,
                 requestID: encoded, detail: questions.isEmpty ? detail : "", questions: questions, actions: actions, cwd: cwd))
         }
-        let answered = Self.answeredIDs(items)
+        let answered = CodexDesktopState.answeredQuestionIDs(items).union(knownAnswers)
         let superseded = CodexDesktopState.supersededAsyncQuestionMessageIDs(items)
         for item in items where item["type"] as? String == "agentMessage" {
             guard let messageID = item["id"] as? String, !superseded.contains(messageID),

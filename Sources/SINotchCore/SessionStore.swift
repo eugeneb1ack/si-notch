@@ -153,7 +153,11 @@ public struct SessionStore: Sendable {
             session.updatedAt = max(session.updatedAt, receivedAt)
         }
         session.lastEventAt = max(session.lastEventAt, event.timestamp)
-        session.lastEventID = event.id
+        // A submitted reply stays in waiting until the agent continues. Child
+        // and usage updates must not turn its receipt back into a question.
+        let preservesReceipt = session.status == .waiting && session.lastEventID?.hasPrefix("interaction-submitted:") == true &&
+            [.usageUpdated, .taskUpdated, .subagentStarted, .subagentEnded].contains(event.kind)
+        if !preservesReceipt { session.lastEventID = event.id }
         if let sequence = event.sequence { session.lastSequence = sequence }
         sessions[session.id] = session
         if let dedupeKey { remember(dedupeKey) }

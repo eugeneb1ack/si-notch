@@ -48,6 +48,7 @@ final class AppModel: ObservableObject {
     @Published var pending: [String: PendingRequest] = [:] { didSet { pruneDrafts() } }
     @Published var codexInteractions: [String: [CodexInteraction]] = [:] { didSet { pruneDrafts() } }
     @Published private var localCodex: [String: CodexLocalSession] = [:]
+    private var answeredLocalRequests = Set<String>()
     @Published var interactionSubmitting: Set<String> = []
     @Published var interactionErrors: Set<String> = []
     var codexResponder: ((CodexInteraction, String?, [String: String], @escaping (Bool) -> Void) -> Void)?
@@ -546,6 +547,7 @@ final class AppModel: ObservableObject {
                 }
             }
             // Background tools can continue while an async question is open.
+            var inheritedAttention = false
             if event.provider == "codex", !waitingForReply, event.id?.hasPrefix("interaction-submitted:") != true,
                let request = codexInteractions[event.sessionID]?.first,
                request.expiresAt > ProcessInfo.processInfo.systemUptime,
@@ -560,6 +562,7 @@ final class AppModel: ObservableObject {
                       let attention = attentionIdentity(event.sessionID) {
                 event.kind = store.sessions[event.sessionID]?.status == .approval ? .approvalRequested : .waiting
                 event.attentionRequestID = attention
+                inheritedAttention = true
             }
             if event.provider.lowercased() == "pi", event.id?.hasPrefix("pi-file:") != true {
                 piObserver?.markHookObserved(sessionID: event.sessionID)
@@ -697,7 +700,7 @@ final class AppModel: ObservableObject {
             if disposition == .applied { presentationPolicy?.noteActivity() }
             let newStatus = store.sessions[event.sessionID]?.status
             if disposition == .applied {
-                if let id = event.attentionRequestID {
+                if let id = event.attentionRequestID, !inheritedAttention {
                     observedAttention[event.sessionID] = (id, ProcessInfo.processInfo.systemUptime)
                 } else if event.id?.hasPrefix("desktop-stream:") == true || event.id?.hasPrefix("local-state:") == true ||
                             (event.provider != "codex" && event.kind == .working) ||
@@ -920,9 +923,11 @@ final class AppModel: ObservableObject {
         selectedThreadSettings(session)?.effort ?? session.reasoningEffort
     }
 
-    func receiveLocalSessions(_ snapshots: [String: CodexLocalSession], bootstrap: Bool) {
+    func receiveLocalSessions(_ received: [String: CodexLocalSession], bootstrap: Bool) {
         guard defaults.bool(forKey: "codexAutoDetect"), !paused else { return }
+        let snapshots = received.mapValues { $0.excludingAnswered(answeredLocalRequests) }
         let previous = localCodex
+        guard previous != snapshots else { return }
         localCodex = snapshots
         for id in Set(previous.keys).union(snapshots.keys) where snapshots[id] != previous[id] {
             let current = snapshots[id]
@@ -932,12 +937,23 @@ final class AppModel: ObservableObject {
                   codexInteractions[id]?.contains(where: { !$0.local }) != true else { continue }
             if current == nil || current?.turn != old?.turn {
                 if codexInteractions[id]?.first?.local == true { receiveCodexInteractions(id, requests: []) }
+                // Clear only the local wait we installed. A hook or a more
+                // recent Desktop request may already own the same session.
+                if let old, let owner = old.attentionID, observedAttention[id]?.id == owner,
+                   let session, session.turnID == old.turn, pending[id] == nil,
+                   session.status == .waiting || session.status == .approval {
+                    let event = AgentEvent(sessionID: id, provider: "codex", kind: .working,
+                        id: "local-state:" + UUID().uuidString, turnID: old.turn)
+                    if let data = try? JSONEncoder().encode(event) {
+                        receive(data, suppressPresentation: true, reply: { _ in })
+                    }
+                }
             }
             guard let current else { continue }
             if let session, let turn = session.turnID, turn != current.turn { continue }
             if let session, !session.status.isActive { continue }
             guard !sessionFilter.hides(path: session?.projectPath ?? current.path, firstPrompt: session?.firstPrompt) else { continue }
-            let resolved = old?.attention != nil && current.attention == nil
+            let resolved = old?.attentionID != nil && old?.attentionID == observedAttention[id]?.id && current.attention == nil
             let actionable = current.requests.filter { $0.expiresAt > ProcessInfo.processInfo.systemUptime }
             if actionable.isEmpty, codexInteractions[id]?.first?.local == true {
                 receiveCodexInteractions(id, requests: [])
@@ -997,6 +1013,10 @@ final class AppModel: ObservableObject {
         let completion: (Bool) -> Void = { [weak self] success in
             guard let self else { return }
             self.interactionSubmitting.remove(request.id)
+            if success, request.local, !request.isApproval {
+                self.answeredLocalRequests.insert(request.id)
+                self.receiveLocalSessions(self.localCodex, bootstrap: false)
+            }
             if !success, self.codexInteractions[request.sessionID]?.contains(where: { $0.id == request.id }) == true {
                 self.interactionErrors.insert(request.id)
             }

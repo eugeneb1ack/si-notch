@@ -128,14 +128,7 @@ struct CodexDesktopState {
         guard turn["status"] as? String == "inProgress", let turnID else { return nil }
         let items = turn["items"] as? [[String: Any]] ?? []
         let superseded = supersededAsyncQuestionMessageIDs(items)
-        let answered = Set(items.flatMap { item -> [String] in
-            let type = item["type"] as? String
-            guard type == "userMessage" || (type == "steeringUserMessage" && item["status"] as? String == "accepted"),
-                  let content = item[type == "userMessage" ? "content" : "input"] as? [[String: Any]],
-                  content.count == 1, content[0]["type"] as? String == "text",
-                  let text = content[0]["text"] as? String else { return [] }
-            return Self.replyQuestionIDs(text) ?? []
-        })
+        let answered = answeredQuestionIDs(items)
         for item in items where item["type"] as? String == "agentMessage" {
             guard let messageID = item["id"] as? String, !superseded.contains(messageID),
                   let questions = item["questions"] as? [Any] else { continue }
@@ -146,6 +139,17 @@ struct CodexDesktopState {
             }
         }
         return nil
+    }
+
+    /// An accepted answer may share a message with other text or attachments.
+    /// Status, controls and submission confirmation must agree on its identity.
+    static func answeredQuestionIDs(_ items: [[String: Any]]) -> Set<String> {
+        Set(items.flatMap { item -> [String] in
+            let type = item["type"] as? String
+            guard type == "userMessage" || (type == "steeringUserMessage" && item["status"] as? String == "accepted") else { return [] }
+            let blocks = (item["content"] ?? item["input"]) as? [[String: Any]] ?? []
+            return blocks.flatMap { replyQuestionIDs($0["text"] as? String ?? "") ?? [] }
+        })
     }
 
     /// Async question metadata remains on the original agent message after the

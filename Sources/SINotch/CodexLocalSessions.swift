@@ -5,37 +5,71 @@ import SINotchTransport
 /// Only IDs and times from already admitted rollouts. An accepted async tool
 /// call stays open even while the agent continues using other tools.
 struct CodexQuestionHints: Equatable {
-    private var pending: [String: Date] = [:]
-    private(set) var accepted: [String: Date] = [:]
-    private var replied: Set<String> = []
+    private struct Call: Equatable {
+        let started: Date
+        var remaining: Set<Int>
+        var answered = Set<String>()
+        var accepted = false
+        var replied = false
+    }
+    private var calls: [String: Call] = [:]
+    var accepted: [String: Date] {
+        calls.compactMapValues { $0.accepted ? $0.started : nil }
+    }
+    var partialAnswers: Set<String> {
+        Set(calls.values.filter(\.accepted).flatMap(\.answered))
+    }
 
-    mutating func observe(_ item: [String: Any], at date: Date) {
+    /// Returns true for structured replies, which must stay out of history.
+    mutating func observe(_ item: [String: Any], at date: Date) -> Bool {
         let call = item["call_id"] as? String
         switch item["type"] as? String {
         case "function_call" where item["name"] as? String == "request_user_input_async":
-            if let call, call.utf8.count <= 160, pending.count < 32 { pending[call] = date }
+            guard let call, call.utf8.count <= 160, calls[call] == nil, calls.count < 32 else { break }
+            var count = 1
+            if let arguments = item["arguments"] as? String, arguments.utf8.count <= AgentEvent.maximumPayloadBytes,
+               let body = try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any],
+               let questions = body["questions"] as? [Any], (1...16).contains(questions.count) {
+                count = questions.count
+            }
+            calls[call] = Call(started: date, remaining: Set(0..<count))
         case "function_call_output":
-            guard let call, let started = pending.removeValue(forKey: call),
-                  let output = item["output"] as? String, output.utf8.count < 4096,
+            guard let call, calls[call]?.accepted == false else { break }
+            guard let output = item["output"] as? String, output.utf8.count < 4096,
                   let result = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any],
-                  result["accepted"] as? Bool == true, accepted.count < 32 else { return }
-            accepted[call] = started
-        case "message" where !accepted.isEmpty:
+                  result["accepted"] as? Bool == true else {
+                calls[call] = nil
+                break
+            }
+            calls[call]?.accepted = true
+        case "message":
             if item["role"] as? String == "user" {
                 let blocks = item["content"] as? [[String: Any]] ?? []
                 let answers = blocks.compactMap { CodexDesktopState.replyQuestionIDs($0["text"] as? String ?? "") }.flatMap { $0 }
-                if answers.isEmpty { replied.formUnion(accepted.keys) }
-                for key in answers {
-                    if let parts = try? JSONSerialization.jsonObject(with: Data(key.utf8)) as? [Any],
-                       parts.count == 3, parts[0] as? String == "request_user_input_async", let id = parts[1] as? String {
-                        accepted[id] = nil
-                    }
+                if !answers.isEmpty {
+                    resolve(answers)
+                    return true
                 }
+                for (id, call) in calls where call.accepted { calls[id]?.replied = true }
             } else if item["role"] as? String == "assistant", item["phase"] as? String != "analysis" {
-                for id in replied { accepted[id] = nil }
-                replied.removeAll()
+                for (id, call) in calls where call.replied { calls[id] = nil }
             }
         default: break
+        }
+        return false
+    }
+
+    /// Both rollout streams can report the same receipt, even before the
+    /// matching tool output. Retire each question index at most once.
+    mutating func resolve(_ answers: [String]) {
+        for key in answers {
+            guard let parts = try? JSONSerialization.jsonObject(with: Data(key.utf8)) as? [Any],
+                  parts.count == 3, parts[0] as? String == "request_user_input_async",
+                  let id = parts[1] as? String, let index = parts[2] as? Int,
+                  CFGetTypeID(parts[2] as AnyObject) != CFBooleanGetTypeID(),
+                  calls[id]?.remaining.remove(index) != nil else { continue }
+            if calls[id]?.remaining.isEmpty == true { calls[id] = nil }
+            else { calls[id]?.answered.insert(key) }
         }
     }
 }
@@ -44,6 +78,16 @@ struct CodexLocalHint: Equatable {
     let sessionID: String
     let turnID: String?
     let questions: [String: Date]
+    var partialAnswers: Set<String> = []
+}
+
+private extension CodexInteraction {
+    var asyncCallID: String? {
+        guard let question = questions.first,
+              let key = try? JSONSerialization.jsonObject(with: Data(question.id.utf8)) as? [Any],
+              key.count == 3, key[0] as? String == "request_user_input_async" else { return nil }
+        return key[1] as? String
+    }
 }
 
 struct CodexLocalSession: Equatable {
@@ -56,6 +100,20 @@ struct CodexLocalSession: Equatable {
     let requests: [CodexInteraction]
     let attention: AgentEventKind?
     let attentionID: String?
+    var fallbackCall: String? = nil
+
+    // IDs are fingerprints of the thread, turn, message and pending questions.
+    // A delayed read can still contain a reply the daemon just confirmed.
+    func excludingAnswered(_ ids: Set<String>) -> Self {
+        guard !ids.isEmpty else { return self }
+        let remaining = requests.filter { !ids.contains($0.id) }
+        guard remaining.count != requests.count || attentionID.map(ids.contains) == true else { return self }
+        let next = remaining.first { $0.expiresAt > ProcessInfo.processInfo.systemUptime } ?? remaining.first
+        let approval = attention == .approvalRequested
+        return Self(id: id, turn: turn, model: model, effort: effort, title: title, path: path, requests: remaining,
+            attention: approval ? .approvalRequested : next == nil ? nil : .waiting,
+            attentionID: next?.id ?? (approval ? "local:\(turn):approvalRequested" : nil))
+    }
 }
 
 protocol CodexLocalRPC {
@@ -99,32 +157,37 @@ final class CodexLocalClient: CodexLocalRPC {
 }
 
 enum CodexLocalSessions {
+    private enum TurnError: Error { case inactive }
+
     /// A confirmed call in the active rollout can be shown even if the
     /// daemon is unreachable. It never grants a reply capability on its own.
     static func observedQuestion(_ hint: CodexLocalHint, previous: CodexLocalSession?) -> CodexLocalSession? {
         guard let turn = hint.turnID, let call = hint.questions.filter({ Date().timeIntervalSince($0.value) < 300 })
             .min(by: { $0.value < $1.value })?.key else { return nil }
         let source = previous?.turn == turn ? previous : nil
+        let matching = source?.requests.first { $0.asyncCallID == call }
+        let identity = source?.fallbackCall == call ? source?.attentionID : matching?.id
         return CodexLocalSession(id: hint.sessionID, turn: turn, model: source?.model, effort: source?.effort,
             title: source?.title, path: source?.path, requests: [], attention: .waiting,
-            attentionID: source?.requests.first?.id ?? "async:" + call)
+            attentionID: identity ?? "async:" + call, fallbackCall: call)
     }
 
     private static func latest(_ rpc: CodexLocalRPC, id: String, full: Bool) throws -> [String: Any] {
         let page = try rpc.call("thread/turns/list", ["threadId": id, "limit": 1, "sortDirection": "desc",
                                                      "itemsView": full ? "full" : "summary"])
-        guard let turn = (page["data"] as? [[String: Any]])?.first, turn["status"] as? String == "inProgress",
-              let turnID = turn["id"] as? String, UUID(uuidString: turnID) != nil else { throw IPCError.invalidMessage }
+        guard let turns = page["data"] as? [[String: Any]] else { throw IPCError.invalidMessage }
+        guard let turn = turns.first, turn["status"] as? String == "inProgress" else { throw TurnError.inactive }
+        guard let turnID = turn["id"] as? String, UUID(uuidString: turnID) != nil else { throw IPCError.invalidMessage }
         return turn
     }
 
     static func snapshot(_ rpc: CodexLocalRPC, id: String, turnID: String? = nil) throws -> (String, CodexInteractionState) {
         let turn = try latest(rpc, id: id, full: true)
-        guard let current = turn["id"] as? String, turnID == nil || turnID == current,
-              let items = turn["items"] as? [[String: Any]] else { throw IPCError.invalidMessage }
+        guard let current = turn["id"] as? String, turnID == nil || turnID == current else { throw TurnError.inactive }
+        guard let items = turn["items"] as? [[String: Any]] else { throw IPCError.invalidMessage }
         // Project only question metadata and reply identities. In particular,
         // command output and reasoning items never enter the interaction state.
-        let relevant = items.filter { ["userMessage", "agentMessage"].contains($0["type"] as? String ?? "") }
+        let relevant = items.filter { ["userMessage", "steeringUserMessage", "agentMessage"].contains($0["type"] as? String ?? "") }
         var state = CodexInteractionState()
         guard state.apply(["type": "snapshot", "revision": 1, "conversationState": ["id": id,
             "turns": [["turnId": current, "status": "inProgress", "items": relevant]]]]) else { throw IPCError.invalidMessage }
@@ -132,7 +195,7 @@ enum CodexLocalSessions {
     }
 
     static func read(_ rpc: CodexLocalRPC, hint: CodexLocalHint, previous: CodexLocalSession?,
-                     reuseQuestions: Bool = false, now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) throws -> CodexLocalSession? {
+                     now: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) throws -> CodexLocalSession? {
         let id = hint.sessionID
         let result = try rpc.call("thread/read", ["threadId": id, "includeTurns": false])
         guard let thread = result["thread"] as? [String: Any], thread["id"] as? String == id,
@@ -141,16 +204,14 @@ enum CodexLocalSessions {
         let flags = status["activeFlags"] as? [String] ?? []
         var turnID = hint.turnID
         var requests: [CodexInteraction] = []
-        if reuseQuestions, let previous, !previous.requests.isEmpty, !hint.questions.isEmpty {
-            turnID = previous.turn
-            requests = previous.requests
-        } else if !hint.questions.isEmpty {
-            let (turn, state) = try snapshot(rpc, id: id, turnID: turnID)
-            turnID = turn
-            for var request in state.requests(sessionID: id) where !request.isApproval {
-                guard let question = request.questions.first,
-                      let key = try? JSONSerialization.jsonObject(with: Data(question.id.utf8)) as? [Any],
-                      key.count == 3, let call = key[1] as? String, let stamp = hint.questions[call],
+        if !hint.questions.isEmpty {
+            // A reply can reach the runtime before the rollout. Only reuse
+            // deadlines, never a previous list of unanswered questions.
+            let state: CodexInteractionState
+            do { (turnID, state) = try snapshot(rpc, id: id, turnID: turnID) }
+            catch TurnError.inactive { return nil }
+            for var request in state.requests(sessionID: id, knownAnswers: hint.partialAnswers) where !request.isApproval {
+                guard let call = request.asyncCallID, let stamp = hint.questions[call],
                       now.timeIntervalSince(stamp) >= -1 else { continue }
                 // The five-minute deadline disables replies, not visibility.
                 // Keep the original deadline even across monitor refreshes.
@@ -160,7 +221,8 @@ enum CodexLocalSessions {
                 requests.append(request)
             }
         } else if turnID == nil {
-            turnID = try latest(rpc, id: id, full: false)["id"] as? String
+            do { turnID = try latest(rpc, id: id, full: false)["id"] as? String }
+            catch TurnError.inactive { return nil }
         }
         guard let turnID else { return nil }
         let attention: AgentEventKind? = flags.contains("waitingOnApproval") ? .approvalRequested :
@@ -200,22 +262,29 @@ enum CodexLocalSessions {
 /// scanner or the UI. Only changes are published back to the app.
 final class CodexLocalMonitor {
     private let queue: DispatchQueue
+    private let readClient: () throws -> CodexLocalRPC
     private let publish: ([String: CodexLocalSession], Bool) -> Void
     private var lastHints: [String: CodexLocalHint] = [:]
     private var sessions: [String: CodexLocalSession] = [:]
     private var sent = Set<String>()
     private var nextPoll = Date.distantPast
     private var busy = false
+    private var queuedHints: [CodexLocalHint]?
     private var initial = true
 
-    init(queue: DispatchQueue, publish: @escaping ([String: CodexLocalSession], Bool) -> Void) {
+    init(queue: DispatchQueue, readClient: @escaping () throws -> CodexLocalRPC = { try CodexLocalClient() },
+         publish: @escaping ([String: CodexLocalSession], Bool) -> Void) {
         self.queue = queue
+        self.readClient = readClient
         self.publish = publish
     }
 
     func poll(_ candidates: [CodexLocalHint]) {
-        guard !busy else { return }
         let hints = Dictionary(candidates.map { ($0.sessionID, $0) }, uniquingKeysWith: { first, _ in first })
+        guard !busy else {
+            queuedHints = hints == lastHints ? nil : candidates
+            return
+        }
         guard hints != lastHints || Date() >= nextPoll else { return }
         guard !hints.isEmpty else {
             initial = false
@@ -226,27 +295,40 @@ final class CodexLocalMonitor {
         busy = true
         let previous = sessions, oldHints = lastHints
         lastHints = hints
-        DispatchQueue.global(qos: .utility).async { [weak self, queue] in
+        DispatchQueue.global(qos: .utility).async { [weak self, queue, readClient] in
             var snapshots: [String: CodexLocalSession] = [:]
-            if let rpc = try? CodexLocalClient(),
+            func fallback(_ hint: CodexLocalHint) -> CodexLocalSession? {
+                let id = hint.sessionID
+                // A connection failure is not evidence for reopening a
+                // question already absent from a successful runtime read.
+                guard oldHints[id] != hint || previous[id]?.attention != nil else { return nil }
+                return CodexLocalSessions.observedQuestion(hint, previous: previous[id])
+            }
+            if let rpc = try? readClient(),
                let loaded = try? rpc.call("thread/loaded/list", ["limit": 256])["data"] as? [String] {
                 for id in loaded {
                     guard let hint = hints[id] else { continue }
                     do {
-                        snapshots[id] = try CodexLocalSessions.read(rpc, hint: hint, previous: previous[id],
-                            reuseQuestions: oldHints[id] == hint)
+                        snapshots[id] = try CodexLocalSessions.read(rpc, hint: hint, previous: previous[id])
                     } catch {
-                        snapshots[id] = CodexLocalSessions.observedQuestion(hint, previous: previous[id])
+                        snapshots[id] = fallback(hint)
                     }
                 }
             } else {
                 for (id, hint) in hints {
-                    snapshots[id] = CodexLocalSessions.observedQuestion(hint, previous: previous[id])
+                    snapshots[id] = fallback(hint)
                 }
             }
             queue.async { [weak self, snapshots] in
                 guard let self else { return }
                 self.busy = false
+                if let latest = self.queuedHints {
+                    self.queuedHints = nil
+                    self.lastHints = oldHints
+                    self.nextPoll = .distantPast
+                    self.poll(latest)
+                    return
+                }
                 self.nextPoll = Date().addingTimeInterval(snapshots.isEmpty ? 20 : 5)
                 if snapshots != self.sessions {
                     self.sessions = snapshots

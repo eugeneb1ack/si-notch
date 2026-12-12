@@ -4,6 +4,52 @@ import SINotchCore
 @testable import SINotch
 
 final class CodexSessionObserverTests: XCTestCase {
+    func testDuplicateReceiptBeforeToolOutputDoesNotReopenQuestion() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try append(metadata(), to: file)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID]), to: file)
+        try append(record("response_item", ["type": "function_call", "name": "request_user_input_async", "call_id": "old"]), to: file)
+        var scanner = CodexRolloutScanner(sessionsRoot: root, includeContent: true)
+        _ = scanner.poll()
+        let reply = #"<send_user_message_question_reply>[{"questionItemId":"[\"request_user_input_async\",\"old\",0]","question":"Q","answer":"private"}]</send_user_message_question_reply>"#
+        try append(record("response_item", ["type": "message", "role": "user",
+            "content": [["type": "input_text", "text": reply]]]), to: file)
+        try append(record("event_msg", ["type": "user_message", "message": reply]), to: file)
+        XCTAssertTrue(scanner.poll().isEmpty)
+        try append(record("response_item", ["type": "function_call_output", "call_id": "old", "output": #"{"accepted":true}"#]), to: file)
+        _ = scanner.poll()
+        XCTAssertTrue(try XCTUnwrap(scanner.localHints().first).questions.isEmpty)
+
+        try append(record("response_item", ["type": "function_call", "name": "request_user_input_async", "call_id": "new"]), to: file)
+        try append(record("response_item", ["type": "function_call_output", "call_id": "new", "output": #"{"accepted":true}"#]), to: file)
+        try append(record("event_msg", ["type": "user_message", "message": reply]), to: file)
+        try append(record("response_item", ["type": "message", "role": "assistant", "phase": "commentary",
+            "content": [["type": "output_text", "text": "Checking"]]]), to: file)
+        _ = scanner.poll()
+        XCTAssertEqual(try XCTUnwrap(scanner.localHints().first).questions.keys.sorted(), ["new"])
+    }
+
+    func testEventOnlyReceiptsRetireOnlyAnsweredQuestionIndices() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try append(metadata(), to: file)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID]), to: file)
+        try append(record("response_item", ["type": "function_call", "name": "request_user_input_async", "call_id": "pair",
+            "arguments": #"{"questions":[{"question":"First"},{"question":"Second"}]}"#]), to: file)
+        try append(record("response_item", ["type": "function_call_output", "call_id": "pair", "output": #"{"accepted":true}"#]), to: file)
+        var scanner = CodexRolloutScanner(sessionsRoot: root, includeContent: true)
+        _ = scanner.poll()
+        for index in [0, 0, 1] {
+            let reply = #"<send_user_message_question_reply>[{"questionItemId":"[\"request_user_input_async\",\"pair\",\#(index)]","question":"Q","answer":"private"}]</send_user_message_question_reply>"#
+            try append(record("event_msg", ["type": "user_message", "message": reply]), to: file)
+            XCTAssertTrue(scanner.poll().isEmpty)
+            let hint = try XCTUnwrap(scanner.localHints().first)
+            XCTAssertEqual(hint.questions.keys.sorted(), index == 0 ? ["pair"] : [])
+            XCTAssertEqual(hint.partialAnswers, index == 0 ? [#"["request_user_input_async","pair",0]"#] : [])
+        }
+    }
+
     func testAcceptedAsyncCallPersistsThroughToolsUntilItsOwnReply() throws {
         let (root, file) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

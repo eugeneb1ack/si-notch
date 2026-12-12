@@ -121,7 +121,8 @@ struct CodexRolloutScanner {
         files.values.compactMap { state in
             guard !state.ended, state.isInternalSession != true else { return nil }
             return CodexLocalHint(sessionID: state.sessionID, turnID: state.activeTurnID,
-                questions: state.questions.accepted.filter { now.timeIntervalSince($0.value) >= -1 })
+                questions: state.questions.accepted.filter { now.timeIntervalSince($0.value) >= -1 },
+                partialAnswers: state.questions.partialAnswers)
         }
     }
 
@@ -278,14 +279,7 @@ struct CodexRolloutScanner {
             return
         }
         guard let stamp = recordDate(record) else { return }
-        if includeContent, kind == "response_item" {
-            state.questions.observe(payload, at: stamp)
-            if payload["type"] as? String == "message", payload["role"] as? String == "user",
-               let blocks = payload["content"] as? [[String: Any]],
-               blocks.contains(where: { CodexDesktopState.replyQuestionIDs($0["text"] as? String ?? "") != nil }) {
-                return // A structured reply is control data, never a new title or a history item.
-            }
-        }
+        if includeContent, kind == "response_item", state.questions.observe(payload, at: stamp) { return }
         if includeContent, kind == "response_item", payload["type"] as? String == "message" {
             let role = payload["role"] as? String
             if role == "user", let prompt = SessionSnippet.message(payload["content"]) { state.prompt = prompt; state.message = nil }
@@ -302,7 +296,10 @@ struct CodexRolloutScanner {
         if kind == "event_msg" {
             switch payload["type"] as? String {
             case "user_message" where includeContent:
-                if let text = payload["message"] as? String, CodexDesktopState.replyQuestionIDs(text) != nil { return }
+                if let text = payload["message"] as? String, let answers = CodexDesktopState.replyQuestionIDs(text) {
+                    state.questions.resolve(answers)
+                    return
+                }
                 if let prompt = SessionSnippet.text(payload["message"]) { state.prompt = prompt; state.message = nil }
                 if state.visible && !bootstrap,
                    let item = HistoryContent.message(id: "user-\(state.offset)", role: .user, content: payload["message"]) {

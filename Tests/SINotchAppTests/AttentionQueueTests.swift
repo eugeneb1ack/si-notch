@@ -58,6 +58,57 @@ final class AttentionQueueTests: XCTestCase {
     }
 
     @MainActor
+    func testLostLocalQuestionDoesNotSurviveReconnectOrAnotherTool() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.activeFilter = "В работе"
+        model.receiveLocalSessions(snapshot([question("old")]), bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 1)
+        model.receiveLocalSessions([:], bootstrap: false)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        model.receive(try JSONEncoder().encode(AgentEvent(sessionID: id, provider: "codex", kind: .toolStarted,
+            turnID: turn))) { _ in }
+        XCTAssertNil(model.attentionIdentity(id))
+        XCTAssertEqual(model.attentionCount, 0)
+        XCTAssertEqual(model.workingCount, 1)
+        XCTAssertEqual(model.activeFilter, "В работе")
+        model.receiveLocalSessions(snapshot([question("new")]), bootstrap: false)
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["new"])
+    }
+
+    @MainActor
+    func testLossOfLocalQuestionLeavesLiveApprovalAlone() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        model.receiveLocalSessions(snapshot([question("old")]), bootstrap: true)
+        var replies = 0
+        let approval: [String: Any] = ["session_id": id, "turn_id": turn, "provider": "codex",
+            "event": "approval.request", "request_id": "permission", "await_response": true, "response_timeout": 60]
+        model.receive(try JSONSerialization.data(withJSONObject: approval)) { _ in replies += 1 }
+        model.receiveLocalSessions([:], bootstrap: false)
+        XCTAssertEqual(model.attentionIdentity(id), "reply:permission")
+        XCTAssertEqual(model.store.sessions[id]?.status, .approval)
+        XCTAssertEqual(model.attentionCount, 1)
+        XCTAssertEqual(replies, 0)
+    }
+
+    @MainActor
+    func testVerifiedReplyRetiresOnlyThatRequestEvenWhenSnapshotLags() {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        let first = question("first"), second = question("second"), third = question("third")
+        model.receiveLocalSessions(snapshot([first, second]), bootstrap: true)
+        model.codexResponder = { _, _, _, complete in complete(true) }
+        model.respondToInteraction(first.presentation, answers: ["q": "A"])
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["second"])
+        model.receiveLocalSessions(snapshot([first, second, third]), bootstrap: false)
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["second", "third"])
+        model.codexResponder = { _, _, _, complete in complete(false) }
+        model.respondToInteraction(second.presentation, answers: ["q": "B"])
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), ["second", "third"])
+    }
+
+    @MainActor
     func testToolTurnDoesNotHideThreadSettingsOrInheritAnotherTurnsQuestion() throws {
         let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
         defer { model.shutdown() }

@@ -1,4 +1,5 @@
 import Foundation
+import SINotchCore
 import XCTest
 @testable import SINotch
 
@@ -46,6 +47,56 @@ final class CodexInteractionTests: XCTestCase {
             "patches": [["op": "replace", "path": ["turns", 0, "items", 1, "status"], "value": "accepted"]]]))
         XCTAssertTrue(state.requests(sessionID: session).isEmpty)
         XCTAssertFalse(String(decoding: try JSONSerialization.data(withJSONObject: state.root), as: UTF8.self).contains("First\"}]}"))
+    }
+    func testMultiBlockAnswersClearBothAttentionAndControls() throws {
+        var state = CodexInteractionState()
+        var desktop = CodexDesktopState()
+        state.apply(snapshot([question()]))
+        let request = try XCTUnwrap(state.requests(sessionID: session).first)
+        let response = try XCTUnwrap(request.response(action: nil, answers: [request.questions[0].id: "First"]))
+        let input = try XCTUnwrap(response.params["input"] as? [[String: Any]])
+        let blocks: [[String: Any]] = [["type": "text", "text": "Extra context"]] + input
+        let replies: [[String: Any]] = [
+            ["type": "steeringUserMessage", "status": "pending", "input": blocks],
+            ["type": "steeringUserMessage", "status": "accepted", "input": blocks],
+            ["type": "userMessage", "content": blocks]
+        ]
+        for (index, reply) in replies.enumerated() {
+            let change = snapshot([question(), reply], revision: index + 2)
+            XCTAssertTrue(state.apply(change))
+            XCTAssertTrue(desktop.apply(change))
+            let pending = reply["status"] as? String == "pending"
+            XCTAssertEqual(state.confirmsAsyncAnswer(request), !pending)
+            XCTAssertEqual(state.requests(sessionID: session).isEmpty, !pending)
+            let event = try XCTUnwrap(desktop.event(sessionID: session))
+            XCTAssertEqual(event.kind, pending ? .waiting : .working)
+            XCTAssertEqual(event.attentionRequestID != nil, pending)
+        }
+    }
+
+    func testDelayedSnapshotDoesNotRestoreQuestionForSameStreamOwner() {
+        var feed = CodexDesktopFeed()
+        let waiting = snapshot([question()])
+        let working = snapshot(revision: 2)
+        let now = Date(timeIntervalSince1970: 1000)
+        XCTAssertEqual(feed.consume(id: session, host: "local", owner: owner, change: waiting, now: now).event?.kind, .waiting)
+        XCTAssertEqual(feed.consume(id: session, host: "local", owner: owner, change: working, now: now).event?.kind, .working)
+        let delayed = feed.consume(id: session, host: "local", owner: owner, change: waiting, now: now.addingTimeInterval(10))
+        XCTAssertNil(delayed.event)
+        XCTAssertFalse(delayed.accepted)
+        XCTAssertFalse(delayed.needsSnapshot)
+        XCTAssertFalse(feed.isFresh(session, now: now.addingTimeInterval(16)))
+        // A response requires a fresh snapshot even when its revision has not changed.
+        XCTAssertTrue(feed.consume(id: session, host: "local", owner: owner, change: working, now: now.addingTimeInterval(17)).accepted)
+        let other = UUID().uuidString
+        let delta: [String: Any] = ["type": "patches", "baseRevision": 2, "revision": 3, "patches": []]
+        let switched = feed.consume(id: session, host: "local", owner: other, change: delta, now: now.addingTimeInterval(18))
+        XCTAssertTrue(switched.needsSnapshot)
+        XCTAssertFalse(switched.accepted)
+        XCTAssertEqual(feed.consume(id: session, host: "local", owner: other, change: waiting, now: now.addingTimeInterval(18)).event?.kind, .waiting)
+        _ = feed.consume(id: session, host: "local", owner: other, change: working, now: now.addingTimeInterval(19))
+        feed.remove(session)
+        XCTAssertEqual(feed.consume(id: session, host: "local", owner: other, change: waiting, now: now.addingTimeInterval(20)).event?.kind, .waiting)
     }
     func testAsyncQuestionCardClearsWhenAgentContinuesAfterUserReply() throws {
         var state = CodexInteractionState()
