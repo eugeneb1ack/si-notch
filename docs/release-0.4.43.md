@@ -1,0 +1,4 @@
+- Review pending requests in Attention, approve or decline actions, and edit replies before sending.
+- Hear new questions and session starts without repeated alerts for the same request.
+- Distinguish models and selected reasoning levels by color in the redesigned session list.
+- Browse follow-up requests in Sessions and History, and open the notch from the menu bar in full screen.

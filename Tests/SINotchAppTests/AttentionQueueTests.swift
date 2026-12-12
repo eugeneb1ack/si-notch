@@ -58,6 +58,29 @@ final class AttentionQueueTests: XCTestCase {
     }
 
     @MainActor
+    func testReopeningPrioritizesActionableRequestOverExpiredSelectionWithoutStealingDraft() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        var expired = question("old")
+        expired.expiresAt = 0
+        model.receiveLocalSessions(snapshot([expired]), bootstrap: true)
+        model.activeFilter = "Внимание"
+        model.setExpanded(true)
+        model.selectAttention(try XCTUnwrap(model.attentionItems.first?.id))
+        model.setExpanded(false)
+        let fresh = question("new")
+        model.receiveLocalSessions(snapshot([expired, fresh]), bootstrap: false)
+        XCTAssertTrue(model.expanded)
+        XCTAssertEqual(model.selectedAttention?.requestID, fresh.id)
+        model.rememberDraft(["q": "Still editing"], for: fresh.presentation)
+        var urgent = question("urgent")
+        urgent.expiresAt -= 30
+        model.receiveLocalSessions(snapshot([expired, fresh, urgent]), bootstrap: false)
+        XCTAssertEqual(model.selectedAttention?.requestID, fresh.id)
+        XCTAssertEqual(model.interactionDrafts[fresh.id]?["q"], "Still editing")
+    }
+
+    @MainActor
     func testQueueKeepsSelectionAndOnlyLiveNonsecretDrafts() throws {
         let defaults = UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!
         let model = AppModel(defaults: defaults)

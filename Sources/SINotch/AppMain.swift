@@ -1068,6 +1068,14 @@ final class AppModel: ObservableObject {
         if value && !expanded && (!pending.isEmpty || !codexInteractions.isEmpty) {
             showAgents = false
             openAttentionIfIdle()
+            // Preserve an active draft. A stale selection must never cover
+            // the actionable question that just reopened the panel.
+            if showingAttention {
+                let items = attentionItems
+                if !items.contains(where: { $0.id == selectedAttention && $0.request != nil }) {
+                    selectedAttention = items.first?.id
+                }
+            }
         }
         guard expanded != value else { presentationPolicy?.expansionChanged(value, origin: origin); return }
         if !value {
