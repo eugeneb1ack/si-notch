@@ -13,7 +13,7 @@ final class CompanionRasterTests: XCTestCase {
         func pixel(_ x: Int, _ y: Int) -> [UInt8] {
             Array(data[((y * 3 + x) * 4)..<((y * 3 + x + 1) * 4)])
         }
-        XCTAssertEqual(pixel(0, 0), [133, 233, 165, 255])
+        XCTAssertEqual(pixel(0, 0), [147, 222, 184, 255])
         XCTAssertEqual(pixel(1, 0), [9, 15, 14, 255])
         XCTAssertEqual(pixel(2, 0), [0, 0, 0, 0])
         XCTAssertEqual(pixel(1, 1), [250, 250, 240, 255])

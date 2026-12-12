@@ -1,0 +1,2 @@
+- Refine session colors and give active Ultra sessions a softer moving highlight.
+- Use consistent macOS controls for navigation, replies and approvals.

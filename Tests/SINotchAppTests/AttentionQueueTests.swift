@@ -288,4 +288,18 @@ final class AttentionQueueTests: XCTestCase {
         XCTAssertEqual(SessionTint.model("GPT-6.3-ASTRA"), SessionTint.model(names[0]))
         XCTAssertEqual(SessionTint.effort("X-High"), SessionTint.effort("xhigh"))
     }
+
+    func testSmallEffortLabelsKeepContrastOnRaisedCards() {
+        func luminance(_ channels: [Double]) -> Double {
+            let linear = channels.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
+        }
+        for level in ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] {
+            let rgb = SessionTint.effort(level)
+            let text = [16, 8, 0].map { Double((rgb >> $0) & 255) / 255 }
+            // Conservatively bound the background above the brightest card and 10% tint.
+            let background = text.map { 0.90 * 0.16 + 0.10 * $0 }
+            XCTAssertGreaterThanOrEqual((luminance(text) + 0.05) / (luminance(background) + 0.05), 4.5, level)
+        }
+    }
 }

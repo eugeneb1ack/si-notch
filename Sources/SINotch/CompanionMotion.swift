@@ -11,12 +11,16 @@ struct CompanionPose: Equatable {
     static func target(_ status: AgentStatus) -> CompanionPose {
         switch status {
         case .idle: return CompanionPose()
-        case .working: return CompanionPose(red: 0.40, green: 0.89, blue: 0.56)
-        case .waiting, .approval: return CompanionPose(red: 1, green: 0.74, blue: 0.36)
-        case .completed: return CompanionPose(red: 0.48, green: 0.79, blue: 1)
+        case .working: return pose(NotchPalette.running)
+        case .waiting, .approval: return pose(NotchPalette.request)
+        case .completed: return pose(NotchPalette.finished)
         case .failed: return CompanionPose(red: 1, green: 0.47, blue: 0.43)
         case .ended: return CompanionPose(opacity: 0.62)
         }
+    }
+
+    private static func pose(_ tone: NotchPalette.Tone) -> Self {
+        Self(red: tone.red, green: tone.green, blue: tone.blue)
     }
 
     func interpolated(to target: CompanionPose, progress: Double) -> CompanionPose {

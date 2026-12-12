@@ -12,6 +12,15 @@ final class CompanionMotionTests: XCTestCase {
         XCTAssertNotEqual(working.red, CompanionPose.target(.waiting).red)
     }
 
+    func testCompanionMatchesStatusPaletteForWorkAndAttention() {
+        for (status, tone) in [(AgentStatus.working, NotchPalette.running), (.waiting, NotchPalette.request),
+                               (.approval, NotchPalette.request), (.completed, NotchPalette.finished)] {
+            let pose = CompanionPose.target(status)
+            XCTAssertEqual(pose, CompanionPose(red: tone.red, green: tone.green, blue: tone.blue))
+        }
+        XCTAssertGreaterThan(NotchPalette.request.blue, NotchPalette.request.red)
+    }
+
     func testFastRetargetingPreservesDisplayedPose() {
         var motion = CompanionPoseTransition(status: .idle, at: 0)
         motion.retarget(to: .working, at: 1)

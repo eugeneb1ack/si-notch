@@ -14,7 +14,7 @@ extension AgentStatus {
         switch self { case .idle: return L10n.tr("На связи"); case .working: return L10n.tr("В работе"); case .waiting: return L10n.tr("Ждёт ответа"); case .approval: return L10n.tr("Нужно разрешение"); case .completed: return L10n.tr("Готово"); case .failed: return L10n.tr("Ошибка"); case .ended: return L10n.tr("Завершена") }
     }
     var tint: Color {
-        switch self { case .working: return NotchPalette.work; case .approval, .waiting: return NotchPalette.attention; case .failed: return Color(red: 1, green: 0.47, blue: 0.43); case .completed: return Color(red: 0.69, green: 0.73, blue: 0.8); default: return .gray }
+        switch self { case .working: return NotchPalette.work; case .approval, .waiting: return NotchPalette.attention; case .failed: return Color(red: 1, green: 0.47, blue: 0.43); case .completed: return NotchPalette.finished.color; default: return .gray }
     }
     var symbol: String {
         switch self { case .idle: return "circle.dotted"; case .working: return "waveform"; case .waiting: return "bubble.left"; case .approval: return "hand.raised"; case .completed: return "checkmark"; case .failed: return "exclamationmark.triangle"; case .ended: return "stop" }
@@ -156,10 +156,13 @@ struct IslandView: View {
                     }.foregroundStyle(NotchDesign.secondary)
                 }
                 Spacer(minLength: 0)
-                Button { model.openUsage?(nil) } label: { Image(systemName: "chart.bar").font(.system(size: 12)) }
-                    .buttonStyle(IslandGlassButtonStyle()).controlSize(.small).help(L10n.tr("settings.usage")).accessibilityLabel(L10n.tr("settings.usage"))
-                Button { model.openSettings?() } label: { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(IslandGlassButtonStyle()).controlSize(.small).help(L10n.tr("Настройки")).accessibilityLabel(L10n.tr("Настройки"))
-                Button { model.setExpanded(false) } label: { Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold)) }.buttonStyle(IslandGlassButtonStyle()).controlSize(.small).padding(.leading, 4).help(L10n.tr("Свернуть")).accessibilityLabel(L10n.tr("Свернуть панель"))
+                HStack(spacing: 1) {
+                    toolbarButton("chart.bar", label: L10n.tr("settings.usage")) { model.openUsage?(nil) }
+                    toolbarButton("gearshape", label: L10n.tr("Настройки")) { model.openSettings?() }
+                    toolbarButton("chevron.up", label: L10n.tr("Свернуть панель")) { model.setExpanded(false) }
+                }
+                .padding(.horizontal, 3).padding(.vertical, 1)
+                .background { NotchControlSurface() }
             }
             .frame(height: model.headerHeight).padding(.horizontal, 20)
             // Navigation stays at the top while either tab adapts its height.
@@ -171,7 +174,16 @@ struct IslandView: View {
                 if model.tab == .crons { CronView(catalog: model.cronCatalog, connections: model.remoteConnections, visible: model.expanded) }
                 else if model.showAgents { agentsList } else {
                     if !model.showingHistory && !model.showingAttention && (model.sessions.count > 3 || !model.search.isEmpty) {
-                        TextField(L10n.tr("Поиск сессий"), text: $model.search).textFieldStyle(.plain).font(.system(size: 12)).padding(10).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal, 20).padding(.bottom, 10)
+                        HStack(spacing: 7) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(NotchDesign.muted)
+                            TextField(L10n.tr("Поиск сессий"), text: $model.search,
+                                prompt: Text(L10n.tr("Поиск сессий")).foregroundColor(NotchDesign.muted))
+                                .textFieldStyle(.plain)
+                        }
+                        .font(.system(size: 12)).padding(.horizontal, 12).frame(height: 34)
+                        .background(NotchDesign.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(NotchDesign.divider, lineWidth: 0.5).allowsHitTesting(false))
+                        .padding(.horizontal, 16).padding(.vertical, 5)
                     }
                     filters
                     if model.showingHistory { HistoryView(history: model.history, usage: model.usage, presentationVisible: model.expanded, openUsage: { model.openUsage?($0) }) }
@@ -206,6 +218,15 @@ struct IslandView: View {
             }.frame(maxHeight: .infinity, alignment: .top)
         }
     }
+    private func toolbarButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .medium))
+                .frame(width: 28, height: 22)
+        }
+        .buttonStyle(NotchSegmentStyle(selected: false))
+        .help(label).accessibilityLabel(label)
+    }
+
     private var filters: some View {
         let narrow = model.expandedPanelWidth < 480
         return HStack(spacing: narrow ? 2 : 5) {
@@ -213,7 +234,7 @@ struct IslandView: View {
                 let selected = model.activeFilter == filter
                 let attention = filter == "Внимание"
                 let count = attention ? model.attentionCount : filter == "В работе" ? model.workingCount : 0
-                let color = attention ? NotchDesign.attention : NotchDesign.work
+                let color = attention ? NotchDesign.attention : NotchDesign.secondary
                 Button { model.activeFilter = filter } label: {
                     HStack(spacing: 4) {
                         Text(L10n.tr(filter)).lineLimit(1).minimumScaleFactor(0.85)
@@ -226,10 +247,8 @@ struct IslandView: View {
                     }
                     .font(.system(size: narrow ? 10 : 11, weight: selected ? .semibold : .medium))
                     .padding(.horizontal, narrow ? 6 : 10).frame(height: 27)
-                    .foregroundStyle(selected ? .white : NotchDesign.secondary)
-                    .background(selected ? NotchDesign.selected : .clear, in: RoundedRectangle(cornerRadius: 7))
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }.buttonStyle(NotchSegmentStyle(selected: selected))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 0)
         }.padding(.horizontal, narrow ? 12 : 16).padding(.bottom, 8)
@@ -242,7 +261,7 @@ struct IslandView: View {
                 navigationTab(title: L10n.tr("agents.sessions"), symbol: "list.bullet", tab: .sessions)
                 navigationTab(title: L10n.tr("crons.title"), symbol: "clock", tab: .crons)
                 navigationTab(title: L10n.tr("agents.title"), symbol: "terminal", tab: .agents)
-            }.padding(3).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+            }.padding(3).background(NotchDesign.card, in: Capsule())
                 .padding(.horizontal, 16).frame(height: 39)
         }
     }
@@ -255,14 +274,12 @@ struct IslandView: View {
                 Text(title)
                 if tab == .agents && model.expandedPanelWidth >= 470 {
                     Text(L10n.tr("agents.onlineCount", model.agents.filter { $0.state == .online }.count))
-                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(NotchDesign.muted)
+                        .font(.system(size: 10)).monospacedDigit().foregroundStyle(NotchDesign.muted)
                         .help(L10n.tr("agents.presenceHelp"))
                 }
             }.font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).frame(height: 27)
-                .foregroundStyle(model.tab == tab ? .white : NotchDesign.secondary)
-                .background(model.tab == tab ? NotchDesign.selected : .clear, in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(model.tab == tab ? .isSelected : [])
+        }.buttonStyle(NotchSegmentStyle(selected: model.tab == tab, navigation: true))
+            .accessibilityAddTraits(model.tab == tab ? .isSelected : [])
     }
     var agentsList: some View {
         VStack(spacing: 0) {
@@ -416,7 +433,9 @@ struct SessionCard: View {
                     if session.status == .working { PixelTerminalIndicator(color: session.status.tint).transition(.opacity) }
                     else { Image(systemName: session.status.symbol).font(.system(size: 10, weight: .medium)).transition(.opacity) }
                 }.frame(width: 14, height: 15).animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
-                Text(session.status.label).font(.system(size: 10, weight: .medium)).contentTransition(.opacity)
+                Text(session.status.label).font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(session.status == .working ? NotchDesign.secondary : session.status.tint)
+                    .contentTransition(.opacity)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
                 if info.isMemoryService {
                     Label(L10n.tr("session.serviceMemory"), systemImage: "brain")
@@ -556,12 +575,12 @@ struct SessionCard: View {
             }
         }
         .padding(13)
-        .background(RoundedRectangle(cornerRadius: 11).fill(selected ? NotchDesign.surface : .white.opacity(0.042)))
+        .background(selected ? NotchDesign.surface : NotchDesign.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             if needsAgentResponse || model.pending[session.id] != nil {
-                RoundedRectangle(cornerRadius: 11).strokeBorder(NotchDesign.attention.opacity(0.32), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NotchDesign.attention.opacity(0.32), lineWidth: 0.75)
             } else if selected {
-                RoundedRectangle(cornerRadius: 11).strokeBorder(NotchDesign.divider, lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NotchDesign.divider, lineWidth: 0.75)
             }
         }
     }
