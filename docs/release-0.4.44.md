@@ -1,0 +1,2 @@
+- Keep the selected model and reasoning level visible during long sessions and after reopening the app.
+- Match the Working and Attention colors in Agents and Sessions.
