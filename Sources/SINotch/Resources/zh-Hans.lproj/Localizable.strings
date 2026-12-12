@@ -792,3 +792,10 @@
 "request.moreMessages" = "完整记录中还有更多消息";
 "request.currentPending" = "当前请求 · 未在历史记录中";
 "request.recordsCount" = "记录 · %d";
+"attention.empty" = "没有待处理的请求或错误";
+"attention.previous" = "上一个请求";
+"attention.next" = "下一个请求";
+"attention.review" = "查看请求";
+"attention.remaining" = "在灵动岛中回复的剩余时间";
+"attention.more" = "更多选项";
+"session.effortDifference" = "会话设置为 %@。当前轮次以 %@ 开始。";

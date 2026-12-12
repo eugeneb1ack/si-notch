@@ -312,7 +312,7 @@ struct CodexDesktopFeed {
         entries[id] = Entry(state: state, host: host, updatedAt: now,
                             emittedAt: emit ? now : previous!.emittedAt, fingerprint: fingerprint)
         var restoring = previous == nil
-        if restoring, event.kind == .working, event.turnID != nil,
+        if restoring, [.working, .waiting, .approvalRequested].contains(event.kind), event.turnID != nil,
            let millis = state.latestTurn["turnStartedAtMs"] as? Double {
             let start = Date(timeIntervalSince1970: millis / 1000)
             restoring = !CodexSessionObservation.isLiveStart(start, observedSince: observationBeganAt, now: now)

@@ -258,6 +258,8 @@ enum QAExporter {
                     try await exportSessionRequests()
                 } else if CommandLine.arguments.contains("--qa-service-only") {
                     try await exportMemoryServices()
+                } else if CommandLine.arguments.contains("--qa-attention-only") {
+                    try await exportAttention()
                 } else if CommandLine.arguments.contains("--qa-interaction-only") {
                     try await verifyInteractions()
                 } else if CommandLine.arguments.contains("--qa-display-only") {
@@ -362,8 +364,8 @@ enum QAExporter {
             }
             try server.start()
             defer { server.stop(); try? files.removeItem(at: socketRoot) }
-            func send(_ kind: AgentEventKind, id: String, session: String = "qa-one", turn: String = "t1") async throws {
-                let data = try JSONEncoder().encode(AgentEvent(sessionID: session, provider: "custom", kind: kind, id: id, turnID: turn))
+            func send(_ kind: AgentEventKind, id: String, session: String = "qa-one", turn: String = "t1", question: String? = nil) async throws {
+                let data = try JSONEncoder().encode(AgentEvent(sessionID: session, provider: "custom", kind: kind, id: id, turnID: turn, attentionRequestID: question))
                 let response = try await Task.detached { try IPCClient(socketPath: socket).send(data, awaitReply: true) }.value
                 guard let response, (try? JSONSerialization.jsonObject(with: response) as? [String: Any])?["ok"] as? Bool == true else {
                     throw ExportError.fixtureNotApplied("sound IPC")
@@ -384,6 +386,69 @@ enum QAExporter {
             for i in 0..<8 { try await send(.working, id: "start", session: "qa-parallel-\(i)") }
             check("audio-ipc-parallel-sessions", outputs == 10,
                   "All eight distinct sessions reach the audio sink; no global sound cooldown is applied.")
+            try await send(.waiting, id: "ask-one", session: "qa-questions", question: "first")
+            try await send(.waiting, id: "echo-one", session: "qa-questions", question: "first")
+            try await send(.waiting, id: "ask-two", session: "qa-questions", question: "second")
+            check("audio-ipc-distinct-questions", outputs == 12, "Two questions in one turn produced two cues, including a silent echo.")
+        }
+
+        func exportAttention() async throws {
+            let model = delegate.model
+            overrides["quiet"] = false
+            overrides["panelWidth"] = 680.0
+            overrides["appLanguage"] = "ru"
+            overrides["codexAutoDetect"] = true
+            applyOverrides()
+            let titles = ["Сборка приложения", "Миграция данных", "Вёрстка сайта", "Снимки экрана", "Каталог музыки",
+                          "Проверка переводов", "Тесты интерфейса", "Обновление пакетов", "Архив отчётов", "Поиск по истории"]
+            let agents = ["codex", "claude", "pi", "hermes"]
+            let models = ["gpt-6.3-astra", "claude-sonnet", "gpt-6.2-astra", "gemini-pro"]
+            let efforts = ["max", "high", "xhigh", "medium"]
+            for i in (0..<4).reversed() {
+                model.inject(["event": "agent.working", "session_id": "qa-work-\(i)", "title": titles[i + 5],
+                              "provider": agents[i], "model": models[i], "reasoning_effort": efforts[i]])
+            }
+            let session = "qa-b129c2e0"
+            model.inject(["event": "agent.working", "session_id": session, "provider": "codex", "title": titles[0],
+                          "model": models[0], "reasoning_effort": efforts[0]])
+            let choice = CodexInteraction(id: "choice", sessionID: session, turnID: "qa-turn",
+                method: "thread-follower-steer-turn", requestID: nil, detail: "",
+                questions: [.init(id: "channel", title: "Какую сборку подготовить для тестирования?",
+                    options: ["Бета с новой панелью", "Текущая стабильная версия"],
+                    optionDescriptions: ["Проверить очередь запросов и новые цвета", ""], secret: false)],
+                actions: [], cwd: "", expiresAt: ProcessInfo.processInfo.systemUptime + 70)
+            model.receiveCodexInteractions(session, requests: [choice])
+            model.rememberDraft(["channel": "Бета с новой панелью"], for: choice.presentation)
+            for i in 1..<10 {
+                let question = i.isMultiple(of: 2)
+                model.inject(["event": question ? "agent.waiting" : "approval.request",
+                    "session_id": "qa-b129c2e\(i)", "provider": agents[i % 4], "title": titles[i],
+                    "model": models[i % 4], "reasoning_effort": efforts[i % 4], "question": question,
+                    "message": question ? "Что добавить в описание изменений?" : "swift test --filter HistoryStoreTests",
+                    "await_response": true, "request_id": "qa-reply-\(i)", "response_timeout": 75 + i])
+            }
+            model.activeFilter = "Внимание"
+            check("queue-ten", model.attentionCount == 10 && model.workingCount == 4, "Ten requests alongside four running sessions.")
+            try await settle(expanded: true)
+            try capturePanel(name: "attention-question", language: "ru")
+            model.moveSelection(1)
+            try await settle(expanded: true)
+            try capturePanel(name: "attention-approval", language: "ru")
+            overrides["panelWidth"] = 380.0
+            overrides["panelHeight"] = 360.0
+            applyOverrides()
+            try await settle(expanded: true)
+            try capturePanel(name: "attention-narrow", language: "ru")
+            model.moveSelection(-1)
+            try await settle(expanded: true)
+            try capturePanel(name: "attention-narrow-question", language: "ru")
+            overrides["panelWidth"] = 680.0
+            overrides["panelHeight"] = 560.0
+            applyOverrides()
+            model.activeFilter = "В работе"
+            for i in 0..<10 { model.dismiss("qa-b129c2e\(i)") }
+            try await settle(expanded: true)
+            try capturePanel(name: "session-colors", language: "ru")
         }
 
         func verifyInteractions() async throws {

@@ -792,3 +792,10 @@
 "request.moreMessages" = "More messages in the full record";
 "request.currentPending" = "Current request · not in History";
 "request.recordsCount" = "Records · %d";
+"attention.empty" = "No requests or errors";
+"attention.previous" = "Previous request";
+"attention.next" = "Next request";
+"attention.review" = "Review requests";
+"attention.remaining" = "Time left to reply in the island";
+"attention.more" = "More decisions";
+"session.effortDifference" = "The session is set to %@. The current turn started with %@.";

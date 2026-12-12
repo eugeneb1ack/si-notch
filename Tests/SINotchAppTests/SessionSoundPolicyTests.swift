@@ -70,6 +70,32 @@ final class SessionSoundPolicyTests: XCTestCase {
         XCTAssertNil(policy.consume(event(.waiting, turn: "t1"), status: .waiting))
     }
 
+    func testDesktopQuestionsHaveTheirOwnSoundIdentityInsideOneTurn() {
+        var policy = SessionSoundPolicy()
+        func question(_ id: String, restoring: Bool = false) -> EventSoundPlayer.Cue? {
+            var input = event(.waiting, turn: "same")
+            input.attentionRequestID = id
+            return policy.consume(input, status: .waiting, restoring: restoring)
+        }
+        XCTAssertNil(question("restored", restoring: true))
+        XCTAssertNil(question("restored"))
+        XCTAssertEqual(question("first"), .attention)
+        XCTAssertNil(question("first"))
+        XCTAssertEqual(question("second"), .attention)
+        XCTAssertNil(question("first"))
+    }
+
+    func testASeparateUnidentifiedWaitAfterWorkIsAudibleButSubmissionIsNot() {
+        var policy = SessionSoundPolicy()
+        XCTAssertEqual(policy.consume(event(.waiting), status: .waiting), .attention)
+        XCTAssertNil(policy.consume(event(.waiting), status: .waiting))
+        _ = policy.consume(event(.working), status: .working)
+        XCTAssertEqual(policy.consume(event(.waiting), status: .waiting), .attention)
+        var submitted = event(.waiting, session: "other")
+        submitted.id = "interaction-submitted:receipt"
+        XCTAssertNil(policy.consume(submitted, status: .waiting))
+    }
+
     func testAnonymousHarnessCanStartAnotherTurnWithoutRepeatingSessionStart() {
         var policy = SessionSoundPolicy()
         XCTAssertEqual(policy.consume(event(.sessionStarted, provider: "pi"), status: .idle), .sessionStart)

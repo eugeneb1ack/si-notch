@@ -1,0 +1,3 @@
+- Review approvals, choose options and edit replies in the Attention queue.
+- Hear new questions even when a task keeps running.
+- See the selected reasoning level and distinguish models and reasoning levels by color.

@@ -2,6 +2,14 @@
 
 # Feature status
 
+## 0.4.43 beta — Attention and session labels
+
+Attention lists individual requests, preserves nonsecret drafts while a request is open, and shows agent-only prompts without invented actions. A live reply channel and an unexpired matching request are required. The local reader can use a running desktop service to resolve the selected reasoning level and verify asynchronous questions from the current turn. A submitted answer requires an explicit user action and a fresh turn check.
+
+Automated checks cover ten concurrent requests, scoped replies, disabled or expired actions, duplicate sound suppression and selected versus per-turn reasoning levels. The selected level was read from active local sessions. Panel captures use fixtures. Reply delivery across all desktop versions and audibility on a particular output device remain unverified.
+
+## Earlier releases
+
 Available features and verification scope for 0.4.36 on Apple Silicon. Automated adapter tests use controlled inputs; they do not establish compatibility with every agent version or a complete model session.
 
 ## Changes in 0.4.36

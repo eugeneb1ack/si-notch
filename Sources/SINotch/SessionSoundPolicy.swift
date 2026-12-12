@@ -7,6 +7,7 @@ struct SessionSoundPolicy {
         var cues: Set<EventSoundPlayer.Cue> = []
         var requests: Set<String> = []
         var requestOrder: [String] = []
+        var announcedUnidentifiedWait = false
         var terminal = false
 
         mutating func rememberRequest(_ id: String) -> Bool {
@@ -35,6 +36,10 @@ struct SessionSoundPolicy {
         // repeated idle snapshot carries no evidence that the session was heard.
         if event.kind == .sessionStarted, status == .idle, event.turnID == nil,
            event.id?.hasPrefix("desktop-stream:") == true, event.provider == "codex" { return nil }
+        // A local receipt keeps the task visible until the agent continues.
+        // It is never a second question.
+        if event.id?.hasPrefix("interaction-submitted:") == true { return nil }
+        let requestID = event.attentionRequestID ?? event.approvalID
         let id = Self.canonical(event.sessionID)
         let key = event.provider.lowercased() + "\0" + id
         var session = sessions[key] ?? Session()
@@ -90,7 +95,7 @@ struct SessionSoundPolicy {
             case .failed: turn.cues.insert(.failure); turn.terminal = true
             case .approval, .waiting:
                 turn.cues.insert(.attention)
-                if let request = event.approvalID { _ = turn.rememberRequest(request) }
+                if let request = requestID { _ = turn.rememberRequest(request) }
             case .ended: turn.terminal = true
             default: break
             }
@@ -119,11 +124,18 @@ struct SessionSoundPolicy {
             return cue
         case .approvalRequested, .waiting:
             session.announced = true
-            if let request = event.approvalID {
+            if let request = requestID {
                 guard turn.rememberRequest(request) else { return nil }
                 // A state-only observer may have announced the same pending request.
-                if turn.cues.contains(.attention), turn.requests.count == 1 { return nil }
-            } else if turn.cues.contains(.attention) { return nil }
+                if turn.announcedUnidentifiedWait, session.lastStatus == .waiting || session.lastStatus == .approval {
+                    turn.announcedUnidentifiedWait = false
+                    return nil
+                }
+                turn.announcedUnidentifiedWait = false
+            } else {
+                if turn.cues.contains(.attention), session.lastStatus != .working { return nil }
+                turn.announcedUnidentifiedWait = true
+            }
             turn.cues.insert(.attention)
             return .attention
         case .sessionEnded:

@@ -21,6 +21,7 @@ struct CodexInteraction: Identifiable, Equatable {
     let actions: [Action]
     let cwd: String
     var expiresAt: TimeInterval = 0
+    var local = false
     var isApproval: Bool { questions.isEmpty }
 
     func response(action: String?, answers: [String: String]) -> (method: String, params: [String: Any])? {
@@ -174,7 +175,8 @@ struct CodexInteractionState {
             result.append(.init(id: Self.hash(fingerprint), sessionID: sessionID, turnID: turnID,
                 method: "thread-follower-steer-turn", requestID: nil, detail: "", questions: pending, actions: [], cwd: cwd))
         }
-        return Array(result.prefix(8))
+        var seen = Set<String>()
+        return Array(result.filter { seen.insert($0.id).inserted }.prefix(AgentInteraction.maximumPending))
     }
 
     private static func questions(_ value: Any?, messageID: String?) -> [CodexInteraction.Question]? {

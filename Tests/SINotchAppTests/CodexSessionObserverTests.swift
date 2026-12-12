@@ -4,6 +4,36 @@ import SINotchCore
 @testable import SINotch
 
 final class CodexSessionObserverTests: XCTestCase {
+    func testAcceptedAsyncCallPersistsThroughToolsUntilItsOwnReply() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try append(metadata(), to: file)
+        var scanner = CodexRolloutScanner(sessionsRoot: root, includeContent: true)
+        _ = scanner.poll()
+        scanner.bindLocalTurns([sessionID: .init(id: sessionID, turn: turnID, model: nil, effort: "max",
+            title: nil, path: nil, requests: [], attention: nil, attentionID: nil)])
+        for id in ["one", "two", "rejected"] {
+            try append(record("response_item", ["type": "function_call", "name": "request_user_input_async", "call_id": id]), to: file)
+            try append(record("response_item", ["type": "function_call_output", "call_id": id,
+                "output": id == "rejected" ? #"{"accepted":false}"# : #"{"accepted":true}"#]), to: file)
+        }
+        try append(record("response_item", ["type": "function_call", "name": "exec", "call_id": "other"]), to: file)
+        _ = scanner.poll()
+        let hint = try XCTUnwrap(scanner.localHints().first)
+        XCTAssertEqual(Set(hint.questions.keys), ["one", "two"])
+        let fallback = try XCTUnwrap(CodexLocalSessions.observedQuestion(hint, previous: nil))
+        XCTAssertEqual(fallback.attention, .waiting)
+        XCTAssertTrue(fallback.requests.isEmpty)
+        let reply = #"<send_user_message_question_reply>[{"questionItemId":"[\"request_user_input_async\",\"one\",0]","question":"Q","answer":"private"}]</send_user_message_question_reply>"#
+        try append(record("response_item", ["type": "message", "role": "user", "content": [["type": "input_text", "text": reply]]]), to: file)
+        try append(record("event_msg", ["type": "user_message", "message": reply]), to: file)
+        XCTAssertTrue(scanner.poll().isEmpty)
+        XCTAssertEqual(try XCTUnwrap(scanner.localHints().first).questions.keys.sorted(), ["two"])
+        try append(record("event_msg", ["type": "task_complete", "turn_id": turnID]), to: file)
+        XCTAssertEqual(scanner.poll().first?.event.kind, .completed)
+        XCTAssertTrue(scanner.localHints().isEmpty)
+    }
+
     func testBootstrapCancellationClosesHistoryWithoutReportingSuccess() throws {
         let (root, file) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

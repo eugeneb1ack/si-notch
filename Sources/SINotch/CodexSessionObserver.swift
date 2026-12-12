@@ -41,6 +41,8 @@ struct CodexRolloutScanner {
         var model: String?
         var effort: String?
         var tools: [String: String] = [:]
+        var questions = CodexQuestionHints()
+        var ended = false
     }
 
     private struct Candidate {
@@ -99,6 +101,28 @@ struct CodexRolloutScanner {
         files = files.filter { live.contains($0.key) }
         if observationBeganAt == nil { observationBeganAt = now }
         return observations
+    }
+
+    // Long turns can start before the bounded startup tail. Once the local
+    // runtime confirms a live turn, keep tracking its completion in the file.
+    mutating func bindLocalTurns(_ sessions: [String: CodexLocalSession], now: Date = Date()) {
+        for key in files.keys {
+            guard var state = files[key], !state.ended, state.activeTurnID == nil,
+                  state.isInternalSession != true, let current = sessions[state.sessionID] else { continue }
+            state.activeTurnID = current.turn
+            state.activeTurnStartedAt = now
+            state.activityAt = now
+            state.visible = true
+            files[key] = state
+        }
+    }
+
+    func localHints(now: Date = Date()) -> [CodexLocalHint] {
+        files.values.compactMap { state in
+            guard !state.ended, state.isInternalSession != true else { return nil }
+            return CodexLocalHint(sessionID: state.sessionID, turnID: state.activeTurnID,
+                questions: state.questions.accepted.filter { (-1..<300).contains(now.timeIntervalSince($0.value)) })
+        }
     }
 
     private mutating func candidates(now: Date, changedPaths: [URL]?) -> [Candidate] {
@@ -254,6 +278,14 @@ struct CodexRolloutScanner {
             return
         }
         guard let stamp = recordDate(record) else { return }
+        if includeContent, kind == "response_item" {
+            state.questions.observe(payload, at: stamp)
+            if payload["type"] as? String == "message", payload["role"] as? String == "user",
+               let blocks = payload["content"] as? [[String: Any]],
+               blocks.contains(where: { CodexDesktopState.replyQuestionIDs($0["text"] as? String ?? "") != nil }) {
+                return // A structured reply is control data, never a new title or a history item.
+            }
+        }
         if includeContent, kind == "response_item", payload["type"] as? String == "message" {
             let role = payload["role"] as? String
             if role == "user", let prompt = SessionSnippet.message(payload["content"]) { state.prompt = prompt; state.message = nil }
@@ -270,6 +302,7 @@ struct CodexRolloutScanner {
         if kind == "event_msg" {
             switch payload["type"] as? String {
             case "user_message" where includeContent:
+                if let text = payload["message"] as? String, CodexDesktopState.replyQuestionIDs(text) != nil { return }
                 if let prompt = SessionSnippet.text(payload["message"]) { state.prompt = prompt; state.message = nil }
                 if state.visible && !bootstrap,
                    let item = HistoryContent.message(id: "user-\(state.offset)", role: .user, content: payload["message"]) {
@@ -278,6 +311,8 @@ struct CodexRolloutScanner {
                 }
             case "task_started":
                 guard let turn = payload["turn_id"] as? String, UUID(uuidString: turn) != nil else { return }
+                state.ended = false
+                state.questions = CodexQuestionHints()
                 state.activeTurnID = turn
                 state.activeTurnStartedAt = stamp
                 state.activityAt = stamp
@@ -301,6 +336,8 @@ struct CodexRolloutScanner {
                 guard let turn = state.activeTurnID,
                       payload["turn_id"] as? String == turn else { return }
                 state.message = includeContent ? SessionSnippet.text(payload["last_agent_message"]) ?? state.message : nil
+                state.ended = true
+                state.questions = CodexQuestionHints()
                 state.activeTurnID = nil
                 state.activeTurnStartedAt = nil
                 state.activityAt = stamp
@@ -329,6 +366,8 @@ struct CodexRolloutScanner {
                         timestamp: stamp, id: "rollout:\(turn):archived-end", turnID: turn)
                     observations.append(CodexSessionObservation(event: ended, isBootstrap: false, isHistoryOnly: true))
                 }
+                state.ended = true
+                state.questions = CodexQuestionHints()
                 state.activeTurnID = nil
                 state.activeTurnStartedAt = nil
                 state.activityAt = stamp
@@ -429,6 +468,8 @@ final class CodexSessionObserver {
     private let onInteractions: (String, [CodexInteraction]) -> Void
     private var scanner: CodexRolloutScanner
     private var desktopScanner = CodexDesktopScanner()
+    private var localMonitor: CodexLocalMonitor?
+    private let onLocal: ([String: CodexLocalSession], Bool) -> Void
     private var desktopStream: CodexDesktopStream?
     private var rolloutWatcher: CodexRolloutWatcher?
     private var timer: DispatchSourceTimer?
@@ -437,12 +478,14 @@ final class CodexSessionObserver {
             .appendingPathComponent(".codex/sessions", isDirectory: true),
          pollInterval: TimeInterval = 1,
          onHistory: @escaping (AgentEvent) -> Void = { _ in },
+         onLocal: @escaping ([String: CodexLocalSession], Bool) -> Void = { _, _ in },
          onInteractions: @escaping (String, [CodexInteraction]) -> Void = { _, _ in },
          onEvent: @escaping (AgentEvent, Bool) -> Void) {
         scanner = CodexRolloutScanner(sessionsRoot: sessionsRoot, includeContent: true)
         interval = max(0.25, pollInterval)
         self.onEvent = onEvent
         self.onHistory = onHistory
+        self.onLocal = onLocal
         self.onInteractions = onInteractions
     }
 
@@ -469,6 +512,16 @@ final class CodexSessionObserver {
                     self.onEvent(event, bootstrap)
                 }
             }
+            let standard = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions")
+            if self.scanner.sessionsRoot.path == standard.resolvingSymlinksInPath().path {
+                self.localMonitor = CodexLocalMonitor(queue: self.queue) { [weak self] snapshots, bootstrap in
+                    self?.scanner.bindLocalTurns(snapshots)
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.isCurrent(currentGeneration) else { return }
+                        self.onLocal(snapshots, bootstrap)
+                    }
+                }
+            }
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now(), repeating: self.interval, leeway: .milliseconds(100))
             timer.setEventHandler { [weak self] in
@@ -476,6 +529,7 @@ final class CodexSessionObserver {
                 let desktop = self.desktopScanner.poll()
                 let rollouts = self.scanner.poll(changedPaths: self.rolloutWatcher?.takeChanges())
                 self.desktopStream?.observe(rollouts + desktop)
+                self.localMonitor?.poll(self.scanner.localHints().filter { self.desktopStream?.contains($0.sessionID) != true })
                 // A fresh Desktop stream owns the lifecycle. File snapshots and
                 // log lines must not replay older states over its current turn.
                 let observations = (rollouts + desktop).filter {
@@ -510,6 +564,7 @@ final class CodexSessionObserver {
             if let self {
                 self.scanner = CodexRolloutScanner(sessionsRoot: self.scanner.sessionsRoot, includeContent: true)
                 self.desktopScanner = CodexDesktopScanner()
+                self.localMonitor = nil
             }
             self?.timer?.cancel()
             self?.timer = nil
@@ -522,6 +577,13 @@ final class CodexSessionObserver {
 
     func respond(_ request: CodexInteraction, action: String?, answers: [String: String], completion: @escaping (Bool) -> Void) {
         queue.async { [weak self] in
+            if request.local {
+                guard let monitor = self?.localMonitor, action == nil else {
+                    DispatchQueue.main.async { completion(false) }; return
+                }
+                monitor.answer(request, answers: answers) { success in DispatchQueue.main.async { completion(success) } }
+                return
+            }
             guard let stream = self?.desktopStream else { DispatchQueue.main.async { completion(false) }; return }
             stream.respond(request, action: action, answers: answers) { success in
                 DispatchQueue.main.async { completion(success) }

@@ -95,7 +95,9 @@ struct IslandView: View {
     }
 
     var compactContent: some View {
-        HStack(spacing: 0) {
+        let attention = model.attentionCount
+        let count = attention > 0 ? attention : model.sessions.count
+        return HStack(spacing: 0) {
             HStack(spacing: 6) {
                 if model.paused {
                     Image(systemName: "pause.fill").foregroundStyle(.orange)
@@ -109,7 +111,7 @@ struct IslandView: View {
             Group {
                 if model.sessions.isEmpty { Circle().fill(model.dominantStatus.tint).frame(width: 5, height: 5) }
                 else {
-                    Text(model.sessions.count > 99 ? "99+" : "\(model.sessions.count)")
+                    Text(count > 99 ? "99+" : "\(count)")
                         .monospacedDigit().font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(model.dominantStatus.tint).lineLimit(1).minimumScaleFactor(0.8)
                 }
@@ -119,12 +121,21 @@ struct IslandView: View {
         .font(.system(size: 11))
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { model.setExpanded(true) }
+        .onTapGesture { openCompact() }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.tr("Открыть si-notch, %@, %@", L10n.count("sessions", model.sessions.count), model.dominantStatus.label))
+        .accessibilityLabel(attention > 0 ? L10n.tr("Требуют внимания: %d", attention) :
+            L10n.tr("Открыть si-notch, %@, %@", L10n.count("sessions", model.sessions.count), model.dominantStatus.label))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.setExpanded(true) }
+        .accessibilityAction { openCompact() }
         .help(shortcutLabel)
+    }
+
+    private func openCompact() {
+        if model.attentionCount > 0 {
+            model.tab = .sessions
+            model.activeFilter = "Внимание"
+        }
+        model.setExpanded(true)
     }
 
     var expandedContent: some View {
@@ -135,11 +146,16 @@ struct IslandView: View {
                 } else if !model.sessions.isEmpty {
                     HStack(spacing: 6) {
                         if showCompanion { CompanionView(status: model.dominantStatus, size: 22) }
-                        Text(model.paused ? L10n.tr("Приём событий на паузе") : L10n.count("sessions", model.sessions.count))
-                            .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                        if model.expandedPanelWidth < 470 {
+                            Text("\(model.sessions.count)").font(.system(size: 11, weight: .medium)).fixedSize()
+                                .accessibilityLabel(L10n.count("sessions", model.sessions.count))
+                        } else {
+                            Text(model.paused ? L10n.tr("Приём событий на паузе") : L10n.count("sessions", model.sessions.count))
+                                .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                        }
                     }.foregroundStyle(NotchDesign.secondary)
                 }
-                Spacer(minLength: model.cameraWidth)
+                Spacer(minLength: 0)
                 Button { model.openUsage?(nil) } label: { Image(systemName: "chart.bar").font(.system(size: 12)) }
                     .buttonStyle(IslandGlassButtonStyle()).controlSize(.small).help(L10n.tr("settings.usage")).accessibilityLabel(L10n.tr("settings.usage"))
                 Button { model.openSettings?() } label: { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(IslandGlassButtonStyle()).controlSize(.small).help(L10n.tr("Настройки")).accessibilityLabel(L10n.tr("Настройки"))
@@ -154,20 +170,12 @@ struct IslandView: View {
             VStack(spacing: 0) {
                 if model.tab == .crons { CronView(catalog: model.cronCatalog, connections: model.remoteConnections, visible: model.expanded) }
                 else if model.showAgents { agentsList } else {
-                    if !model.showingHistory && (model.sessions.count > 3 || !model.search.isEmpty) {
+                    if !model.showingHistory && !model.showingAttention && (model.sessions.count > 3 || !model.search.isEmpty) {
                         TextField(L10n.tr("Поиск сессий"), text: $model.search).textFieldStyle(.plain).font(.system(size: 12)).padding(10).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10)).padding(.horizontal, 20).padding(.bottom, 10)
                     }
-                    HStack(spacing: 5) {
-                        ForEach(["Все", "В работе", "Внимание", "Готово", "history.title"], id: \.self) { filter in
-                            Button { model.activeFilter = filter } label: {
-                                Text(L10n.tr(filter)).font(.system(size: 10, weight: .medium)).padding(.horizontal, 11).padding(.vertical, 7)
-                                    .background(model.activeFilter == filter ? .white.opacity(0.14) : .clear, in: Capsule())
-                                    .foregroundStyle(model.activeFilter == filter ? .white : NotchDesign.secondary)
-                            }.buttonStyle(.plain).accessibilityAddTraits(model.activeFilter == filter ? .isSelected : [])
-                        }
-                        Spacer(minLength: 0)
-                    }.padding(.horizontal, 20).padding(.bottom, 10)
+                    filters
                     if model.showingHistory { HistoryView(history: model.history, usage: model.usage, presentationVisible: model.expanded, openUsage: { model.openUsage?($0) }) }
+                    else if model.showingAttention { AttentionQueueView(model: model, items: model.attentionItems) }
                     else if model.sessions.isEmpty { emptyState }
                     else {
                         ScrollView {
@@ -198,6 +206,34 @@ struct IslandView: View {
             }.frame(maxHeight: .infinity, alignment: .top)
         }
     }
+    private var filters: some View {
+        let narrow = model.expandedPanelWidth < 480
+        return HStack(spacing: narrow ? 2 : 5) {
+            ForEach(["Все", "В работе", "Внимание", "Готово", "history.title"], id: \.self) { filter in
+                let selected = model.activeFilter == filter
+                let attention = filter == "Внимание"
+                let count = attention ? model.attentionCount : filter == "В работе" ? model.workingCount : 0
+                let color = attention ? NotchPalette.attention : NotchPalette.work
+                Button { model.activeFilter = filter } label: {
+                    HStack(spacing: 4) {
+                        Text(L10n.tr(filter)).lineLimit(1).minimumScaleFactor(0.85)
+                        if count > 0 {
+                            Text(count > 99 ? "99+" : "\(count)")
+                                .monospacedDigit().fontWeight(.semibold).foregroundStyle(color)
+                                .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                                .background(color.opacity(0.14), in: Capsule()).fixedSize()
+                        }
+                    }
+                    .font(.system(size: 10, weight: .medium)).padding(.horizontal, narrow ? 6 : 10).frame(height: 27)
+                    .foregroundStyle(attention && count > 0 ? color : selected ? .white : NotchDesign.secondary)
+                    .background(selected ? (attention && count > 0 ? color.opacity(0.14) : .white.opacity(0.14)) : .clear, in: Capsule())
+                    .contentShape(Capsule())
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }.padding(.horizontal, narrow ? 12 : 20).padding(.bottom, 10)
+    }
+
     var navigation: some View {
         VStack(spacing: 0) {
             Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 20)
@@ -215,7 +251,7 @@ struct IslandView: View {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
                 Text(title)
-                if tab == .agents {
+                if tab == .agents && model.expandedPanelWidth >= 470 {
                     Text(L10n.tr("agents.onlineCount", model.agents.filter { $0.state == .online }.count))
                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(NotchDesign.muted)
                         .help(L10n.tr("agents.presenceHelp"))
@@ -312,8 +348,6 @@ struct SessionCard: View {
     @ObservedObject var model: AppModel
     @AppStorage("appLanguage") var appLanguage = "auto"
     @AppStorage("fontSize") var fontSize = 11.0
-    @AppStorage("showModel") var showModel = true
-    @AppStorage("showReasoning") var showReasoning = true
     @AppStorage("showProject") var showProject = true
     @AppStorage("showTasks") var showTasks = true
     @AppStorage("showSubagents") var showSubagents = true
@@ -401,13 +435,7 @@ struct SessionCard: View {
                 if showSubagents, !session.subagents.isEmpty { Label("\(session.subagents.count)", systemImage: "person.2").font(.system(size: 9)).foregroundStyle(NotchDesign.secondary) }
             }.foregroundStyle(session.status.tint)
                 .contentShape(Rectangle()).onTapGesture { model.activateSession(session) }
-            if (showModel && info.modelName != nil) || (showReasoning && info.reasoningEffort != nil) {
-                HStack(spacing: 10) {
-                    if showModel, let name = info.modelName { Label(name, systemImage: "cpu").help(name) }
-                    if showReasoning, let effort = info.reasoningEffort { Label(effort, systemImage: "brain").help(effort) }
-                }.font(.system(size: max(10, min(16, fontSize)) - 1))
-                    .foregroundStyle(NotchDesign.secondary).lineLimit(1).truncationMode(.middle)
-            }
+            SessionTraits(model: model, session: session, info: info)
             if !selected, showActivity, let summary = info.summary, model.pending[session.id] == nil {
                 Text(summary).font(.system(size: max(10, min(16, fontSize)))).foregroundStyle(NotchDesign.secondary)
                     .lineSpacing(2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -420,15 +448,25 @@ struct SessionCard: View {
             }
             if !model.interactions(for: session.id).isEmpty {
                 let requests = model.interactions(for: session.id)
-                ForEach(requests) { request in
-                    AgentInteractionView(model: model, request: request, providerName: info.providerName,
-                        canOpenAgent: !model.defaults.bool(forKey: "disableClickJump") && !model.isRemoteSession(session) && SessionDestination.resolve(session) != nil, openAgent: { model.jump(session) })
+                if model.attentionCount > 1, let first = requests.first {
+                    Button {
+                        model.selectAttention(.init(sessionID: session.id, requestID: first.id))
+                        model.activeFilter = "Внимание"
+                    } label: {
+                        Label(L10n.tr("attention.review"), systemImage: "text.bubble")
+                    }.buttonStyle(NotchActionButtonStyle())
+                } else {
+                    ForEach(requests) { request in
+                        AgentInteractionView(model: model, request: request, providerName: info.providerName,
+                            canOpenAgent: !model.defaults.bool(forKey: "disableClickJump") && !model.isRemoteSession(session) &&
+                                SessionDestination.resolve(session) != nil, openAgent: { model.jump(session) })
+                    }
                 }
             } else if model.pending[session.id] == nil && needsAgentResponse {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(L10n.tr(session.status == .approval ? "interaction.approvalInAgent" : "interaction.answerInAgent", info.providerName))
                         .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    if !model.defaults.bool(forKey: "disableClickJump"), SessionDestination.resolve(session) != nil {
+                    if !model.defaults.bool(forKey: "disableClickJump"), !model.isRemoteSession(session), SessionDestination.resolve(session) != nil {
                         Button(L10n.tr("interaction.openAgent", info.providerName)) { model.jump(session) }
                             .buttonStyle(NotchActionButtonStyle(prominent: true))
                             .accessibilityIdentifier("respond-in-agent-" + session.id)
@@ -512,7 +550,7 @@ struct SessionCard: View {
         .padding(13)
         .background(RoundedRectangle(cornerRadius: 11).fill(providerStyle.color.opacity(selected ? 0.07 : 0.025)))
         .overlay {
-            if session.status == .approval || model.pending[session.id] != nil {
+            if needsAgentResponse || model.pending[session.id] != nil {
                 RoundedRectangle(cornerRadius: 11).strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.75)
             } else if selected {
                 RoundedRectangle(cornerRadius: 11).strokeBorder(providerStyle.color.opacity(0.22), lineWidth: 0.75)

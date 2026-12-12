@@ -42,8 +42,12 @@ final class AppModel: ObservableObject {
     @Published var connectionReceipts: [String: AgentConnection.Observation] = [:]
     @Published var activity: [String: [SessionActivity]] = [:]
     @Published var selectedID: String?
-    @Published var pending: [String: PendingRequest] = [:]
-    @Published var codexInteractions: [String: [CodexInteraction]] = [:]
+    private var autoAttention = false
+    @Published var selectedAttention: AttentionItem.ID?
+    var interactionDrafts: [String: [String: String]] = [:]
+    @Published var pending: [String: PendingRequest] = [:] { didSet { pruneDrafts() } }
+    @Published var codexInteractions: [String: [CodexInteraction]] = [:] { didSet { pruneDrafts() } }
+    @Published private var localCodex: [String: CodexLocalSession] = [:]
     @Published var interactionSubmitting: Set<String> = []
     @Published var interactionErrors: Set<String> = []
     var codexResponder: ((CodexInteraction, String?, [String: String], @escaping (Bool) -> Void) -> Void)?
@@ -54,7 +58,12 @@ final class AppModel: ObservableObject {
     private var navigationGeneration = 0
     @Published var settingsError: AppDisplayError?
     @Published var activeFilter = "Все" {
-        didSet { if oldValue != activeFilter { sessionQueryChanged() } }
+        didSet {
+            if oldValue != activeFilter {
+                if !showingAttention { autoAttention = false }
+                sessionQueryChanged()
+            }
+        }
     }
     @Published var search = "" {
         didSet { if oldValue != search { sessionQueryChanged() } }
@@ -235,8 +244,9 @@ final class AppModel: ObservableObject {
     }
     var filtered: [AgentSession] {
         sessions.filter { s in
+            if showingAttention { return s.needsAttention }
             if attentionIdentity(s.id) != nil { return true }
-            let matchesFilter = activeFilter == "Все" || (activeFilter == "В работе" && s.status == .working) || (activeFilter == "Внимание" && [.approval, .waiting, .failed].contains(s.status)) || (activeFilter == "Готово" && s.status == .completed)
+            let matchesFilter = activeFilter == "Все" || (activeFilter == "В работе" && s.status == .working) || (activeFilter == "Готово" && s.status == .completed)
             let matchesSearch = search.isEmpty || "\(s.title) \(s.provider) \(s.projectPath ?? "")".localizedCaseInsensitiveContains(search)
             return matchesFilter && matchesSearch
         }
@@ -263,6 +273,7 @@ final class AppModel: ObservableObject {
             return headerHeight + agentsSectionHeight + 52 + (rows == 0 ? 56 : CGFloat(rows) * 32)
         }
         if showingHistory { return headerHeight + agentsSectionHeight + 420 }
+        if showingAttention { return headerHeight + agentsSectionHeight + (attentionCount == 0 ? 150 : 484) }
         if sessions.isEmpty { return headerHeight + (quiet ? 204 : 180) + agentsSectionHeight }
         let filters: CGFloat = 38
         let searchHeight: CGFloat = sessions.count > 3 || !search.isEmpty ? 44 : 0
@@ -307,6 +318,7 @@ final class AppModel: ObservableObject {
         if showingHistory { history.back() }
         onLayout?()
     }
+    var showingAttention: Bool { activeFilter == "Внимание" }
     var showingHistory: Bool { activeFilter == "history.title" }
 
     // Provider approval handlers can set selectedID automatically. Do not
@@ -324,7 +336,12 @@ final class AppModel: ObservableObject {
         measuredSessionHeights.merge(valid) { _, new in new }
         onLayout?()
     }
-    var attentionCount: Int { sessions.filter { [.approval, .waiting, .failed].contains($0.status) }.count }
+    var attentionCount: Int {
+        sessions.reduce(0) { total, session in
+            guard session.needsAttention else { return total }
+            return total + max(1, interactions(for: session.id).count)
+        }
+    }
     var workingCount: Int { sessions.filter { $0.status == .working }.count }
     var presentationState: IslandPresentationState {
         IslandPresentationState(hasSessions: !sessions.isEmpty, hasWorkingSessions: workingCount > 0,
@@ -396,10 +413,12 @@ final class AppModel: ObservableObject {
     }
 
     func refreshCodexObserver() {
-        guard defaults.bool(forKey: "codexAutoDetect") else { codexObserver?.stop(); codexInteractions.removeAll(); return }
+        guard defaults.bool(forKey: "codexAutoDetect") else { codexObserver?.stop(); codexInteractions.removeAll(); localCodex.removeAll(); return }
         if codexObserver == nil {
             codexObserver = CodexSessionObserver(onHistory: { [weak self] event in
                 Task { @MainActor in self?.recordHistoryContent(event) }
+            }, onLocal: { [weak self] sessions, bootstrap in
+                Task { @MainActor in self?.receiveLocalSessions(sessions, bootstrap: bootstrap) }
             }, onInteractions: { [weak self] id, requests in
                 Task { @MainActor in self?.receiveCodexInteractions(id, requests: requests) }
             }) { [weak self] event, bootstrap in
@@ -457,6 +476,7 @@ final class AppModel: ObservableObject {
            control["protocol_version"] as? Int == 1 {
             reply(json(["ok": true, "protocol_version": 1, "received_count": receivedCount,
                         "paused": paused, "session_count": sessions.count,
+                        "attention_count": attentionCount, "working_count": workingCount,
                         "visible_session_count": tab == .sessions ? filtered.count : 0, "active_filter": activeFilter, "tab": tab.rawValue,
                         "agents": agents.map { ["id": $0.id, "provider": $0.provider, "name": $0.name, "state": $0.state.rawValue,
                             "activity": $0.activity.rawValue, "active_task_count": $0.activeTaskCount,
@@ -469,6 +489,7 @@ final class AppModel: ObservableObject {
                         "providers": providerReceipts.mapValues { $0.timeIntervalSince1970 },
                         "sessions": sessions.map { ["id": $0.id, "provider": $0.provider, "status": $0.status.rawValue,
                             "connection_id": $0.connectionID as Any? ?? NSNull(), "turn_id": $0.turnID as Any? ?? NSNull(),
+                            "reasoning_effort": displayEffort($0) as Any? ?? NSNull(),
                             "last_event_at": $0.lastEventAt.timeIntervalSince1970,
                             "last_sequence": $0.lastSequence as Any? ?? NSNull(), "current_tool": $0.currentTool as Any? ?? NSNull()] }]))
             return
@@ -500,14 +521,17 @@ final class AppModel: ObservableObject {
                     return
                 }
             }
-            // Tool hooks continue during asynchronous questions. Only the
-            // authoritative Desktop stream may resolve a displayed request.
-            if event.provider == "codex", let request = codexInteractions[event.sessionID]?.first,
+            // Background tools can continue while an async question is open.
+            if event.provider == "codex", !waitingForReply, event.id?.hasPrefix("interaction-submitted:") != true,
+               let request = codexInteractions[event.sessionID]?.first,
                request.expiresAt > ProcessInfo.processInfo.systemUptime,
-               ![.completed, .failed, .sessionEnded].contains(event.kind) {
+               request.turnID == event.turnID || event.turnID == nil,
+               [.working, .toolStarted, .toolFinished, .toolFailed, .waiting, .approvalRequested].contains(event.kind) {
                 event.kind = request.isApproval ? .approvalRequested : .waiting
                 event.attentionRequestID = request.id
             } else if event.provider == "codex", event.id?.hasPrefix("desktop-stream:") != true,
+                      event.id?.hasPrefix("local-state:") != true,
+                      event.turnID == nil || event.turnID == store.sessions[event.sessionID]?.turnID,
                       [.working, .toolStarted, .toolFinished, .toolFailed].contains(event.kind),
                       let attention = attentionIdentity(event.sessionID) {
                 event.kind = store.sessions[event.sessionID]?.status == .approval ? .approvalRequested : .waiting
@@ -576,9 +600,10 @@ final class AppModel: ObservableObject {
                       timeout.isFinite, (0.1...110).contains(timeout) else {
                     reply(json(["ok": false, "decision": "invalid_request", "request_id": rid])); return
                 }
-                guard pending[event.sessionID] != nil || pending.count < 8 else {
+                guard pending[event.sessionID] != nil || pending.count < AgentInteraction.maximumPending else {
                     reply(json(["ok": false, "decision": "busy", "request_id": rid])); return
                 }
+                event.approvalID = event.approvalID ?? rid
             }
             let oldStatus = store.sessions[event.sessionID]?.status
             let oldAttention = attentionIdentity(event.sessionID)
@@ -609,6 +634,11 @@ final class AppModel: ObservableObject {
             }
             store = nextStore
             if disposition == .applied {
+                if let request = codexInteractions[event.sessionID]?.first,
+                   [.completed, .failed, .sessionEnded].contains(event.kind) ||
+                    (event.kind == .working && event.turnID != nil && request.turnID != event.turnID) {
+                    codexInteractions[event.sessionID] = nil
+                }
                 usage.record(event)
                 if !suppressPresentation, !waitingForReply, !preservesPending,
                    let session = store.sessions[event.sessionID] {
@@ -634,7 +664,6 @@ final class AppModel: ObservableObject {
             let supersedesDecision: Set<AgentEventKind> = [.sessionStarted, .working, .toolStarted, .toolFinished, .toolFailed, .waiting, .approvalRequested, .completed, .failed, .sessionEnded]
             if disposition == .applied && !preservesPending && supersedesDecision.contains(event.kind) { cancelRequest(event.sessionID) }
             if waitingForReply && disposition == .applied && [.approval, .waiting].contains(store.sessions[event.sessionID]?.status ?? .idle), let rid = raw["request_id"] as? String, !rid.isEmpty, rid.count <= 160 {
-                guard pending.count < 8 else { reply(json(["ok": false, "decision": "busy", "request_id": rid])); return }
                 let requestedTimeout = raw["response_timeout"] as? Double ?? 60
                 guard requestedTimeout.isFinite, (0.1...110).contains(requestedTimeout) else { reply(json(["ok": false, "decision": "invalid_timeout", "request_id": rid])); return }
                 pending[event.sessionID] = PendingRequest(expiresAt: ProcessInfo.processInfo.systemUptime + requestedTimeout, sessionID: event.sessionID, requestID: rid, message: raw["message"] as? String ?? raw["prompt"] as? String ?? "Агент ожидает ответа", messageIsAppOwned: raw["message"] == nil && raw["prompt"] == nil, question: raw["question"] as? Bool == true, receivedAt: Date(), reply: reply)
@@ -646,7 +675,7 @@ final class AppModel: ObservableObject {
             if disposition == .applied {
                 if let id = event.attentionRequestID {
                     observedAttention[event.sessionID] = (id, ProcessInfo.processInfo.systemUptime)
-                } else if event.id?.hasPrefix("desktop-stream:") == true ||
+                } else if event.id?.hasPrefix("desktop-stream:") == true || event.id?.hasPrefix("local-state:") == true ||
                             (event.provider != "codex" && event.kind == .working) ||
                             [.sessionStarted, .completed, .failed, .sessionEnded].contains(event.kind) {
                     observedAttention[event.sessionID] = nil
@@ -661,10 +690,17 @@ final class AppModel: ObservableObject {
                     let completed = status == .completed && oldStatus != status && defaults.bool(forKey: "completionReveal")
                     if (needsAnswer || completed), !quiet, defaults.bool(forKey: "autoExpand"),
                        presentationPolicy?.canAutomaticallyReveal(for: store.sessions[event.sessionID]) ?? true {
-                        if needsAnswer { showAgents = false; if showingHistory { activeFilter = "Внимание" } }
+                        if needsAnswer {
+                            showAgents = false
+                            if showingHistory || (!expanded && activeFilter == "Все" && search.isEmpty) {
+                                autoAttention = !showingHistory
+                                activeFilter = "Внимание"
+                            }
+                        }
                         reveal(reason: needsAnswer ? "response-needed" : "completed")
                     }
                 }
+                if autoAttention, showingAttention, !sessions.contains(where: \.needsAttention) { activeFilter = "Все" }
                 if oldAttention != nil, newAttention == nil { resumeAutoDismiss() }
             }
             if disposition == .applied, let status = newStatus,
@@ -761,6 +797,10 @@ final class AppModel: ObservableObject {
             pending.removeValue(forKey: id)
             changed = true
         }
+        for (id, requests) in codexInteractions where requests.contains(where: { $0.expiresAt <= monotonicNow }) {
+            receiveCodexInteractions(id, requests: requests.filter { $0.expiresAt > monotonicNow })
+            changed = true
+        }
         // Retain identity after its freshness lease so a delayed heartbeat of
         // the same unresolved question cannot become a new reveal. Eligibility
         // still expires after 45 s; terminal events and removal clear identity.
@@ -798,7 +838,9 @@ final class AppModel: ObservableObject {
         guard let request = pending[id], request.token == expectedToken else { return }
         guard ProcessInfo.processInfo.systemUptime < request.expiresAt else { cancelRequest(id); return }
         guard [.approval, .waiting].contains(store.sessions[id]?.status ?? .idle) else { cancelRequest(id); return }
-        guard ["allow", "deny", "answer"].contains(decision) else { return }
+        guard decision == "deny" || (decision == "allow" && !request.question) ||
+              (decision == "answer" && request.question && answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false &&
+               (answer?.utf8.count ?? 0) <= 12000) else { return }
         pending.removeValue(forKey: id)
         var response: [String: Any] = ["ok": true, "decision": decision, "request_id": request.requestID]
         if let answer { response["answer"] = answer }
@@ -813,17 +855,20 @@ final class AppModel: ObservableObject {
         // A live hook owns its reply channel; do not show a second set of
         // Desktop controls for the same permission request.
         if let request = pending[id] {
+            guard ProcessInfo.processInfo.systemUptime < request.expiresAt else { return [] }
             let message = request.messageIsAppOwned ? L10n.tr(request.message) : request.message
             return [AgentInteraction(id: request.token, sessionID: id, detail: request.question ? "" : message,
                 questions: request.question ? [.init(id: "answer", title: message, options: [], optionDescriptions: [], secret: false)] : [],
                 actions: request.question ? [.init(id: "deny", label: "interaction.deny", destructive: true)] : [.init(id: "allow", label: "interaction.allowOnce", destructive: false),
                     .init(id: "deny", label: "interaction.deny", destructive: true)], expiresAt: request.expiresAt)]
         }
-        return codexInteractions[id]?.map(\.presentation) ?? []
+        let now = ProcessInfo.processInfo.systemUptime
+        return codexInteractions[id]?.compactMap { $0.expiresAt > now ? $0.presentation : nil } ?? []
     }
 
     func respondToInteraction(_ request: AgentInteraction, action: String? = nil, answers: [String: String] = [:]) {
-        guard interactions(for: request.sessionID).contains(request),
+        guard let status = store.sessions[request.sessionID]?.status, status == .waiting || status == .approval,
+              interactions(for: request.sessionID).contains(request),
               request.expiresAt > ProcessInfo.processInfo.systemUptime,
               request.actions.contains(where: { $0.id == action }) || (action == nil && request.accepts(answers: answers)) else { return }
         if let hook = pending[request.sessionID], hook.token == request.id {
@@ -834,19 +879,77 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func receiveCodexInteractions(_ id: String, requests: [CodexInteraction]) {
+    func configuredThread(_ session: AgentSession) -> CodexLocalSession? {
+        guard session.provider == "codex", session.connectionID == nil,
+              let current = localCodex[session.id], current.turn == session.turnID else { return nil }
+        return current
+    }
+
+    func displayEffort(_ session: AgentSession) -> String? {
+        configuredThread(session)?.effort ?? session.reasoningEffort
+    }
+
+    func receiveLocalSessions(_ snapshots: [String: CodexLocalSession], bootstrap: Bool) {
+        guard defaults.bool(forKey: "codexAutoDetect"), !paused else { return }
+        let previous = localCodex
+        localCodex = snapshots
+        for id in Set(previous.keys).union(snapshots.keys) where snapshots[id] != previous[id] {
+            let current = snapshots[id]
+            let old = previous[id]
+            let session = store.sessions[id]
+            guard session?.connectionID == nil, session == nil || session?.provider == "codex",
+                  codexInteractions[id]?.contains(where: { !$0.local }) != true else { continue }
+            if current == nil || current?.turn != old?.turn {
+                if codexInteractions[id]?.first?.local == true { receiveCodexInteractions(id, requests: []) }
+            }
+            guard let current else { continue }
+            if let session, let turn = session.turnID, turn != current.turn { continue }
+            if let session, !session.status.isActive { continue }
+            guard !sessionFilter.hides(path: session?.projectPath ?? current.path, firstPrompt: session?.firstPrompt) else { continue }
+            let resolved = old?.attention != nil && current.attention == nil
+            if current.requests.isEmpty, codexInteractions[id]?.first?.local == true {
+                receiveCodexInteractions(id, requests: [])
+            }
+            if pending[id] == nil, session == nil || session?.turnID == nil || resolved ||
+               (current.attention != nil && current.requests.isEmpty && old?.attentionID != current.attentionID) {
+                let event = AgentEvent(sessionID: id, provider: "codex", kind: current.attention ?? .working,
+                    id: "local-state:" + UUID().uuidString, title: session == nil ? current.title : nil,
+                    projectPath: current.path, targetURL: "codex://threads/\(id)", modelName: current.model,
+                    turnID: current.turn, attentionRequestID: current.attentionID)
+                if let data = try? JSONEncoder().encode(event) {
+                    receive(data, suppressPresentation: bootstrap || current.attention == nil, reply: { _ in })
+                }
+            }
+            if !current.requests.isEmpty, store.sessions[id]?.status.isActive == true {
+                receiveCodexInteractions(id, requests: current.requests, restoring: bootstrap)
+            }
+        }
+        onLayout?()
+    }
+
+    func receiveCodexInteractions(_ id: String, requests: [CodexInteraction], restoring: Bool = false) {
         guard defaults.bool(forKey: "codexAutoDetect") else { return }
         let previous = codexInteractions[id] ?? []
         guard previous != requests else { return }
         codexInteractions[id] = requests.isEmpty ? nil : requests
         let active = Set(codexInteractions.values.flatMap { $0.map(\.id) })
         interactionErrors.formIntersection(active)
-        if let request = requests.first, let session = store.sessions[id], !sessionFilter.hides(path: session.projectPath, firstPrompt: session.firstPrompt) {
-            inject(["event": request.isApproval ? "approval.request" : "agent.waiting", "provider": "codex",
-                "session_id": id, "attention_request_id": request.id])
-            if selectedID != id { requestBrowseSessionID = nil }
-            selectedID = id
-            showAgents = false
+        if let request = requests.first, pending[id] == nil, let session = store.sessions[id],
+           session.provider == "codex", !sessionFilter.hides(path: session.projectPath, firstPrompt: session.firstPrompt) {
+            let event = AgentEvent(sessionID: id, provider: "codex",
+                kind: request.isApproval ? .approvalRequested : .waiting, turnID: request.turnID, attentionRequestID: request.id)
+            if let data = try? JSONEncoder().encode(event) {
+                receive(data, suppressPresentation: restoring, reply: { _ in })
+            }
+            // Subsequent questions can arrive while the first one is still open.
+            for extra in requests.dropFirst() where !previous.contains(where: { $0.id == extra.id }) {
+                var additional = event
+                additional.attentionRequestID = extra.id
+                if let cue = sessionSounds.consume(additional, status: .waiting, restoring: restoring) {
+                    soundPlayer.play(cue: cue, sessionID: id, enabled: defaults.bool(forKey: "sound"),
+                        quiet: quiet, volume: defaults.double(forKey: "soundVolume"))
+                }
+            }
         }
         revision += 1
         onLayout?()
@@ -855,7 +958,8 @@ final class AppModel: ObservableObject {
     func respondToCodex(_ request: CodexInteraction, action: String? = nil, answers: [String: String] = [:]) {
         guard codexInteractions[request.sessionID]?.contains(request) == true,
               request.expiresAt > ProcessInfo.processInfo.systemUptime,
-              !interactionSubmitting.contains(request.id), !interactionErrors.contains(request.id) else { return }
+              !(codexInteractions[request.sessionID] ?? []).contains(where: { interactionSubmitting.contains($0.id) }),
+              !interactionErrors.contains(request.id) else { return }
         interactionSubmitting.insert(request.id)
         let completion: (Bool) -> Void = { [weak self] success in
             guard let self else { return }
@@ -872,8 +976,8 @@ final class AppModel: ObservableObject {
         if let p = pending.removeValue(forKey: id) { p.reply(json(["ok": false, "decision": "cancelled", "request_id": p.requestID])) }
     }
     func attentionIdentity(_ id: String, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
-        if let request = codexInteractions[id]?.first, now < request.expiresAt { return request.id }
         if let request = pending[id], now < request.expiresAt { return "reply:\(request.requestID)" }
+        if let request = codexInteractions[id]?.first(where: { now < $0.expiresAt }) { return request.id }
         guard let request = observedAttention[id], (0..<45).contains(now - request.seenAt),
               let status = store.sessions[id]?.status, [.waiting, .approval].contains(status) else { return nil }
         return request.id
@@ -934,7 +1038,13 @@ final class AppModel: ObservableObject {
         cancelExpansionTimer()
         cancelRevealTimer()
         if value { expansionOrigin = origin }
-        if value && !expanded && (!pending.isEmpty || !codexInteractions.isEmpty) { showAgents = false }
+        if value && !expanded && (!pending.isEmpty || !codexInteractions.isEmpty) {
+            showAgents = false
+            if activeFilter == "Все" && search.isEmpty {
+                autoAttention = true
+                activeFilter = "Внимание"
+            }
+        }
         guard expanded != value else { presentationPolicy?.expansionChanged(value, origin: origin); return }
         if !value {
             let overPill = compactHoverRegion?.contains(hoverLocation()) ?? pointerInside
@@ -1100,6 +1210,13 @@ final class AppModel: ObservableObject {
     }
     func moveSelection(_ delta: Int) {
         guard tab == .sessions, !showingHistory else { return }
+        if showingAttention {
+            let items = attentionItems
+            guard !items.isEmpty else { return }
+            let current = items.firstIndex { $0.id == selectedAttention } ?? 0
+            selectAttention(items[min(items.count - 1, max(0, current + delta))].id)
+            return
+        }
         let items = filtered
         guard !items.isEmpty else { return }
         let index = selectedID.flatMap { id in items.firstIndex { $0.id == id } } ?? (delta > 0 ? -1 : items.count)
@@ -1111,6 +1228,15 @@ final class AppModel: ObservableObject {
         guard expanded else { return false }
         if keyCode == 53 { setExpanded(false); return true }
         guard tab == .sessions, !showingHistory else { return false }
+        if showingAttention {
+            let items = attentionItems
+            if [125, 126].contains(keyCode) { moveSelection(keyCode == 125 ? 1 : -1); return true }
+            guard let characters, let number = Int(characters), (0...9).contains(number) else { return false }
+            let index = number == 0 ? 9 : number - 1
+            guard items.indices.contains(index) else { return false }
+            selectAttention(items[index].id)
+            return true
+        }
         let items = filtered
         switch keyCode {
         case 125, 126:
@@ -1177,7 +1303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var shortcutConfiguration: String?
 
     init(model: AppModel? = nil) {
-        self.model = model ?? AppModel(defaults: CommandLine.arguments.contains(where: { ["--qa-interactions", "--qa-showcase-only"].contains($0) })
+        self.model = model ?? AppModel(defaults: CommandLine.arguments.contains(where: { ["--qa-interactions", "--qa-showcase-only", "--qa-attention-only"].contains($0) })
             ? UserDefaults(suiteName: "si-notch.interaction-qa.\(UUID().uuidString)")! : .standard)
         super.init()
     }
