@@ -58,6 +58,36 @@ final class AttentionQueueTests: XCTestCase {
     }
 
     @MainActor
+    func testToolTurnDoesNotHideThreadSettingsOrInheritAnotherTurnsQuestion() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        let toolTurn = UUID().uuidString
+        let tool = AgentEvent(sessionID: id, provider: "codex", kind: .toolStarted,
+                              id: "codex-hook-test", toolName: "Bash", turnID: toolTurn)
+        model.receive(try JSONEncoder().encode(tool), suppressPresentation: true) { _ in }
+        model.receiveLocalSessions(snapshot([question("elsewhere")]), bootstrap: true)
+        let session = try XCTUnwrap(model.store.sessions[id])
+        XCTAssertEqual(session.turnID, toolTurn)
+        XCTAssertEqual(model.displayEffort(session), "max")
+        XCTAssertEqual(model.selectedThreadSettings(session)?.model, "gpt-6.3-astra")
+        var earlier = session
+        earlier.reasoningEffort = "xhigh"
+        XCTAssertEqual(model.displayEffort(earlier), "max")
+        XCTAssertNil(model.configuredThread(session))
+        XCTAssertTrue(model.interactions(for: id).isEmpty)
+        XCTAssertEqual(model.attentionCount, 0)
+        var other = session
+        other.connectionID = "remote"
+        XCTAssertNil(model.displayEffort(other))
+        other = session
+        other.status = .completed
+        XCTAssertNil(model.displayEffort(other))
+        model.receiveLocalSessions([:], bootstrap: false)
+        XCTAssertNil(model.displayEffort(session))
+        XCTAssertEqual(model.displayEffort(earlier), "xhigh")
+    }
+
+    @MainActor
     func testReopeningPrioritizesActionableRequestOverExpiredSelectionWithoutStealingDraft() throws {
         let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
         defer { model.shutdown() }

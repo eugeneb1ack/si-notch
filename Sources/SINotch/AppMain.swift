@@ -908,8 +908,16 @@ final class AppModel: ObservableObject {
         return current
     }
 
+    // The selection belongs to the thread. Tool hooks can report their own
+    // turn after a restart. Never use these labels to route a reply.
+    func selectedThreadSettings(_ session: AgentSession) -> (model: String?, effort: String?)? {
+        guard session.provider == "codex", session.connectionID == nil, session.status.isActive,
+              let thread = localCodex[session.id], thread.id == session.id else { return nil }
+        return (thread.model, thread.effort)
+    }
+
     func displayEffort(_ session: AgentSession) -> String? {
-        configuredThread(session)?.effort ?? session.reasoningEffort
+        selectedThreadSettings(session)?.effort ?? session.reasoningEffort
     }
 
     func receiveLocalSessions(_ snapshots: [String: CodexLocalSession], bootstrap: Bool) {

@@ -50,8 +50,9 @@ struct SessionTraits: View {
     @AppStorage("fontSize") private var fontSize = 11.0
 
     var body: some View {
-        let name = model.configuredThread(session)?.model ?? info.modelName
-        let effort = model.configuredThread(session)?.effort ?? info.reasoningEffort
+        let selected = model.selectedThreadSettings(session)
+        let name = selected?.model ?? info.modelName
+        let effort = selected?.effort ?? info.reasoningEffort
         if (showModel && name != nil) || (showReasoning && effort != nil) {
             HStack(spacing: 10) {
                 if showModel, let name {

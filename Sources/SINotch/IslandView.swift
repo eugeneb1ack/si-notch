@@ -319,7 +319,8 @@ struct IslandView: View {
                 .help(L10n.tr("agents.presenceHelp"))
             Text("·").foregroundStyle(NotchDesign.muted)
             Text(agent.activity.label)
-                .foregroundStyle(agent.activity == .attention ? .orange : agent.activity == .working ? .green : NotchDesign.secondary)
+                .foregroundStyle(agent.activity == .attention ? NotchDesign.attention :
+                    agent.activity == .working ? NotchDesign.work : NotchDesign.secondary)
             if agent.activeTaskCount > 1 {
                 Text("\(agent.activeTaskCount)").foregroundStyle(NotchDesign.secondary)
             }
