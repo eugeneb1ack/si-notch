@@ -14,11 +14,11 @@ struct AttentionQueueView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             let item = items[index]
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
                 if wide {
                     ScrollViewReader { proxy in
                         ScrollView {
-                            LazyVStack(spacing: 4) {
+                            LazyVStack(spacing: 2) {
                                 ForEach(items) { row in
                                     rowButton(row, selected: row.id == item.id).id(row.id)
                                 }
@@ -26,7 +26,7 @@ struct AttentionQueueView: View {
                         }
                         .onChange(of: item.id, initial: true) { _, id in proxy.scrollTo(id) }
                     }
-                    .frame(width: floor(model.expandedPanelWidth * 0.30))
+                    .frame(width: floor(model.expandedPanelWidth * 0.31))
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     header(item, index: index, compact: !wide && items.count > 1)
@@ -41,7 +41,7 @@ struct AttentionQueueView: View {
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .padding(.horizontal, 18).padding(.bottom, 14)
+            .padding(.horizontal, 16).padding(.bottom, 14)
             .onChange(of: items.map(\.id), initial: true) { old, new in
                 guard !new.isEmpty, !new.contains(where: { $0 == model.selectedAttention }) else { return }
                 let previous = old.firstIndex { $0 == model.selectedAttention } ?? 0
@@ -64,19 +64,21 @@ struct AttentionQueueView: View {
         let tint = item.status.tint
         return Button { model.selectAttention(item.id) } label: {
             HStack(spacing: 8) {
-                ProviderBadge(provider: info.providerID)
+                ProviderGlyph(provider: info.providerID, size: 19).frame(width: 24)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(info.primaryTitle).font(.system(size: 11, weight: .medium)).lineLimit(1)
                     HStack(spacing: 4) {
-                        Image(systemName: item.status.symbol).foregroundStyle(tint)
+                        Image(systemName: item.status.symbol).foregroundStyle(selected ? tint : NotchDesign.muted)
                         Text(item.request?.questions.first?.title ?? item.session.currentTool ?? item.status.label)
-                            .foregroundStyle(selected ? .white : NotchDesign.secondary).lineLimit(1)
+                            .foregroundStyle(selected ? NotchDesign.secondary : NotchDesign.muted).lineLimit(1)
                     }.font(.system(size: 10))
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 9).frame(height: 50)
-            .background(selected ? tint.opacity(0.13) : Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
-            .overlay { if selected { RoundedRectangle(cornerRadius: 10).strokeBorder(tint.opacity(0.42), lineWidth: 1) } }
+            .padding(.horizontal, 9).frame(height: 48)
+            .background(selected ? NotchDesign.selected : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(alignment: .leading) {
+                if selected { Capsule().fill(tint).frame(width: 2, height: 23) }
+            }
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -95,26 +97,28 @@ struct AttentionQueueView: View {
                     }
                 } label: { Image(systemName: "list.bullet") }
                     .menuStyle(.borderlessButton).fixedSize().help(L10n.tr("Внимание"))
-            } else { ProviderBadge(provider: info.providerID) }
+            } else if items.count == 1 { ProviderBadge(provider: info.providerID) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(info.primaryTitle).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Text(info.primaryTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 HStack(spacing: 5) {
                     Text(info.providerName).lineLimit(1)
-                    Text(info.shortID).fontDesign(.monospaced).lineLimit(1).help(item.session.id)
+                    if compact || model.expandedPanelWidth < 510 {
+                        Text(info.shortID).fontDesign(.monospaced).lineLimit(1).help(item.session.id)
+                    }
                     if model.expandedPanelWidth >= 510 {
                         SessionTraits(model: model, session: item.session, info: info)
                     }
                 }.font(.system(size: 10)).foregroundStyle(NotchDesign.muted)
-            }.help(info.primaryTitle)
+            }.help(info.primaryTitle + " · " + item.session.id)
             Spacer(minLength: 0)
             if items.count > 1 {
                 HStack(spacing: 4) {
                     arrow(-1, index: index)
-                    Text("\(index + 1) / \(items.count)").monospacedDigit().font(.system(size: 11, weight: .medium))
+                    Text("\(index + 1) / \(items.count)").monospacedDigit().font(.system(size: 11, weight: .medium)).foregroundStyle(NotchDesign.secondary)
                     arrow(1, index: index)
                 }.fixedSize()
             }
-        }.padding(.horizontal, 3)
+        }.padding(.horizontal, 2)
     }
 
     private func arrow(_ step: Int, index: Int) -> some View {

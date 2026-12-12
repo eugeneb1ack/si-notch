@@ -8,6 +8,7 @@ struct AgentInteractionView: View {
     let openAgent: () -> Void
     @State private var answers: [String: String] = [:]
     @State private var ready = false
+    @FocusState private var focusedAnswer: String?
     private var sending: Bool { model.interactionSubmitting.contains(request.id) }
     private var failed: Bool { model.interactionErrors.contains(request.id) }
     private var blocked: Bool {
@@ -15,11 +16,12 @@ struct AgentInteractionView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
-                Label(L10n.tr(request.isApproval ? "interaction.approvalTitle" : "interaction.questionTitle"),
-                      systemImage: request.isApproval ? "hand.raised" : "bubble.left")
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(NotchPalette.attention)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: request.isApproval ? "hand.raised.fill" : "bubble.left.fill")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(NotchDesign.attention)
+                Text(L10n.tr(request.isApproval ? "interaction.approvalTitle" : "interaction.questionTitle"))
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(NotchDesign.secondary)
                 Spacer(minLength: 0)
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     let seconds = max(0, Int(ceil(request.expiresAt - ProcessInfo.processInfo.systemUptime)))
@@ -28,44 +30,50 @@ struct AgentInteractionView: View {
                         .foregroundStyle(seconds <= 15 ? NotchPalette.attention : NotchDesign.secondary)
                         .help(L10n.tr("attention.remaining"))
                 }
+                if canOpenAgent {
+                    Button(action: openAgent) {
+                        Image(systemName: "arrow.up.forward.app").font(.system(size: 12))
+                            .frame(width: 20, height: 18).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(NotchDesign.secondary)
+                    .accessibilityLabel(L10n.tr("interaction.openAgent", providerName))
+                    .help(L10n.tr("interaction.openAgent", providerName))
+                }
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 14) {
                     if !request.detail.isEmpty {
-                        Text(request.detail).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(request.detail).font(.system(size: 11, design: .monospaced)).lineSpacing(2)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                            .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
                     }
                     ForEach(request.questions) { question in editor(question) }
                     if !canOpenAgent && failed {
                         Text(L10n.tr("interaction.openManually", providerName)).font(.system(size: 11)).foregroundStyle(NotchDesign.secondary)
                     }
-                }.padding(.trailing, 4)
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(minHeight: 44, maxHeight: model.showingAttention ? .infinity : request.isApproval ? 200 : 300)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(minHeight: 38, maxHeight: model.showingAttention ? .infinity : request.isApproval ? 160 : 240)
             .disabled(blocked)
-            if request.questions.count == 1, let question = request.questions.first {
-                answerField(question).disabled(blocked)
-            }
             if failed {
-                Text(L10n.tr("interaction.failed", providerName)).font(.system(size: 11)).foregroundStyle(.orange)
+                Text(L10n.tr("interaction.failed", providerName)).font(.system(size: 11)).foregroundStyle(.red)
             } else if sending {
                 Label(L10n.tr("interaction.sending", providerName), systemImage: "hourglass").font(.system(size: 11)).foregroundStyle(NotchDesign.secondary)
             }
-            HStack(spacing: 8) {
-                if canOpenAgent {
-                    Button(action: openAgent) { Image(systemName: "arrow.up.forward.app").font(.system(size: 14)) }
-                        .buttonStyle(.plain).foregroundStyle(NotchDesign.secondary)
-                        .accessibilityLabel(L10n.tr("interaction.openAgent", providerName))
-                        .help(L10n.tr("interaction.openAgent", providerName))
+            HStack(alignment: .bottom, spacing: 8) {
+                if request.questions.count == 1, let question = request.questions.first {
+                    answerField(question).disabled(blocked)
+                } else {
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                actions.disabled(blocked || !ready)
+                actions.layoutPriority(1).disabled(blocked || !ready)
             }
         }
         .padding(12)
-        .background(NotchPalette.attention.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(NotchPalette.attention.opacity(0.18)) }
+        .background(NotchDesign.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(NotchDesign.divider, lineWidth: 0.5) }
         .task(id: request.id) {
             ready = false
             answers = model.interactionDrafts[request.id] ?? [:]
@@ -76,41 +84,67 @@ struct AgentInteractionView: View {
     }
 
     private func editor(_ question: AgentInteraction.Question) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(question.title).font(.system(size: 12, weight: .medium)).lineSpacing(2)
+        VStack(alignment: .leading, spacing: 9) {
+            Text(question.title).font(.system(size: 13, weight: .semibold)).lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
-                let selected = answers[question.id] == option
-                Button { setAnswer(option, for: question.id) } label: {
-                    HStack(alignment: .top, spacing: 7) {
-                        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                            .foregroundStyle(selected ? NotchDesign.accent : NotchDesign.secondary)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(option).fixedSize(horizontal: false, vertical: true)
-                            if question.optionDescriptions.indices.contains(index), !question.optionDescriptions[index].isEmpty {
-                                Text(question.optionDescriptions[index]).foregroundStyle(NotchDesign.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !question.options.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
+                        let selected = answers[question.id] == option
+                        if index > 0 {
+                            Rectangle().fill(NotchDesign.divider).frame(height: 0.5).padding(.leading, 32)
                         }
-                        Spacer(minLength: 0)
-                    }.font(.system(size: 11)).padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selected ? NotchDesign.accent.opacity(0.12) : .white.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("interaction-option-\(request.id)-\(question.id)-\(index)")
+                        Button { setAnswer(option, for: question.id) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .symbolRenderingMode(.palette).foregroundStyle(.white, NotchDesign.control)
+                                } else {
+                                    Image(systemName: "circle").foregroundStyle(NotchDesign.muted)
+                                }
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(option).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                                    if question.optionDescriptions.indices.contains(index), !question.optionDescriptions[index].isEmpty {
+                                        Text(question.optionDescriptions[index]).foregroundStyle(NotchDesign.secondary)
+                                            .font(.system(size: 10.5)).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }.font(.system(size: 12)).padding(.horizontal, 10).padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(selected ? NotchDesign.control.opacity(0.12) : .clear)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("interaction-option-\(request.id)-\(question.id)-\(index)")
+                    }
+                }
+                .background(.white.opacity(0.045))
+                .clipShape(RoundedRectangle(cornerRadius: 9))
             }
             if request.questions.count > 1 { answerField(question) }
         }
     }
 
-    @ViewBuilder private func answerField(_ question: AgentInteraction.Question) -> some View {
-        if question.secret {
-            SecureField(L10n.tr("Ваш ответ"), text: answer(question.id)).textFieldStyle(.roundedBorder)
-        } else {
-            TextField(L10n.tr("Ваш ответ"), text: answer(question.id), axis: .vertical)
-                .lineLimit(1...4).textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("interaction-answer-" + question.id)
-        }
+    private func answerField(_ question: AgentInteraction.Question) -> some View {
+        Group {
+            if question.secret {
+                SecureField(L10n.tr("Ваш ответ"), text: answer(question.id))
+            } else {
+                TextField(L10n.tr("Ваш ответ"), text: answer(question.id), axis: .vertical)
+                    .lineLimit(1...4)
+                    .accessibilityIdentifier("interaction-answer-" + question.id)
+            }
+        }.textFieldStyle(.plain).font(.system(size: 12))
+            .focused($focusedAnswer, equals: question.id)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background(.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(
+                    focusedAnswer == question.id ? NotchDesign.control : NotchDesign.divider, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
     }
 
     private var actions: some View {
@@ -135,12 +169,12 @@ struct AgentInteractionView: View {
         }
         ForEach(primary.sorted { $0.destructive && !$1.destructive }) { action in
             Button(L10n.tr(action.label)) { model.respondToInteraction(request, action: action.id) }
-                .buttonStyle(NotchActionButtonStyle(prominent: !action.destructive, destructive: action.destructive))
+                .buttonStyle(InteractionButtonStyle(primary: !action.destructive))
                 .accessibilityIdentifier("interaction-action-" + request.id + "-" + action.id)
         }
         if !request.isApproval {
             Button(L10n.tr("Ответить")) { model.respondToInteraction(request, answers: answers) }
-                .buttonStyle(NotchActionButtonStyle(prominent: true))
+                .buttonStyle(InteractionButtonStyle(primary: true))
                 .disabled(!request.accepts(answers: answers))
                 .accessibilityIdentifier("interaction-submit-" + request.id)
         }
@@ -153,5 +187,22 @@ struct AgentInteractionView: View {
 
     private func answer(_ id: String) -> Binding<String> {
         Binding(get: { answers[id] ?? "" }, set: { setAnswer($0, for: id) })
+    }
+}
+
+/// Identical metrics for all choices. Only the primary action uses the Mac's accent.
+private struct InteractionButtonStyle: ButtonStyle {
+    let primary: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 14).frame(minHeight: 30)
+            .foregroundStyle(.white)
+            .background(primary ? NotchDesign.control : NotchDesign.selected, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.72 : 1)
     }
 }

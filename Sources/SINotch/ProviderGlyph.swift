@@ -40,7 +40,7 @@ struct ProviderBadge: View {
         let id = ProviderArtwork.badgeID(for: provider)
         ProviderGlyph(provider: id, size: 20)
             .frame(width: 30, height: 30)
-            .background(ProviderStyle(provider: id).color.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+            .background(.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 8))
             .accessibilityHidden(true)
     }
 }

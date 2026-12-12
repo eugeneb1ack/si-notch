@@ -3,6 +3,14 @@ import AppKit
 
 typealias NotchDesign = NotchPalette
 
+extension NotchPalette {
+    // Keep the camera black. Only controls and content get raised surfaces.
+    static let surface = Color(red: 0.082, green: 0.084, blue: 0.095)
+    static let divider = Color.white.opacity(0.095)
+    static let selected = Color.white.opacity(0.105)
+    static let control = Color(nsColor: .controlAccentColor)
+}
+
 struct BrandMark: View {
     var size: CGFloat = 24
     var body: some View {

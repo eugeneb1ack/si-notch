@@ -273,7 +273,20 @@ final class AppModel: ObservableObject {
             return headerHeight + agentsSectionHeight + 52 + (rows == 0 ? 56 : CGFloat(rows) * 32)
         }
         if showingHistory { return headerHeight + agentsSectionHeight + 420 }
-        if showingAttention { return headerHeight + agentsSectionHeight + (attentionCount == 0 ? 150 : 484) }
+        if showingAttention {
+            let items = attentionItems
+            let current = items.first { $0.id == selectedAttention } ?? items.first
+            let request = current?.request
+            let long = (request?.questions.count ?? 0) > 1 || (request?.questions.first?.options.count ?? 0) > 3 ||
+                (request?.detail.count ?? 0) > 240 || (request?.questions.first?.title.count ?? 0) > 140
+            let content: CGFloat
+            if items.isEmpty { content = 150 }
+            else if long || request == nil { content = 450 }
+            else if items.count > 1 { content = 302 }
+            else if request?.isApproval == true { content = 235 }
+            else { content = 302 }
+            return headerHeight + agentsSectionHeight + content
+        }
         if sessions.isEmpty { return headerHeight + (quiet ? 204 : 180) + agentsSectionHeight }
         let filters: CGFloat = 38
         let searchHeight: CGFloat = sessions.count > 3 || !search.isEmpty ? 44 : 0
@@ -286,7 +299,7 @@ final class AppModel: ObservableObject {
                                           showModel: defaults.bool(forKey: "showModel"),
                                           showReasoning: defaults.bool(forKey: "showReasoning"))
             return height + (measuredSessionHeights[session.id] ??
-                            (estimate + (selectedID == session.id || pending[session.id] != nil ? 100 : 0))) + 2
+                            (estimate + (selectedID == session.id || pending[session.id] != nil ? 100 : 0))) + 5
         }
         return headerHeight + 14 + filters + searchHeight + footer + agentsSectionHeight + (filtered.isEmpty ? 78 : cards)
     }

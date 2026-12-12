@@ -7,6 +7,6 @@ enum NotchPalette {
     static let ink = Color(red: 0.055, green: 0.067, blue: 0.065)
     static let secondary = Color.white.opacity(0.72)
     static let muted = Color.white.opacity(0.56)
-    static let work = Color(red: 0.40, green: 0.89, blue: 0.56)
-    static let attention = Color.orange
+    static let work = Color(red: 0.47, green: 0.84, blue: 0.71)
+    static let attention = Color(red: 0.46, green: 0.73, blue: 1.0)
 }

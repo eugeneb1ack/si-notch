@@ -14,7 +14,7 @@ extension AgentStatus {
         switch self { case .idle: return L10n.tr("На связи"); case .working: return L10n.tr("В работе"); case .waiting: return L10n.tr("Ждёт ответа"); case .approval: return L10n.tr("Нужно разрешение"); case .completed: return L10n.tr("Готово"); case .failed: return L10n.tr("Ошибка"); case .ended: return L10n.tr("Завершена") }
     }
     var tint: Color {
-        switch self { case .working: return NotchPalette.work; case .approval, .waiting: return NotchPalette.attention; case .failed: return Color(red: 1, green: 0.47, blue: 0.43); case .completed: return Color(red: 0.48, green: 0.79, blue: 1); default: return .gray }
+        switch self { case .working: return NotchPalette.work; case .approval, .waiting: return NotchPalette.attention; case .failed: return Color(red: 1, green: 0.47, blue: 0.43); case .completed: return Color(red: 0.69, green: 0.73, blue: 0.8); default: return .gray }
     }
     var symbol: String {
         switch self { case .idle: return "circle.dotted"; case .working: return "waveform"; case .waiting: return "bubble.left"; case .approval: return "hand.raised"; case .completed: return "checkmark"; case .failed: return "exclamationmark.triangle"; case .ended: return "stop" }
@@ -179,7 +179,7 @@ struct IslandView: View {
                     else if model.sessions.isEmpty { emptyState }
                     else {
                         ScrollView {
-                            LazyVStack(spacing: 2) {
+                            LazyVStack(spacing: 5) {
                                 ForEach(model.filtered) { session in
                                     SessionCard(session: session, model: model)
                                         .background(GeometryReader { geometry in
@@ -213,7 +213,7 @@ struct IslandView: View {
                 let selected = model.activeFilter == filter
                 let attention = filter == "Внимание"
                 let count = attention ? model.attentionCount : filter == "В работе" ? model.workingCount : 0
-                let color = attention ? NotchPalette.attention : NotchPalette.work
+                let color = attention ? NotchDesign.attention : NotchDesign.work
                 Button { model.activeFilter = filter } label: {
                     HStack(spacing: 4) {
                         Text(L10n.tr(filter)).lineLimit(1).minimumScaleFactor(0.85)
@@ -221,17 +221,18 @@ struct IslandView: View {
                             Text(count > 99 ? "99+" : "\(count)")
                                 .monospacedDigit().fontWeight(.semibold).foregroundStyle(color)
                                 .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
-                                .background(color.opacity(0.14), in: Capsule()).fixedSize()
+                                .background(color.opacity(0.13), in: Capsule()).fixedSize()
                         }
                     }
-                    .font(.system(size: 10, weight: .medium)).padding(.horizontal, narrow ? 6 : 10).frame(height: 27)
-                    .foregroundStyle(attention && count > 0 ? color : selected ? .white : NotchDesign.secondary)
-                    .background(selected ? (attention && count > 0 ? color.opacity(0.14) : .white.opacity(0.14)) : .clear, in: Capsule())
-                    .contentShape(Capsule())
+                    .font(.system(size: narrow ? 10 : 11, weight: selected ? .semibold : .medium))
+                    .padding(.horizontal, narrow ? 6 : 10).frame(height: 27)
+                    .foregroundStyle(selected ? .white : NotchDesign.secondary)
+                    .background(selected ? NotchDesign.selected : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 0)
-        }.padding(.horizontal, narrow ? 12 : 20).padding(.bottom, 10)
+        }.padding(.horizontal, narrow ? 12 : 16).padding(.bottom, 8)
     }
 
     var navigation: some View {
@@ -241,7 +242,8 @@ struct IslandView: View {
                 navigationTab(title: L10n.tr("agents.sessions"), symbol: "list.bullet", tab: .sessions)
                 navigationTab(title: L10n.tr("crons.title"), symbol: "clock", tab: .crons)
                 navigationTab(title: L10n.tr("agents.title"), symbol: "terminal", tab: .agents)
-            }.padding(.horizontal, 16).frame(height: 39)
+            }.padding(3).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 16).frame(height: 39)
         }
     }
     func navigationTab(title: String, symbol: String, tab: IslandTab) -> some View {
@@ -258,7 +260,7 @@ struct IslandView: View {
                 }
             }.font(.system(size: 11, weight: .medium)).frame(maxWidth: .infinity).frame(height: 27)
                 .foregroundStyle(model.tab == tab ? .white : NotchDesign.secondary)
-                .background(model.tab == tab ? .white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .background(model.tab == tab ? NotchDesign.selected : .clear, in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(model.tab == tab ? .isSelected : [])
     }
@@ -379,12 +381,12 @@ struct SessionCard: View {
                                     .accessibilityHidden(true)
                             }
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(info.primaryTitle).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(.white.opacity(0.94))
+                            Text(info.primaryTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.94))
                                 .lineLimit(selected ? 3 : 2).fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 6) {
                                 Text(info.providerName).lineLimit(1)
                                     .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(ProviderStyle(provider: ProviderArtwork.badgeID(for: info.providerID)).color)
+                                    .foregroundStyle(NotchDesign.secondary)
                                 if showProject, let project = info.projectName, !info.projectIsTitle {
                                     Text("·").foregroundStyle(NotchDesign.muted)
                                     Label(project, systemImage: "folder").lineLimit(1).truncationMode(.middle)
@@ -410,7 +412,7 @@ struct SessionCard: View {
             }
             HStack(spacing: 6) {
                 ZStack {
-                    if session.status == .working { PixelTerminalIndicator(color: providerStyle.color).transition(.opacity) }
+                    if session.status == .working { PixelTerminalIndicator(color: session.status.tint).transition(.opacity) }
                     else { Image(systemName: session.status.symbol).font(.system(size: 10, weight: .medium)).transition(.opacity) }
                 }.frame(width: 14, height: 15).animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: session.status)
                 Text(session.status.label).font(.system(size: 10, weight: .medium)).contentTransition(.opacity)
@@ -433,9 +435,14 @@ struct SessionCard: View {
                         .font(.system(size: 9)).foregroundStyle(NotchDesign.secondary)
                 }
                 if showSubagents, !session.subagents.isEmpty { Label("\(session.subagents.count)", systemImage: "person.2").font(.system(size: 9)).foregroundStyle(NotchDesign.secondary) }
+                if model.expandedPanelWidth >= 500 {
+                    SessionTraits(model: model, session: session, info: info)
+                }
             }.foregroundStyle(session.status.tint)
                 .contentShape(Rectangle()).onTapGesture { model.activateSession(session) }
-            SessionTraits(model: model, session: session, info: info)
+            if model.expandedPanelWidth < 500 {
+                SessionTraits(model: model, session: session, info: info)
+            }
             if !selected, showActivity, let summary = info.summary, model.pending[session.id] == nil {
                 Text(summary).font(.system(size: max(10, min(16, fontSize)))).foregroundStyle(NotchDesign.secondary)
                     .lineSpacing(2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -465,7 +472,7 @@ struct SessionCard: View {
             } else if model.pending[session.id] == nil && needsAgentResponse {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(L10n.tr(session.status == .approval ? "interaction.approvalInAgent" : "interaction.answerInAgent", info.providerName))
-                        .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: 11)).foregroundStyle(NotchDesign.secondary).fixedSize(horizontal: false, vertical: true)
                     if !model.defaults.bool(forKey: "disableClickJump"), !model.isRemoteSession(session), SessionDestination.resolve(session) != nil {
                         Button(L10n.tr("interaction.openAgent", info.providerName)) { model.jump(session) }
                             .buttonStyle(NotchActionButtonStyle(prominent: true))
@@ -548,16 +555,13 @@ struct SessionCard: View {
             }
         }
         .padding(13)
-        .background(RoundedRectangle(cornerRadius: 11).fill(providerStyle.color.opacity(selected ? 0.07 : 0.025)))
+        .background(RoundedRectangle(cornerRadius: 11).fill(selected ? NotchDesign.surface : .white.opacity(0.042)))
         .overlay {
             if needsAgentResponse || model.pending[session.id] != nil {
-                RoundedRectangle(cornerRadius: 11).strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 11).strokeBorder(NotchDesign.attention.opacity(0.32), lineWidth: 0.75)
             } else if selected {
-                RoundedRectangle(cornerRadius: 11).strokeBorder(providerStyle.color.opacity(0.22), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 11).strokeBorder(NotchDesign.divider, lineWidth: 0.75)
             }
-        }
-        .overlay(alignment: .bottom) {
-            if !selected { Rectangle().fill(.white.opacity(0.055)).frame(height: 0.5).padding(.horizontal, 13) }
         }
     }
 }
