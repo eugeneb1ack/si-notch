@@ -43,11 +43,15 @@ struct CodexDesktopState {
         return true
     }
 
-    func event(sessionID: String, now: Date = Date()) -> AgentEvent? {
-        guard root["id"] as? String == sessionID else { return nil }
+    var latestTurn: [String: Any] {
         let history = ((root["turnHistory"] as? [String: Any])?["history"] as? [String: Any])?["entitiesByKey"] as? [String: Any]
         let turns = (history?.values.compactMap { $0 as? [String: Any] } ?? []) + (root["turns"] as? [[String: Any]] ?? [])
-        let turn = turns.max { ($0["turnStartedAtMs"] as? Double ?? 0) < ($1["turnStartedAtMs"] as? Double ?? 0) } ?? [:]
+        return turns.max { ($0["turnStartedAtMs"] as? Double ?? 0) < ($1["turnStartedAtMs"] as? Double ?? 0) } ?? [:]
+    }
+
+    func event(sessionID: String, now: Date = Date()) -> AgentEvent? {
+        guard root["id"] as? String == sessionID else { return nil }
+        let turn = latestTurn
         let items = turn["items"] as? [[String: Any]] ?? []
         let historyItems = HistoryContent.bounded(items.enumerated().suffix(64).compactMap { index, item -> AgentHistoryItem? in
             let id = item["id"] as? String ?? "item-\(index)"
@@ -151,8 +155,13 @@ struct CodexDesktopState {
         var open: Set<String> = [], replied: Set<String> = [], superseded: Set<String> = []
         for item in items {
             switch item["type"] as? String {
-            case "userMessage": replied.formUnion(open)
-            case "steeringUserMessage" where item["status"] as? String == "accepted": replied.formUnion(open)
+            case "userMessage", "steeringUserMessage":
+                guard item["type"] as? String == "userMessage" || item["status"] as? String == "accepted" else { continue }
+                // A structured answer resolves only the listed question IDs.
+                let blocks = (item["content"] ?? item["input"]) as? [[String: Any]] ?? []
+                if !blocks.contains(where: { replyQuestionIDs($0["text"] as? String ?? "") != nil }) {
+                    replied.formUnion(open)
+                }
             case "agentMessage" where item["phase"] as? String != "analysis":
                 superseded.formUnion(replied)
                 open.subtract(replied)

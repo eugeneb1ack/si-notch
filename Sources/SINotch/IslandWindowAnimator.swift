@@ -18,6 +18,7 @@ final class IslandWindowAnimator: NSObject {
     private var displayLink: CADisplayLink?
     private var began: TimeInterval = 0
     private let onFrame: ((FrameTiming) -> Void)?
+    private let onSettled: (() -> Void)?
     var isRunning: Bool { displayLink != nil }
 
     var velocity: IslandFrameMotion.Velocity {
@@ -25,7 +26,8 @@ final class IslandWindowAnimator: NSObject {
     }
 
     init(window: NSWindow, destination: NSRect, transition: IslandFrameMotion.Transition, framesPerSecond: Int,
-         initialVelocity: IslandFrameMotion.Velocity = .init(), onFrame: ((FrameTiming) -> Void)? = nil) {
+         initialVelocity: IslandFrameMotion.Velocity = .init(), onFrame: ((FrameTiming) -> Void)? = nil,
+         onSettled: (() -> Void)? = nil) {
         self.window = window
         self.destination = destination
         self.transition = transition
@@ -33,6 +35,7 @@ final class IslandWindowAnimator: NSObject {
                                    transition: transition, initialVelocity: initialVelocity)
         self.framesPerSecond = Double(max(30, min(120, framesPerSecond)))
         self.onFrame = onFrame
+        self.onSettled = onSettled
         super.init()
     }
 
@@ -66,6 +69,7 @@ final class IslandWindowAnimator: NSObject {
         if motion.isSettled(at: elapsed) || elapsed >= 1.5 {
             window.setFrame(destination, display: true, animate: false)
             stop()
+            onSettled?()
             return
         }
         let frame = motion.frame(at: elapsed)

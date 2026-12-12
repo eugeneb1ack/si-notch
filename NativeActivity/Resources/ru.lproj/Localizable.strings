@@ -1,0 +1,11 @@
+"Working" = "В работе";
+"Attention" = "Внимание";
+"Input needed" = "Нужен ответ";
+"Open Sessions" = "К сессиям";
+"Approval needed" = "Нужно подтверждение";
+"All quiet" = "Пока тихо";
+"Agent" = "Агент";
+"Selected sessions" = "Сессий в этой группе";
+"Other waiting: %lld · Working: %lld" = "Ещё ждут: %lld · В работе: %lld";
+"Other waiting: %lld" = "Ещё ждут: %lld";
+"Other working: %lld" = "Ещё в работе: %lld";

@@ -245,7 +245,7 @@
 "settings.hideWhenIdle" = "Hide when idle";
 "settings.hideWhenIdleHelp" = "The island hides after 30 seconds without active work or a pending request. New activity or interaction brings it back.";
 "settings.hideInFullScreen" = "Hide in full-screen apps";
-"settings.hideInFullScreenHelp" = "Stay hidden during full-screen apps and videos. Hover near the camera or top center to open; move away to hide again. The keyboard shortcut also works.";
+"settings.hideInFullScreenHelp" = "Keep the notch hidden in full screen until you choose Open si-notch from the menu bar.";
 "settings.suppressTargetFrontmost" = "Do not auto-expand over the target app";
 "settings.suppressTargetHelp" = "Uses the event’s app address to detect the frontmost app. This is an app-level approximation, not terminal-tab detection.";
 "settings.dismissOutside" = "Collapse automatic expansion on outside click";
@@ -766,3 +766,37 @@
 
 "crons.sourcesTruncated" = "Not all tasks are shown: %@";
 "crons.noLoadedJobs" = "No matching tasks in the loaded results";
+"live.start" = "Show Live Activity";
+"live.stop" = "End activity";
+"live.unavailable" = "macOS could not start the Live Activity. Check the app’s Live Activities setting and try again.";
+"live.presentation" = "Session display";
+"live.notchMode" = "Notch";
+"live.activityMode" = "Live Activity";
+"live.requiresSupport" = "Live Activity requires macOS 27.3 or newer and a build with native support.";
+"live.modeHelp" = "Only macOS shows the indicator in this mode. If it is unavailable, reopen SI Notch from Applications or use your Sessions shortcut. The gear in Sessions opens Settings.";
+"live.idle" = "System Live Activity is ready to start";
+"live.waiting" = "Opens when SI Notch comes to the foreground";
+"live.active" = "Live Activity active";
+"live.stopped" = "System Live Activity was dismissed";
+"live.switching" = "Ending Live Activity…";
+"live.openSessions" = "Open Sessions";
+
+"request.count" = "Requests · %d";
+"request.continuation" = "Follow-up";
+"request.expanded" = "Expanded";
+"request.collapsed" = "Collapsed";
+"request.showMore" = "More requests";
+"request.noPrompt" = "Request text unavailable";
+"request.openRecord" = "Open full record";
+"request.noContent" = "This record is no longer available";
+"request.moreMessages" = "More messages in the full record";
+"request.currentPending" = "Current request · not in History";
+"request.recordsCount" = "Records · %d";
+"attention.empty" = "No requests or errors";
+"attention.previous" = "Previous request";
+"attention.next" = "Next request";
+"attention.review" = "Review requests";
+"attention.remaining" = "Time left to reply in the island";
+"attention.more" = "More decisions";
+"session.effortDifference" = "The session is set to %@. The current turn started with %@.";
+"attention.expired" = "The reply window in the notch has closed. Answer in %@.";

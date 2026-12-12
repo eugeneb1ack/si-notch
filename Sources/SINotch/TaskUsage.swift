@@ -67,6 +67,9 @@ struct TaskUsageIndex: Sendable {
         func owner(_ session: UsageSession, _ turn: String?, rootSession: String? = nil, rootTurn: String? = nil) -> (String, String)? {
             if let rootSession, let rootTurn { return (rootSession, rootTurn) }
             guard let turn else { return nil }
+            if session.turnInfo?[turn]?.parentSessionKey == nil {
+                return session.parentID == nil ? (session.id, turn) : nil
+            }
             var key = session.id, current = turn, seen = Set<String>()
             for _ in 0..<32 {
                 guard seen.insert(UsageTask.key(session: key, turn: current)).inserted else { return nil }
@@ -85,7 +88,10 @@ struct TaskUsageIndex: Sendable {
             let root = target.flatMap { rows[$0.0] }
             let info = target.flatMap { rows[$0.0]?.turnInfo?[$0.1] }
             let record = titles[key]
-            var task = buckets[key] ?? UsageTask(id: key, memberIDs: [key], sessionKey: target?.0,
+            // Move the bucket out before growing its arrays/sets. A lookup
+            // would leave a second owner in the dictionary and copy the
+            // growing request array on each append within a long task.
+            var task = buckets.removeValue(forKey: key) ?? UsageTask(id: key, memberIDs: [key], sessionKey: target?.0,
                 turnID: target?.1, provider: root?.provider ?? session.provider, title: record?.title,
                 startedAt: record?.startedAt ?? info?.startedAt ?? date, updatedAt: date,
                 status: record?.status ?? info?.status, unassigned: target == nil)
@@ -100,7 +106,10 @@ struct TaskUsageIndex: Sendable {
                 add(nil, session: session, turn: turn, date: info.startedAt)
             }
             var represented: [String: TokenCounts] = [:]
-            for request in (session.requests ?? [:]).values.sorted(by: { $0.id < $1.id }) {
+            let requests = session.requests ?? [:]
+            let order = requests.map { (key: $0.key, id: $0.value.id) }.sorted { $0.id < $1.id }
+            for (key, _) in order {
+                guard let request = requests[key] else { continue }
                 represented[request.aggregateID] = (represented[request.aggregateID] ?? .zero).adding(request.counts)
                 let item = TaskUsageItem(id: session.id + ":" + request.id, sessionKey: session.id, counts: request.counts,
                     date: request.date, model: request.model, isRequest: true, kind: request.kind)

@@ -1,0 +1,132 @@
+import Foundation
+import SINotchCore
+import XCTest
+@testable import SINotch
+
+final class AttentionQueueTests: XCTestCase {
+    private let id = UUID().uuidString, turn = UUID().uuidString
+    private let lifetime = ProcessInfo.processInfo.systemUptime + 120
+
+    private func question(_ key: String, secret: Bool = false) -> CodexInteraction {
+        CodexInteraction(id: key, sessionID: id, turnID: turn, method: "thread-follower-steer-turn",
+            requestID: nil, detail: "", questions: [.init(id: "q", title: key, options: ["A", "B"],
+                optionDescriptions: [], secret: secret)], actions: [], cwd: "", expiresAt: lifetime, local: true)
+    }
+
+    private func snapshot(_ requests: [CodexInteraction]) -> [String: CodexLocalSession] {
+        [id: CodexLocalSession(id: id, turn: turn, model: "gpt-6.3-astra", effort: "max", title: nil,
+             path: nil, requests: requests, attention: requests.isEmpty ? nil : .waiting, attentionID: requests.first?.id)]
+    }
+
+    @MainActor
+    func testLiveQuestionSurvivesOtherToolsAndNewRequestsAreAudible() throws {
+        let defaults = UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!
+        var cues = 0
+        let player = EventSoundPlayer(defaults: defaults) { data, _ in
+            if data == EventSoundPlayer.wavData(for: .attention) { cues += 1 }
+            return true
+        }
+        let model = AppModel(defaults: defaults, soundPlayer: player)
+        defer { model.shutdown() }
+        defaults.set(true, forKey: "sound")
+        let start = AgentEvent(sessionID: id, provider: "codex", kind: .working,
+                               modelName: "gpt-6.3-astra", reasoningEffort: "xhigh", turnID: turn)
+        model.receive(try JSONEncoder().encode(start), suppressPresentation: true) { _ in }
+        model.receiveLocalSessions(snapshot([]), bootstrap: true)
+        let session = try XCTUnwrap(model.store.sessions[id])
+        XCTAssertEqual(session.reasoningEffort, "xhigh")
+        XCTAssertEqual(model.displayEffort(session), "max")
+        model.activeFilter = "В работе"
+        let first = question("one"), second = question("two")
+        model.receiveLocalSessions(snapshot([first]), bootstrap: false)
+        XCTAssertTrue(model.showingAttention)
+        XCTAssertEqual(model.attentionCount, 1)
+        XCTAssertEqual(cues, 1)
+        model.receiveLocalSessions(snapshot([first]), bootstrap: false)
+        model.receive(try JSONEncoder().encode(AgentEvent(sessionID: id, provider: "codex", kind: .toolStarted, turnID: turn))) { _ in }
+        XCTAssertEqual(model.store.sessions[id]?.status, .waiting)
+        XCTAssertEqual(cues, 1)
+        model.receiveLocalSessions(snapshot([first, second]), bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 2)
+        XCTAssertEqual(cues, 2)
+        model.receiveLocalSessions(snapshot([second]), bootstrap: false)
+        XCTAssertEqual(cues, 2)
+        model.receiveLocalSessions(snapshot([]), bootstrap: false)
+        XCTAssertTrue(model.attentionItems.isEmpty)
+        XCTAssertEqual(model.workingCount, 1)
+        XCTAssertEqual(model.activeFilter, "В работе")
+    }
+
+    @MainActor
+    func testReopeningPrioritizesActionableRequestOverExpiredSelectionWithoutStealingDraft() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        var expired = question("old")
+        expired.expiresAt = 0
+        model.receiveLocalSessions(snapshot([expired]), bootstrap: true)
+        model.activeFilter = "Внимание"
+        model.setExpanded(true)
+        model.selectAttention(try XCTUnwrap(model.attentionItems.first?.id))
+        model.setExpanded(false)
+        let fresh = question("new")
+        model.receiveLocalSessions(snapshot([expired, fresh]), bootstrap: false)
+        XCTAssertTrue(model.expanded)
+        XCTAssertEqual(model.selectedAttention?.requestID, fresh.id)
+        model.rememberDraft(["q": "Still editing"], for: fresh.presentation)
+        var urgent = question("urgent")
+        urgent.expiresAt -= 30
+        model.receiveLocalSessions(snapshot([expired, fresh, urgent]), bootstrap: false)
+        XCTAssertEqual(model.selectedAttention?.requestID, fresh.id)
+        XCTAssertEqual(model.interactionDrafts[fresh.id]?["q"], "Still editing")
+    }
+
+    @MainActor
+    func testQueueKeepsSelectionAndOnlyLiveNonsecretDrafts() throws {
+        let defaults = UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!
+        let model = AppModel(defaults: defaults)
+        defer { model.shutdown() }
+        let ten = (0..<10).map { question("q\($0)", secret: $0 == 9) }
+        model.receiveLocalSessions(snapshot(ten), bootstrap: true)
+        let items = model.attentionItems
+        XCTAssertEqual(items.map(\.id.requestID), ten.map(\.id))
+        guard items.count == 10 else { return }
+        model.selectAttention(items[7].id)
+        model.rememberDraft(["q": "B edited"], for: ten[7].presentation)
+        model.rememberDraft(["q": "private"], for: ten[9].presentation)
+        model.receiveLocalSessions(snapshot(Array(ten.dropFirst())), bootstrap: false)
+        XCTAssertEqual(model.selectedAttention, items[7].id)
+        XCTAssertEqual(model.interactionDrafts, ["q7": ["q": "B edited"]])
+        model.receiveLocalSessions(snapshot([ten[9]]), bootstrap: false)
+        XCTAssertTrue(model.interactionDrafts.isEmpty)
+        model.receive(try JSONEncoder().encode(AgentEvent(sessionID: id, provider: "codex", kind: .completed, turnID: turn))) { _ in }
+        model.codexResponder = { _, _, _, _ in XCTFail("Closed turn must not receive a reply") }
+        model.respondToInteraction(ten[9].presentation, answers: ["q": "A"])
+        XCTAssertTrue(model.interactions(for: id).isEmpty)
+    }
+
+    func testStructuredAnswerResolvesJustOneOfTenQuestions() throws {
+        let items = (0..<10).map { ["type": "agentMessage", "id": "call\($0)", "questions": [["title": "Question \($0)"]]] as [String: Any] }
+        var state = CodexInteractionState()
+        func applyItems(_ messages: [[String: Any]], revision: Int) -> [CodexInteraction] {
+            state.apply(["type": "snapshot", "revision": revision, "conversationState": [
+                "id": id, "turns": [["turnId": turn, "status": "inProgress", "items": messages]]]])
+            return state.requests(sessionID: id)
+        }
+        let ten = applyItems(items, revision: 1)
+        XCTAssertEqual(ten.count, 10)
+        let first = try XCTUnwrap(ten.first)
+        let response = try XCTUnwrap(first.response(action: nil, answers: [first.questions[0].id: "accepted"]))
+        let input = try XCTUnwrap(response.params["input"])
+        let rest = applyItems(items + [["type": "userMessage", "content": input], ["type": "agentMessage", "text": "OK"]], revision: 2)
+        XCTAssertEqual(rest.map(\.id), ten.dropFirst().map(\.id))
+    }
+
+    func testReasoningLevelsAndModelsHaveDistinctStableTints() {
+        let levels = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+        XCTAssertEqual(Set(levels.map(SessionTint.effort)).count, levels.count)
+        let names = ["gpt-6.3-astra", "gpt-6.2-astra", "claude-sonnet", "gemini-pro"]
+        XCTAssertEqual(Set(names.map(SessionTint.model)).count, names.count)
+        XCTAssertEqual(SessionTint.model("GPT-6.3-ASTRA"), SessionTint.model(names[0]))
+        XCTAssertEqual(SessionTint.effort("X-High"), SessionTint.effort("xhigh"))
+    }
+}

@@ -1,0 +1,11 @@
+"Working" = "进行中";
+"Attention" = "需处理";
+"Input needed" = "等待回复";
+"Open Sessions" = "打开会话";
+"Approval needed" = "等待批准";
+"All quiet" = "暂时安静";
+"Agent" = "智能体";
+"Selected sessions" = "当前组的会话数";
+"Other waiting: %lld · Working: %lld" = "其他等待：%lld · 进行中：%lld";
+"Other waiting: %lld" = "其他等待：%lld";
+"Other working: %lld" = "其他进行中：%lld";

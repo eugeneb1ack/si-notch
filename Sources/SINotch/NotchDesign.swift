@@ -1,11 +1,14 @@
 import SwiftUI
 import AppKit
 
-enum NotchDesign {
-    static let accent = Color(red: 0.57, green: 0.90, blue: 0.79)
-    static let ink = Color(red: 0.055, green: 0.067, blue: 0.065)
-    static let secondary = Color.white.opacity(0.72)
-    static let muted = Color.white.opacity(0.56)
+typealias NotchDesign = NotchPalette
+
+extension NotchPalette {
+    // Keep the camera black. Only controls and content get raised surfaces.
+    static let surface = Color(red: 0.082, green: 0.084, blue: 0.095)
+    static let divider = Color.white.opacity(0.095)
+    static let selected = Color.white.opacity(0.105)
+    static let control = Color(nsColor: .controlAccentColor)
 }
 
 struct BrandMark: View {

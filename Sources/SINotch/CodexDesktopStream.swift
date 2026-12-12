@@ -278,6 +278,9 @@ struct CodexDesktopFeed {
         var emittedAt: Date
         var fingerprint: AgentEvent
     }
+    let observationBeganAt: Date
+    init(observationBeganAt: Date = Date()) { self.observationBeganAt = observationBeganAt }
+
     private var entries: [String: Entry] = [:]
 
     func hasSnapshot(_ id: String) -> Bool { entries[id] != nil }
@@ -308,6 +311,12 @@ struct CodexDesktopFeed {
         if heartbeat { event.id = "desktop-stream:\(id):heartbeat:\(Int(now.timeIntervalSince1970))" }
         entries[id] = Entry(state: state, host: host, updatedAt: now,
                             emittedAt: emit ? now : previous!.emittedAt, fingerprint: fingerprint)
-        return (emit ? event : nil, previous == nil, false)
+        var restoring = previous == nil
+        if restoring, [.working, .waiting, .approvalRequested].contains(event.kind), event.turnID != nil,
+           let millis = state.latestTurn["turnStartedAtMs"] as? Double {
+            let start = Date(timeIntervalSince1970: millis / 1000)
+            restoring = !CodexSessionObservation.isLiveStart(start, observedSince: observationBeganAt, now: now)
+        }
+        return (emit ? event : nil, restoring, false)
     }
 }

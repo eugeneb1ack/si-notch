@@ -76,6 +76,21 @@ For integration coverage and known limitations, see [feature status](parity.md).
 
 Add `--qa-history-only` to render History list, detail and settings in three languages. It uses an exclusive temporary archive before agent services start, verifies persistence after Done clearing and store reopening, and clears only that fixture archive. It never reads or clears the user’s production History folder.
 
+## Performance and Live Activity
+
+Compare the same signed builds on the same Mac and macOS build. Use separate samples after warm-up for a closed panel with the native item visible, a working/attention sequence with the panel closed, and the expanded Sessions or Usage view. Keep the active display, settings, workload and sampling duration fixed. Record process physical footprint, CPU per core, logical writes and the widget process separately. A quiet snapshot is not a measurement of battery life, and a window display-link callback does not prove compositor frame rate.
+
+For UI invalidation, use the SwiftUI instrument's Update Groups and Cause & Effect graph. A Usage-only update should not invalidate the entire island; verify that a visible task, History and Usage settings still receive new counts. Use Allocations/VM Tracker for retained presentation state and File Activity for bursts of usage journal writes. Temporary tests use synthetic events and a separate private usage directory. Never clear a real journal to improve a performance result.
+
+```sh
+SI_NOTCH_PERF=1 swift test --filter testSyntheticStoreProjectionBenchmarkWhenRequested
+SI_NOTCH_PERF=1 swift test --filter testSyntheticUsageProjectionFootprintWhenRequested
+```
+
+This opt-in benchmark compares equivalent Live Activity summaries from 1,024 synthetic sessions, with and without traversal through the ordered card list. Repeat it with the same configuration; the time is for this calculation only. The separate usage benchmark records the isolated XCTest process footprint before and after requesting a projection from a synthetic 78,000-request archive; it does not measure the installed app. The normal suite also checks that hidden Usage views release their projection without preventing durable event acknowledgements or replay after reopening.
+
+Apple references: [SwiftUI performance](https://developer.apple.com/documentation/xcode/understanding-and-improving-swiftui-performance), [memory measurements](https://developer.apple.com/documentation/xcode/gathering-information-about-memory-use), [disk writes](https://developer.apple.com/documentation/xcode/reducing-disk-writes), and [ActivityKit content updates](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities).
+
 ## Token usage
 
 `TokenUsageTests` covers response/legacy mirrors, repeated cumulative totals, resumed counters, copied parent history, Pi cache buckets, private numeric persistence, partial tails and replay after restart. `CodexQuotaControllerTests` covers automatic startup, cached hydration, failed refreshes and signed-out clearing. Hermes adapter tests check normalized numeric fields, stable request identity and the child-to-session link.

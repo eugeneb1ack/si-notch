@@ -3,6 +3,9 @@ import Foundation
 /// Provider-independent presentation contract. Adapters own wire payloads and
 /// reply channels; the UI receives only the exact capabilities of this request.
 struct AgentInteraction: Identifiable, Equatable {
+    // Reserve the remaining server connections for live updates and status.
+    static let maximumPending = 16
+
     struct Question: Identifiable, Equatable {
         let id: String
         let title: String

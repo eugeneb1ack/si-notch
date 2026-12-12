@@ -21,6 +21,10 @@ struct UsageView: View {
                 Text(L10n.tr("usage.title")).tag(1)
             }.pickerStyle(.segmented).labelsHidden()
             if section == 1 { CodexUsageView(controller: quota) }
+            else if !usage.projectionReady {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 18)
+                    .accessibilityLabel(L10n.tr("tokens.catchingUp"))
+            }
             else if let id = usage.selectedID, let task = usage.tasks.first(where: { $0.id == id }) {
                 TaskUsageDetail(task: task, usage: usage, history: history)
             } else if let id = usage.selectedID, let selected = usage.sessions.first(where: { $0.id == id }) {
@@ -36,6 +40,7 @@ struct UsageView: View {
                 if showSessions { overview } else { TaskUsageList(usage: usage, history: history) }
             }
         }
+        .usagePresentation(usage, active: section == 0)
         .onAppear { quota.refreshIfNeeded(); usage.refresh() }
         .onChange(of: usage.selectedID) { _, id in if id != nil { section = 0 } }
     }
@@ -201,5 +206,29 @@ enum TokenFormat {
     static func exact(_ value: Int) -> String { value.formatted(.number.locale(Locale(identifier: L10n.language))) }
     static func compact(_ value: Int) -> String {
         value.formatted(.number.notation(.compactName).precision(.significantDigits(1...4)).locale(Locale(identifier: L10n.language)))
+    }
+}
+
+/// Projection consumers have independent identities because Settings can open
+/// while an existing detail still animates out. The worker stays active.
+private struct UsagePresentationDemandModifier: ViewModifier {
+    let usage: UsageController
+    let active: Bool
+    @State private var client = UUID()
+    @State private var presented = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { presented = true; usage.setPresentationVisible(active, client: client) }
+            .onChange(of: active) { _, value in
+                if presented { usage.setPresentationVisible(value, client: client) }
+            }
+            .onDisappear { presented = false; usage.setPresentationVisible(false, client: client) }
+    }
+}
+
+extension View {
+    func usagePresentation(_ usage: UsageController, active: Bool = true) -> some View {
+        modifier(UsagePresentationDemandModifier(usage: usage, active: active))
     }
 }

@@ -172,6 +172,9 @@ enum QAExporter {
                 for record in records { data.append(try JSONSerialization.data(withJSONObject: record)); data.append(10) }
                 try data.write(to: folder.appendingPathComponent(sid + ".jsonl"))
             }
+            let usageFixtureClient = UUID()
+            model.usage.setPresentationVisible(true, client: usageFixtureClient)
+            defer { model.usage.setPresentationVisible(false, client: usageFixtureClient) }
             model.usage.start(directory: directory.appendingPathComponent("usage-fixture"), roots: [
                 ("codex", root.appendingPathComponent("codex")), ("pi", root.appendingPathComponent("pi"))])
             model.usage.record(AgentEvent(sessionID: "qa-hermes", provider: "hermes", kind: .usageUpdated, title: "Research release notes",
@@ -251,8 +254,12 @@ enum QAExporter {
                     try await exportScreenViews()
                 } else if CommandLine.arguments.contains("--qa-history-only") {
                     try await exportHistory()
+                } else if CommandLine.arguments.contains("--qa-session-requests-only") {
+                    try await exportSessionRequests()
                 } else if CommandLine.arguments.contains("--qa-service-only") {
                     try await exportMemoryServices()
+                } else if CommandLine.arguments.contains("--qa-attention-only") {
+                    try await exportAttention()
                 } else if CommandLine.arguments.contains("--qa-interaction-only") {
                     try await verifyInteractions()
                 } else if CommandLine.arguments.contains("--qa-display-only") {
@@ -357,8 +364,8 @@ enum QAExporter {
             }
             try server.start()
             defer { server.stop(); try? files.removeItem(at: socketRoot) }
-            func send(_ kind: AgentEventKind, id: String, session: String = "qa-one", turn: String = "t1") async throws {
-                let data = try JSONEncoder().encode(AgentEvent(sessionID: session, provider: "custom", kind: kind, id: id, turnID: turn))
+            func send(_ kind: AgentEventKind, id: String, session: String = "qa-one", turn: String = "t1", question: String? = nil) async throws {
+                let data = try JSONEncoder().encode(AgentEvent(sessionID: session, provider: "custom", kind: kind, id: id, turnID: turn, attentionRequestID: question))
                 let response = try await Task.detached { try IPCClient(socketPath: socket).send(data, awaitReply: true) }.value
                 guard let response, (try? JSONSerialization.jsonObject(with: response) as? [String: Any])?["ok"] as? Bool == true else {
                     throw ExportError.fixtureNotApplied("sound IPC")
@@ -379,6 +386,69 @@ enum QAExporter {
             for i in 0..<8 { try await send(.working, id: "start", session: "qa-parallel-\(i)") }
             check("audio-ipc-parallel-sessions", outputs == 10,
                   "All eight distinct sessions reach the audio sink; no global sound cooldown is applied.")
+            try await send(.waiting, id: "ask-one", session: "qa-questions", question: "first")
+            try await send(.waiting, id: "echo-one", session: "qa-questions", question: "first")
+            try await send(.waiting, id: "ask-two", session: "qa-questions", question: "second")
+            check("audio-ipc-distinct-questions", outputs == 12, "Two questions in one turn produced two cues, including a silent echo.")
+        }
+
+        func exportAttention() async throws {
+            let model = delegate.model
+            overrides["quiet"] = false
+            overrides["panelWidth"] = 680.0
+            overrides["appLanguage"] = "ru"
+            overrides["codexAutoDetect"] = true
+            applyOverrides()
+            let titles = ["Сборка приложения", "Миграция данных", "Вёрстка сайта", "Снимки экрана", "Каталог музыки",
+                          "Проверка переводов", "Тесты интерфейса", "Обновление пакетов", "Архив отчётов", "Поиск по истории"]
+            let agents = ["codex", "claude", "pi", "hermes"]
+            let models = ["gpt-6.3-astra", "claude-sonnet", "gpt-6.2-astra", "gemini-pro"]
+            let efforts = ["max", "high", "xhigh", "medium"]
+            for i in (0..<4).reversed() {
+                model.inject(["event": "agent.working", "session_id": "qa-work-\(i)", "title": titles[i + 5],
+                              "provider": agents[i], "model": models[i], "reasoning_effort": efforts[i]])
+            }
+            let session = "qa-b129c2e0"
+            model.inject(["event": "agent.working", "session_id": session, "provider": "codex", "title": titles[0],
+                          "model": models[0], "reasoning_effort": efforts[0]])
+            let choice = CodexInteraction(id: "choice", sessionID: session, turnID: "qa-turn",
+                method: "thread-follower-steer-turn", requestID: nil, detail: "",
+                questions: [.init(id: "channel", title: "Какую сборку подготовить для тестирования?",
+                    options: ["Бета с новой панелью", "Текущая стабильная версия"],
+                    optionDescriptions: ["Проверить очередь запросов и новые цвета", ""], secret: false)],
+                actions: [], cwd: "", expiresAt: ProcessInfo.processInfo.systemUptime + 70)
+            model.receiveCodexInteractions(session, requests: [choice])
+            model.rememberDraft(["channel": "Бета с новой панелью"], for: choice.presentation)
+            for i in 1..<10 {
+                let question = i.isMultiple(of: 2)
+                model.inject(["event": question ? "agent.waiting" : "approval.request",
+                    "session_id": "qa-b129c2e\(i)", "provider": agents[i % 4], "title": titles[i],
+                    "model": models[i % 4], "reasoning_effort": efforts[i % 4], "question": question,
+                    "message": question ? "Что добавить в описание изменений?" : "swift test --filter HistoryStoreTests",
+                    "await_response": true, "request_id": "qa-reply-\(i)", "response_timeout": 75 + i])
+            }
+            model.activeFilter = "Внимание"
+            check("queue-ten", model.attentionCount == 10 && model.workingCount == 4, "Ten requests alongside four running sessions.")
+            try await settle(expanded: true)
+            try capturePanel(name: "attention-question", language: "ru")
+            model.moveSelection(1)
+            try await settle(expanded: true)
+            try capturePanel(name: "attention-approval", language: "ru")
+            overrides["panelWidth"] = 380.0
+            overrides["panelHeight"] = 360.0
+            applyOverrides()
+            try await settle(expanded: true)
+            try capturePanel(name: "attention-narrow", language: "ru")
+            model.moveSelection(-1)
+            try await settle(expanded: true)
+            try capturePanel(name: "attention-narrow-question", language: "ru")
+            overrides["panelWidth"] = 680.0
+            overrides["panelHeight"] = 560.0
+            applyOverrides()
+            model.activeFilter = "В работе"
+            for i in 0..<10 { model.dismiss("qa-b129c2e\(i)") }
+            try await settle(expanded: true)
+            try capturePanel(name: "session-colors", language: "ru")
         }
 
         func verifyInteractions() async throws {
@@ -622,6 +692,96 @@ enum QAExporter {
             model.history.clear(); model.history.shutdown(); try await pause(0.1)
             check("history-clear", model.history.records.isEmpty && model.sessions.isEmpty,
                   "Clear removes only the isolated QA archive and leaves the live session store alone.")
+        }
+
+        func exportSessionRequests() async throws {
+            // Executed before AppModel.start, with synthetic text and an
+            // exclusive archive. No real transcripts or services are used.
+            let model = delegate.model
+            let history = model.history
+            history.configure(HistoryPolicy(enabled: true, count: 50, megabytes: 5))
+            history.start(directory: directory.appendingPathComponent("session-requests-fixture"))
+            defer { history.shutdown() }
+            let base = Date()
+            let prompts = [
+                ("first", "Check the original requirements", "The requirements are ready to review."),
+                ("second", "What could we simplify?", "The session can stay open across repeated requests."),
+                ("third", "Show an example for Lane", "A worker can keep the same conversation identity."),
+                ("fourth", "Verify the result one more time", "The four requests have one parent session.")
+            ]
+            func append(_ prompt: (String, String, String), index: Int, connection: String) {
+                let at = base.addingTimeInterval(Double(index - 12) * 60)
+                var session = AgentSession(id: "qa-shared-session", provider: "hermes", title: "Request review",
+                    projectPath: "/qa/si-notch", status: .completed, createdAt: at)
+                session.connectionID = connection
+                let event = AgentEvent(sessionID: session.id, provider: session.provider, kind: .completed,
+                    timestamp: at, title: session.title, projectPath: session.projectPath,
+                    firstPrompt: prompt.1, turnID: "qa-turn-" + prompt.0,
+                    connectionID: connection, historyItems: [
+                        .init(id: "user-" + prompt.0, role: .user, text: prompt.1),
+                        .init(id: "reply-" + prompt.0, role: .assistant, text: prompt.2)
+                    ])
+                history.record(event, session: session)
+            }
+            for (index, prompt) in prompts.enumerated() { append(prompt, index: index, connection: "qa-connection-a") }
+            append(("other", "Unrelated request on the other host", "This belongs to the other card."), index: 4,
+                   connection: "qa-connection-b")
+            let flushed = await history.finishPendingWrites()
+            check("session-requests-fixture-durable", flushed && history.records.count == 5,
+                "Five synthetic native turns are indexed across two distinct remote connections.")
+            let groups = history.sessionGroups(matching: "")
+            guard let group = groups.first(where: { $0.turnCount == 4 }) else {
+                throw ExportError.fixtureNotApplied("session request groups")
+            }
+            check("session-requests-isolate-connection", groups.count == 2 && groups.map(\.turnCount).sorted() == [1, 4],
+                "The same upstream session identifier does not merge separate remote connections.")
+            let timeline = HistorySessionTimeline()
+            timeline.activate(history, sessionKey: group.id)
+            check("session-requests-initial-window", timeline.totalCount == 4 && timeline.rows.count == 3 && timeline.hasMore,
+                "The disclosure starts with three of the four newest known turns.")
+            timeline.showMore()
+            check("session-requests-show-more", timeline.rows.count == 4 && !timeline.hasMore,
+                  "Showing older requests stays inside this session.")
+            guard let newest = timeline.rows.first else { throw ExportError.fixtureNotApplied("session requests") }
+            timeline.toggle(newest.id)
+            for _ in 0..<20 {
+                if timeline.detail?.id == newest.id { break }
+                try await pause(0.03)
+            }
+            check("session-requests-open-exact-body", timeline.detail?.id == newest.id &&
+                timeline.detail?.items.contains(where: { $0.role == .user && $0.text == prompts[3].1 }) == true,
+                "A disclosure opens the exact user message of the chosen turn, not the other host’s turn.")
+            timeline.deactivate()
+
+            func openedTimeline() async throws -> HistorySessionTimeline {
+                let client = HistorySessionTimeline()
+                client.activate(history, sessionKey: group.id)
+                client.toggle(newest.id)
+                for _ in 0..<20 {
+                    if client.detail?.id == newest.id { return client }
+                    try await pause(0.03)
+                }
+                throw ExportError.fixtureNotApplied("session request disclosure")
+            }
+
+            for language in ["en", "ru", "zh-Hans"] {
+                overrides["appLanguage"] = language; applyOverrides()
+                let historyTimeline = try await openedTimeline()
+                try await captureHosted(
+                    HistoryView(history: history, usage: model.usage, initialExpandedSessionKey: group.id,
+                                timeline: historyTimeline, openUsage: { _ in })
+                        .preferredColorScheme(.dark).background(.black),
+                    name: "history-session-requests-\(language)", language: language, size: NSSize(width: 470, height: 660))
+                historyTimeline.deactivate()
+                let cardTimeline = try await openedTimeline()
+                try await captureHosted(
+                    SessionRequestList(history: history, sessionKey: group.id, visible: true, showsHeading: true,
+                                       matching: "", fontSize: 11, fallbackPrompt: nil, timeline: cardTimeline,
+                                       openRecord: { _ in })
+                        .padding(14).preferredColorScheme(.dark).background(.black),
+                    name: "session-card-requests-\(language)", language: language, size: NSSize(width: 380, height: 500))
+                cardTimeline.deactivate()
+            }
         }
 
         func clearFixtures() {

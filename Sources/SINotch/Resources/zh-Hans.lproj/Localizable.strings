@@ -245,7 +245,7 @@
 "settings.hideWhenIdle" = "闲置时隐藏";
 "settings.hideWhenIdleHelp" = "没有正在进行的工作或待处理请求时，灵动岛会在 30 秒后隐藏。新活动或交互会使其重新出现。";
 "settings.hideInFullScreen" = "在全屏应用中隐藏";
-"settings.hideInFullScreenHelp" = "在全屏应用和视频中保持隐藏。将指针移至摄像头附近或屏幕顶部中央即可展开，移开后再次隐藏。键盘快捷键也可使用。";
+"settings.hideInFullScreenHelp" = "全屏时隐藏刘海面板。要打开面板，请在菜单栏中选择“打开 si-notch”。";
 "settings.suppressTargetFrontmost" = "目标应用在前台时不自动展开";
 "settings.suppressTargetHelp" = "根据事件中的应用地址判断前台应用。这只是应用级近似判断，无法识别终端标签页。";
 "settings.dismissOutside" = "点击面板外时收起自动展开的面板";
@@ -766,3 +766,37 @@
 
 "crons.sourcesTruncated" = "部分任务未显示：%@";
 "crons.noLoadedJobs" = "已加载的结果中没有匹配的任务";
+"live.start" = "显示实时活动";
+"live.stop" = "结束实时活动";
+"live.unavailable" = "macOS 未能启动实时活动。请检查此应用的实时活动权限，然后重试。";
+"live.presentation" = "会话显示方式";
+"live.notchMode" = "Notch";
+"live.activityMode" = "实时活动";
+"live.requiresSupport" = "实时活动需要 macOS 27.3 或更高版本，以及支持原生实时活动的应用版本。";
+"live.modeHelp" = "此模式下仅由 macOS 显示指示器。如果未显示，请从「应用程序」重新打开 SI Notch，或使用会话快捷键。通过「会话」中的齿轮打开设置。";
+"live.idle" = "系统实时活动已准备就绪";
+"live.waiting" = "SI Notch 回到前台时显示";
+"live.active" = "实时活动已开始";
+"live.stopped" = "系统实时活动已关闭";
+"live.switching" = "正在结束实时活动…";
+"live.openSessions" = "打开会话";
+
+"request.count" = "请求 · %d";
+"request.continuation" = "后续请求";
+"request.expanded" = "已展开";
+"request.collapsed" = "已折叠";
+"request.showMore" = "更多请求";
+"request.noPrompt" = "请求文本不可用";
+"request.openRecord" = "打开完整记录";
+"request.noContent" = "这条记录已不可用";
+"request.moreMessages" = "完整记录中还有更多消息";
+"request.currentPending" = "当前请求 · 未在历史记录中";
+"request.recordsCount" = "记录 · %d";
+"attention.empty" = "没有待处理的请求或错误";
+"attention.previous" = "上一个请求";
+"attention.next" = "下一个请求";
+"attention.review" = "查看请求";
+"attention.remaining" = "在灵动岛中回复的剩余时间";
+"attention.more" = "更多选项";
+"session.effortDifference" = "会话设置为 %@。当前轮次以 %@ 开始。";
+"attention.expired" = "在刘海中回复的时间已过。请在 %@ 中回复。";

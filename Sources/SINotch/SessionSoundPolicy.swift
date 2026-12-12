@@ -7,6 +7,7 @@ struct SessionSoundPolicy {
         var cues: Set<EventSoundPlayer.Cue> = []
         var requests: Set<String> = []
         var requestOrder: [String] = []
+        var announcedUnidentifiedWait = false
         var terminal = false
 
         mutating func rememberRequest(_ id: String) -> Bool {
@@ -31,9 +32,26 @@ struct SessionSoundPolicy {
 
     mutating func consume(_ event: AgentEvent, status: AgentStatus,
                           restoring: Bool = false) -> EventSoundPlayer.Cue? {
+        // Desktop can hydrate an empty thread before its first prompt. Even a
+        // repeated idle snapshot carries no evidence that the session was heard.
+        if event.kind == .sessionStarted, status == .idle, event.turnID == nil,
+           event.id?.hasPrefix("desktop-stream:") == true, event.provider == "codex" { return nil }
+        // A local receipt keeps the task visible until the agent continues.
+        // It is never a second question.
+        if event.id?.hasPrefix("interaction-submitted:") == true { return nil }
+        let requestID = event.attentionRequestID ?? event.approvalID
         let id = Self.canonical(event.sessionID)
         let key = event.provider.lowercased() + "\0" + id
         var session = sessions[key] ?? Session()
+        let identifiedTurn = event.turnID.map { "turn:" + Self.canonical($0) }
+        if let identifiedTurn, identifiedTurn != session.currentTurn,
+           session.turns[identifiedTurn]?.terminal == true,
+           [.completed, .failed, .sessionEnded].contains(event.kind) {
+            // A second source may attach a new receipt time to an already
+            // closed turn. Its echo must not retarget the current live turn
+            // or set lastStatus to terminal and cause another work cue.
+            return nil
+        }
         revision &+= 1
         session.used = revision
         defer {
@@ -44,8 +62,7 @@ struct SessionSoundPolicy {
             }
         }
 
-        if let turnID = event.turnID.map(Self.canonical) {
-            let turn = "turn:" + turnID
+        if let turn = identifiedTurn {
             if session.turns[turn] == nil, session.currentTurn.hasPrefix("anonymous:"),
                let previous = session.turns[session.currentTurn], !previous.terminal {
                 // A hook can arrive before the stream supplies its turn ID.
@@ -53,8 +70,9 @@ struct SessionSoundPolicy {
             }
             session.currentTurn = turn
         } else if !restoring, event.kind == .working,
-                  [.completed, .failed, .ended].contains(session.lastStatus ?? .idle),
-                  session.currentTurn.hasPrefix("anonymous:") {
+                  [.completed, .failed, .ended].contains(session.lastStatus ?? .idle) {
+            // A new live prompt may omit its turn ID even after a named turn.
+            // Never attach it to that closed turn's already-consumed work cue.
             session.anonymousTurn += 1
             session.currentTurn = "anonymous:\(session.anonymousTurn)"
         }
@@ -69,13 +87,15 @@ struct SessionSoundPolicy {
         if restoring {
             session.announced = true
             session.beganWorking = true
-            turn.cues.insert(.working)
+            // An empty idle snapshot restores the conversation, not a turn.
+            // Otherwise its anonymous cue gets copied to the next real turn.
+            if status != .idle || event.turnID != nil { turn.cues.insert(.working) }
             switch status {
             case .completed: turn.cues.insert(.completion); turn.terminal = true
             case .failed: turn.cues.insert(.failure); turn.terminal = true
             case .approval, .waiting:
                 turn.cues.insert(.attention)
-                if let request = event.approvalID { _ = turn.rememberRequest(request) }
+                if let request = requestID { _ = turn.rememberRequest(request) }
             case .ended: turn.terminal = true
             default: break
             }
@@ -104,11 +124,18 @@ struct SessionSoundPolicy {
             return cue
         case .approvalRequested, .waiting:
             session.announced = true
-            if let request = event.approvalID {
+            if let request = requestID {
                 guard turn.rememberRequest(request) else { return nil }
                 // A state-only observer may have announced the same pending request.
-                if turn.cues.contains(.attention), turn.requests.count == 1 { return nil }
-            } else if turn.cues.contains(.attention) { return nil }
+                if turn.announcedUnidentifiedWait, session.lastStatus == .waiting || session.lastStatus == .approval {
+                    turn.announcedUnidentifiedWait = false
+                    return nil
+                }
+                turn.announcedUnidentifiedWait = false
+            } else {
+                if turn.cues.contains(.attention), session.lastStatus != .working { return nil }
+                turn.announcedUnidentifiedWait = true
+            }
             turn.cues.insert(.attention)
             return .attention
         case .sessionEnded:

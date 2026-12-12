@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 import SINotchCore
 @testable import SINotch
@@ -39,6 +40,25 @@ final class TaskUsageTests: XCTestCase {
         XCTAssertEqual(index.task(session: key("child"), turn: "child-first")?.counts?.total, 149)
         XCTAssertEqual(index.tasks.count, 2)
         assertConservation(store)
+    }
+    func testLongTaskKeepsAllRequestsAndTheirOrderInOneBucket() throws {
+        let count = 4_096
+        let cost = TokenCounts(input: 2, output: 1)
+        var session = UsageSession(sessionID: "long", provider: "codex", date: date)
+        let ids = (0..<count).map { String(10_000 + $0) }
+        session.requests = Dictionary(uniqueKeysWithValues: ids.enumerated().map { offset, id in
+            (id, UsageRequest(id: id, aggregateID: "turn", turnID: "turn", counts: cost,
+                              date: date.addingTimeInterval(Double(offset))))
+        })
+
+        let index = TaskUsageIndex(sessions: [session])
+        let task = try XCTUnwrap(index.task(session: session.id, turn: "turn"))
+        XCTAssertEqual(index.tasks.count, 1)
+        XCTAssertEqual(task.items.map(\.id), ids.map { session.id + ":" + $0 })
+        XCTAssertEqual(task.counts?.total, 3 * count)
+        XCTAssertEqual(task.startedAt, date)
+        XCTAssertEqual(task.updatedAt, date.addingTimeInterval(Double(count - 1)))
+        XCTAssertFalse(task.partial)
     }
     func testUnknownParentAndTurnStayUnassignedAndZeroIsKnown() throws {
         let store = try UsageStore(directory: temporary(), roots: [])
@@ -191,6 +211,115 @@ final class TaskUsageTests: XCTestCase {
         XCTAssertTrue(saved.requestIDs[key("root")]?.contains("r") == true)
         controller.shutdown()
     }
+    @MainActor
+    func testProjectionFollowsVisibleConsumersWithoutPausingDurableUsage() async throws {
+        let dir = try temporary()
+        let controller = UsageController()
+        defer { controller.shutdown() }
+        controller.start(directory: dir, roots: [])
+        func commit(_ event: AgentEvent) async -> Bool {
+            await withCheckedContinuation { continuation in
+                controller.commit(event) { continuation.resume(returning: $0) }
+            }
+        }
+        func waitUntil(_ ready: () -> Bool) async throws {
+            for _ in 0..<200 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertTrue(ready(), "Usage projection did not become available")
+        }
+
+        let initialCommit = await commit(event("root", "t", "before", 100, 10))
+        XCTAssertTrue(initialCommit)
+        XCTAssertFalse(controller.projectionReady)
+        XCTAssertTrue(controller.sessions.isEmpty)
+        XCTAssertTrue(controller.tasks.isEmpty)
+        let panel = UUID(), settings = UUID()
+        controller.setPresentationVisible(true, client: panel)
+        try await waitUntil { controller.projectionReady }
+        XCTAssertEqual(controller.task(session: key("root"), turn: "t")?.counts?.total, 110)
+        controller.setPresentationVisible(true, client: settings)
+        controller.setPresentationVisible(false, client: panel)
+        XCTAssertTrue(controller.projectionReady)
+        XCTAssertEqual(controller.task(session: key("root"), turn: "t")?.counts?.total, 110)
+
+        controller.setPresentationVisible(false, client: settings)
+        XCTAssertFalse(controller.projectionReady)
+        XCTAssertTrue(controller.tasks.isEmpty)
+        let backgroundCommit = await commit(event("root", "t", "during", 50, 5))
+        XCTAssertTrue(backgroundCommit)
+        XCTAssertTrue(controller.sessions.isEmpty)
+        let saved = try JSONDecoder().decode(UsageStore.State.self,
+            from: Data(contentsOf: dir.appendingPathComponent("tokens.json")))
+        XCTAssertEqual(saved.events[key("root")]?.counts?.total, 165)
+
+        controller.setPresentationVisible(true, client: panel)
+        controller.setPresentationVisible(false, client: panel)
+        controller.setPresentationVisible(true, client: settings)
+        try await waitUntil { controller.projectionReady }
+        XCTAssertEqual(controller.task(session: key("root"), turn: "t")?.counts?.total, 165)
+        controller.setPresentationVisible(false, client: settings)
+        XCTAssertTrue(controller.tasks.isEmpty)
+    }
+
+    @MainActor
+    func testSyntheticUsageProjectionFootprintWhenRequested() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SI_NOTCH_PERF"] == "1")
+        let dir = try temporary()
+        let requestCount = 78_000
+        func seed() throws {
+            var state = UsageStore.State()
+            let counts = TokenCounts(input: 10, output: 2)
+            for group in 0..<130 {
+                var row = UsageSession(sessionID: "synthetic-\(group)", provider: "hermes", date: date)
+                row.requests = Dictionary(uniqueKeysWithValues: (0..<(requestCount / 130)).map { i in
+                    let id = "request-\(i)"
+                    return (id, UsageRequest(id: id, aggregateID: "turn-\(i / 30)", turnID: "turn-\(i / 30)",
+                                             counts: counts, date: date))
+                })
+                state.events[row.id] = row
+            }
+            try JSONEncoder().encode(state).write(to: dir.appendingPathComponent("tokens.json"))
+        }
+        try seed()
+        let controller = UsageController()
+        defer { controller.shutdown() }
+        controller.start(directory: dir, roots: [])
+        let accepted = await withCheckedContinuation { continuation in
+            controller.commit(event("ready", "t", "ready", 10, 2)) { continuation.resume(returning: $0) }
+        }
+        XCTAssertTrue(accepted)
+        func physicalMiB() throws -> Double {
+            var info = task_vm_info_data_t()
+            let capacity = MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size
+            var count = mach_msg_type_number_t(capacity)
+            let result = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+                }
+            }
+            guard result == KERN_SUCCESS else { throw XCTSkip("VM footprint unavailable") }
+            return Double(info.phys_footprint) / 1_048_576
+        }
+        XCTAssertTrue(controller.tasks.isEmpty)
+        try await Task.sleep(for: .milliseconds(100))
+        let closed = try physicalMiB()
+        let client = UUID()
+        controller.setPresentationVisible(true, client: client)
+        for _ in 0..<600 {
+            if controller.projectionReady { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(controller.projectionReady)
+        XCTAssertEqual(controller.tasks.reduce(0) { $0 + $1.requestCount }, requestCount + 1)
+        let opened = try physicalMiB()
+        controller.setPresentationVisible(false, client: client)
+        XCTAssertTrue(controller.tasks.isEmpty)
+        try await Task.sleep(for: .milliseconds(100))
+        print("Synthetic 78k usage items, process physical MiB: closed \(closed); open \(opened); just closed \(try physicalMiB())")
+    }
+
     func testStorageLimitFailureCannotAcknowledgeUnsavedCounts() throws {
         let dir = try temporary()
         let store = try UsageStore(directory: dir, roots: [], maximumBytes: 32)

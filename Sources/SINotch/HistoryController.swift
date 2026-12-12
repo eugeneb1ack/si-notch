@@ -15,14 +15,23 @@ final class HistoryController: ObservableObject {
     private let worker = HistoryWorker()
     private var started = false
     private var selectionGeneration = 0
+    private var sessionGroupCache: (query: String, language: String, groups: [HistorySessionGroup])?
     init(policy: HistoryPolicy) {
         self.policy = policy
         worker.onChange = { [weak self] records, bytes, error in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.records = records; self.bytes = bytes; self.error = error; self.loading = false
+                if self.records != records {
+                    self.records = records
+                    self.sessionGroupCache = nil
+                }
+                if self.bytes != bytes { self.bytes = bytes }
+                if self.error != error { self.error = error }
+                if self.loading { self.loading = false }
                 if let id = self.selected?.id {
-                    if let summary = records.first(where: { $0.id == id }) { self.selected?.summary = summary }
+                    if let summary = records.first(where: { $0.id == id }) {
+                        if self.selected?.summary != summary { self.selected?.summary = summary }
+                    }
                     else { self.back() }
                 }
             }
@@ -33,7 +42,27 @@ final class HistoryController: ObservableObject {
             .appendingPathComponent("si-notch/History", isDirectory: true)
     }
     var matching: [HistorySummary] {
-        records.filter { search.isEmpty || "\($0.title) \($0.historyTitle) \($0.project ?? "") \($0.provider)".localizedCaseInsensitiveContains(search) }
+        records.filter { HistorySessionProjection.matches($0, query: search) }
+    }
+
+    func sessionGroups(matching query: String) -> [HistorySessionGroup] {
+        let language = L10n.language
+        if let cache = sessionGroupCache, cache.query == query, cache.language == language { return cache.groups }
+        let groups = HistorySessionProjection.groups(records, matching: query)
+        sessionGroupCache = (query, language, groups)
+        return groups
+    }
+
+    func releaseSessionGroups() { sessionGroupCache = nil }
+
+    func readSessionTurn(_ id: UUID, sessionKey: String, completion: @escaping (HistoryEntry?, Bool) -> Void) {
+        guard records.contains(where: { $0.id == id && $0.sessionKey == sessionKey }) else {
+            completion(nil, false)
+            return
+        }
+        worker.read(id, sessionKey: sessionKey) { entry, error in
+            DispatchQueue.main.async { completion(entry, error) }
+        }
     }
     func start(directory: URL = HistoryController.defaultDirectory, codexSessionsRoot: URL? = nil) {
         guard !started else { return }; started = true; loading = true
@@ -59,6 +88,16 @@ final class HistoryController: ObservableObject {
     func configure(_ value: HistoryPolicy) { policy = value; worker.configure(value) }
     func clear() { back(); worker.clear() }
     func shutdown() { worker.shutdown() }
+
+    /// Wait for recordings already queued and deliver their summaries to the
+    /// main actor. The worker remains available for lazy archive reads.
+    func finishPendingWrites() async -> Bool {
+        await withCheckedContinuation { continuation in
+            worker.finishPendingWrites { success in
+                DispatchQueue.main.async { continuation.resume(returning: success) }
+            }
+        }
+    }
 }
 
 /// All mutable storage state and scheduled writes are confined to one utility
@@ -68,7 +107,13 @@ private final class HistoryWorker {
     private let queue = DispatchQueue(label: "si-notch.history", qos: .utility)
     private var store: HistoryStore?
     private var scheduled: DispatchWorkItem?
-    private var snapshots: [String: (AgentEvent, AgentSession)] = [:]
+    private struct SnapshotKey: Hashable {
+        var provider: String
+        var connectionID: String?
+        var sessionID: String
+        var turnID: String?
+    }
+    private var snapshots: [SnapshotKey: (AgentEvent, AgentSession)] = [:]
     private var goalScanner: CodexGoalHistoryScanner?
     private var goalScanScheduled: DispatchWorkItem?
     private var stopped = false
@@ -108,7 +153,8 @@ private final class HistoryWorker {
                     // A Desktop delta carries the current turn, not an extra
                     // transcript item. Keep only its latest snapshot per turn.
                     if snapshots.count >= 16 { try drainSnapshots() }
-                    let key = "\(event.connectionID ?? ""):\(event.sessionID):\(event.turnID ?? "")"
+                    let key = SnapshotKey(provider: event.provider.lowercased(), connectionID: event.connectionID,
+                                          sessionID: event.sessionID, turnID: event.turnID)
                     snapshots[key] = (event, session)
                 } else {
                     guard try store?.accept(event, session: session) == true else { return }
@@ -123,9 +169,20 @@ private final class HistoryWorker {
             } catch { publish(error: true) }
         }
     }
-    func read(_ id: UUID, completion: @escaping (HistoryEntry?, Bool) -> Void) {
+    func read(_ id: UUID, sessionKey: String? = nil, completion: @escaping (HistoryEntry?, Bool) -> Void) {
         queue.async { [self] in
-            do { completion(try store?.entry(id), false) } catch { completion(nil, true) }
+            if let sessionKey, store?.summaries[id]?.sessionKey != sessionKey {
+                completion(nil, false)
+                return
+            }
+            do {
+                let entry = try store?.presentedEntry(id)
+                if let sessionKey, let entry, entry.summary.sessionKey != sessionKey {
+                    completion(nil, true)
+                } else {
+                    completion(entry, false)
+                }
+            } catch { completion(nil, true) }
         }
     }
     func finish(_ event: AgentEvent) {
@@ -147,6 +204,13 @@ private final class HistoryWorker {
             scheduled?.cancel(); scheduled = nil
             goalScanScheduled?.cancel(); goalScanScheduled = nil
             do { try drainSnapshots(); try store?.clear(); publish() } catch { publish(error: true) }
+        }
+    }
+    func finishPendingWrites(_ completion: @escaping (Bool) -> Void) {
+        queue.async { [self] in
+            guard store != nil, !stopped else { completion(false); return }
+            do { try flush(); completion(true) }
+            catch { publish(error: true); completion(false) }
         }
     }
     func shutdown() {
@@ -188,5 +252,5 @@ private final class HistoryWorker {
             queue.asyncAfter(deadline: .now() + 0.05, execute: work)
         }
     }
-    private func publish(error: Bool = false) { onChange?(store?.ordered ?? [], store?.bytes ?? 0, error) }
+    private func publish(error: Bool = false) { onChange?(store?.presentedSummaries() ?? [], store?.bytes ?? 0, error) }
 }

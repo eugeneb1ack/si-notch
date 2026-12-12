@@ -220,7 +220,7 @@ private final class PendingReply {
     }
 }
 
-private enum SocketSecurity {
+enum SocketSecurity {
     static func peerExecutable(_ descriptor: Int32) -> String? {
         var pid: pid_t = 0
         var size = socklen_t(MemoryLayout<pid_t>.size)
@@ -318,7 +318,7 @@ private enum SocketSecurity {
     }
 }
 
-private enum SocketIO {
+enum SocketIO {
     static func address(for path: String) throws -> sockaddr_un {
         var address = sockaddr_un()
         let bytes = Array(path.utf8)
@@ -376,6 +376,10 @@ private enum SocketIO {
         var frame = try compact(data)
         frame.append(0x0a)
         let deadline = ProcessInfo.processInfo.systemUptime + max(0.01, timeout)
+        try write(descriptor, frame: frame, deadline: deadline)
+    }
+
+    static func write(_ descriptor: Int32, frame: Data, deadline: TimeInterval) throws {
         try frame.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {
@@ -416,7 +420,7 @@ private enum SocketIO {
         }
     }
 
-    private static func wait(_ descriptor: Int32, events: Int16, deadline: TimeInterval) throws {
+    static func wait(_ descriptor: Int32, events: Int16, deadline: TimeInterval) throws {
         while true {
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             guard remaining > 0 else { throw IPCError.timeout }

@@ -42,6 +42,13 @@ final class SessionSoundPolicyTests: XCTestCase {
         XCTAssertEqual(policy.consume(event(.working, turn: "t2"), status: .working), .working)
     }
 
+    func testRestoredWorkWithoutTurnIDStaysSilentWhenItsIdentityArrives() {
+        var policy = SessionSoundPolicy()
+        XCTAssertNil(policy.consume(event(.working), status: .working, restoring: true))
+        XCTAssertNil(policy.consume(event(.working, turn: "same-restored-turn"), status: .working))
+        XCTAssertEqual(policy.consume(event(.working, turn: "next-turn"), status: .working), .working)
+    }
+
     func testParallelSessionsAndProvidersDoNotShareSoundIdentity() {
         var policy = SessionSoundPolicy()
         for index in 0..<12 {
@@ -61,6 +68,32 @@ final class SessionSoundPolicyTests: XCTestCase {
         XCTAssertNil(policy.consume(event(.approvalRequested, turn: "t1", request: "r1"), status: .approval))
         XCTAssertEqual(policy.consume(event(.approvalRequested, turn: "t1", request: "r2"), status: .approval), .attention)
         XCTAssertNil(policy.consume(event(.waiting, turn: "t1"), status: .waiting))
+    }
+
+    func testDesktopQuestionsHaveTheirOwnSoundIdentityInsideOneTurn() {
+        var policy = SessionSoundPolicy()
+        func question(_ id: String, restoring: Bool = false) -> EventSoundPlayer.Cue? {
+            var input = event(.waiting, turn: "same")
+            input.attentionRequestID = id
+            return policy.consume(input, status: .waiting, restoring: restoring)
+        }
+        XCTAssertNil(question("restored", restoring: true))
+        XCTAssertNil(question("restored"))
+        XCTAssertEqual(question("first"), .attention)
+        XCTAssertNil(question("first"))
+        XCTAssertEqual(question("second"), .attention)
+        XCTAssertNil(question("first"))
+    }
+
+    func testASeparateUnidentifiedWaitAfterWorkIsAudibleButSubmissionIsNot() {
+        var policy = SessionSoundPolicy()
+        XCTAssertEqual(policy.consume(event(.waiting), status: .waiting), .attention)
+        XCTAssertNil(policy.consume(event(.waiting), status: .waiting))
+        _ = policy.consume(event(.working), status: .working)
+        XCTAssertEqual(policy.consume(event(.waiting), status: .waiting), .attention)
+        var submitted = event(.waiting, session: "other")
+        submitted.id = "interaction-submitted:receipt"
+        XCTAssertNil(policy.consume(submitted, status: .waiting))
     }
 
     func testAnonymousHarnessCanStartAnotherTurnWithoutRepeatingSessionStart() {
@@ -86,6 +119,118 @@ final class SessionSoundPolicyTests: XCTestCase {
         XCTAssertEqual(policy.consume(event(.working, turn: "t1"), status: .working), .sessionStart)
         XCTAssertEqual(policy.consume(event(.working, turn: "t2"), status: .working), .working)
         XCTAssertNil(policy.consume(event(.working, turn: "t2"), status: .working))
+    }
+
+    @MainActor
+    func testNamedTurnThenIDLessLivePromptStillPlaysWorkBeforeTheNextIdentifiedEvent() throws {
+        let working = try XCTUnwrap(EventSoundPlayer.wavData(for: .working))
+        let start = try XCTUnwrap(EventSoundPlayer.wavData(for: .sessionStart))
+        let completion = try XCTUnwrap(EventSoundPlayer.wavData(for: .completion))
+        for provider in ["hermes", "codex"] {
+            let suite = "si-notch.sound-mixed-turn-identity." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set(true, forKey: "sound")
+            defaults.set(true, forKey: "soundWorking")
+            defaults.set(false, forKey: "autoExpand")
+            var recordings: [Data] = []
+            let player = EventSoundPlayer(defaults: defaults, output: { data, _ in
+                recordings.append(data)
+                return true
+            })
+            let model = AppModel(defaults: defaults, soundPlayer: player)
+            defer { model.shutdown() }
+
+            let startTime = Date().timeIntervalSince1970 - 3
+            let sessionID = provider == "hermes" ? "hermes-fixture-thread" : UUID().uuidString
+            let profile = "hermes-instance-fixture"
+            let origin: AgentConnection.Origin = provider == "hermes" ? .remoteUnmanaged : .local
+            let turnA = UUID().uuidString, turnB = UUID().uuidString
+            func normalized(_ kind: String, at offset: Double, turn: String? = nil) throws -> Data {
+                var payload: [String: Any] = [
+                    "provider": provider, "event": kind, "session_id": sessionID,
+                    "timestamp": startTime + offset, "id": UUID().uuidString
+                ]
+                if let turn { payload["turn_id"] = turn }
+                if provider == "hermes" {
+                    payload["connection_id"] = profile
+                    payload["connection_name"] = "fixture"
+                }
+                return try JSONSerialization.data(withJSONObject: payload)
+            }
+            func send(_ data: Data, disposition: String = "applied") {
+                model.receive(data, origin: origin) { reply in
+                    let result = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
+                    XCTAssertEqual(result?["disposition"] as? String, disposition, provider)
+                }
+            }
+
+            send(try normalized("agent.working", at: 0, turn: turnA))
+            let originalCompletion = try normalized("agent.completed", at: 0.25, turn: turnA)
+            send(originalCompletion)
+            // The real adapters legally omit turn_id on a pre-LLM or prompt
+            // hook. The later named event cannot make the start cue timely.
+            let firstPrompt = try normalized("agent.working", at: 0.5)
+            send(firstPrompt)
+            XCTAssertEqual(model.store.sessions[sessionID]?.status, .working)
+            XCTAssertEqual(recordings, [start, completion, working], provider)
+
+            send(firstPrompt, disposition: "duplicate") // Hermes replays the same active ID on reconnect.
+            send(originalCompletion, disposition: "duplicate")
+            send(try normalized("agent.completed", at: 0.25, turn: turnA), disposition: "outOfOrder")
+            // A different observer may re-emit a known completion with a new
+            // event ID and receipt timestamp; the store can apply that echo.
+            send(try normalized("agent.completed", at: 0.55, turn: turnA))
+            send(try normalized("agent.working", at: 0.6))
+            XCTAssertEqual(recordings, [start, completion, working], provider)
+            send(try normalized("agent.working", at: 0.75, turn: turnB)) // same new turn hydrates
+            send(try normalized("agent.working", at: 0.8))
+            send(try normalized("agent.completed", at: 1, turn: turnB))
+            send(try normalized("agent.working", at: 0.4, turn: turnA), disposition: "outOfOrder")
+            XCTAssertEqual(recordings, [start, completion, working, completion], provider)
+        }
+    }
+
+    @MainActor
+    func testEmptyDesktopBootstrapPreservesSessionStartWhenWorkingSoundIsOff() throws {
+        let suite = "si-notch.sound-desktop-bootstrap." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "sound")
+        defaults.set(false, forKey: "soundWorking")
+        defaults.set(false, forKey: "autoExpand")
+        var recordings: [Data] = []
+        let player = EventSoundPlayer(defaults: defaults, output: { data, _ in
+            recordings.append(data)
+            return true
+        })
+        let model = AppModel(defaults: defaults, soundPlayer: player)
+        defer { model.shutdown() }
+
+        let session = UUID().uuidString.lowercased(), turn = UUID().uuidString.lowercased()
+        let base = Date()
+        var feed = CodexDesktopFeed()
+        func ingest(revision: Int, status: String?) throws {
+            let turns: [[String: Any]] = status.map {
+                [["id": turn, "status": $0, "turnStartedAtMs": 1000]]
+            } ?? []
+            let result = feed.consume(id: session, host: "fixture", change: [
+                "type": "snapshot", "revision": revision,
+                "conversationState": ["id": session, "turns": turns]
+            ], now: base.addingTimeInterval(Double(revision)))
+            let event = try XCTUnwrap(result.event)
+            model.receiveCodexObservation(event, bootstrap: result.bootstrap)
+        }
+
+        try ingest(revision: 1, status: nil)
+        XCTAssertEqual(model.store.sessions[session]?.status, .idle)
+        XCTAssertTrue(recordings.isEmpty, "Restoring an empty Desktop thread must stay silent")
+        try ingest(revision: 2, status: "inProgress")
+        XCTAssertEqual(model.store.sessions[session]?.status, .working)
+        try ingest(revision: 3, status: "completed")
+        XCTAssertEqual(model.store.sessions[session]?.status, .completed)
+        XCTAssertEqual(recordings, [try XCTUnwrap(EventSoundPlayer.wavData(for: .sessionStart)),
+                                    try XCTUnwrap(EventSoundPlayer.wavData(for: .completion))])
     }
 
     @MainActor

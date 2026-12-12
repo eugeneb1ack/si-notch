@@ -92,7 +92,7 @@ struct UsageSession: Codable, Identifiable, Equatable, Sendable {
 
 /// Parses only metadata and numeric counters; no prompts, tool output, reasoning
 /// text or credentials enter the journal. State is checkpointed with the offset.
-struct UsageLogParser: Codable {
+struct UsageLogParser: Codable, Equatable {
     var session: UsageSession?
     var turnID: String?
     var lastTotal: TokenCounts = .zero

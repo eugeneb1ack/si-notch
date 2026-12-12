@@ -7,18 +7,26 @@ import SINotchCore
 final class UsageController: ObservableObject {
     @Published private(set) var sessions: [UsageSession] = []
     @Published private(set) var tasks: [UsageTask] = []
+    @Published private(set) var projectionReady = false
     @Published private(set) var catchingUp = false
     @Published private(set) var error = false
     @Published var selectedID: String?
     private let worker = UsageWorker()
     private var started = false
+    private var presentationClients: Set<UUID> = []
+    private var presentationGeneration: UInt64 = 0
     init() {
-        worker.onChange = { [weak self] rows, tasks, incomplete, error in
+        worker.onChange = { [weak self] projection, incomplete, error in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if self.sessions != rows { self.sessions = rows }
-                if self.tasks != tasks { self.tasks = tasks }
-                self.catchingUp = incomplete; self.error = error
+                if let projection, projection.generation == self.presentationGeneration,
+                   !self.presentationClients.isEmpty {
+                    if self.sessions != projection.sessions { self.sessions = projection.sessions }
+                    if self.tasks != projection.tasks { self.tasks = projection.tasks }
+                    if !self.projectionReady { self.projectionReady = true }
+                }
+                if self.catchingUp != incomplete { self.catchingUp = incomplete }
+                if self.error != error { self.error = error }
             }
         }
     }
@@ -31,6 +39,22 @@ final class UsageController: ObservableObject {
         let piSessions = env["PI_CODING_AGENT_SESSION_DIR"].map { URL(fileURLWithPath: $0) } ?? pi.appendingPathComponent("sessions")
         worker.start(directory: directory ?? HistoryController.defaultDirectory.deletingLastPathComponent().appendingPathComponent("Usage"),
                      roots: roots ?? [("codex", codex.appendingPathComponent("sessions")), ("codex", codex.appendingPathComponent("archived_sessions")), ("pi", piSessions)])
+    }
+    // The store must still acknowledge durable usage in the background.
+    // Only the large in-memory presentation is scoped to visible consumers.
+    func setPresentationVisible(_ visible: Bool, client: UUID) {
+        let wasVisible = !presentationClients.isEmpty
+        if visible { presentationClients.insert(client) }
+        else { presentationClients.remove(client) }
+        let isVisible = !presentationClients.isEmpty
+        guard isVisible != wasVisible else { return }
+        presentationGeneration &+= 1
+        if !isVisible {
+            if !sessions.isEmpty { sessions = [] }
+            if !tasks.isEmpty { tasks = [] }
+            if projectionReady { projectionReady = false }
+        }
+        worker.setPresentationGeneration(isVisible ? presentationGeneration : nil)
     }
     func record(_ event: AgentEvent) { if started { worker.record(event) } }
     func commit(_ event: AgentEvent, completion: @escaping (Bool) -> Void) {
@@ -67,15 +91,42 @@ final class UsageController: ObservableObject {
 }
 
 private final class UsageWorker {
-    var onChange: (([UsageSession], [UsageTask], Bool, Bool) -> Void)?
+    struct Projection {
+        let generation: UInt64
+        let sessions: [UsageSession]
+        let tasks: [UsageTask]
+    }
+    var onChange: ((Projection?, Bool, Bool) -> Void)?
     private let queue = DispatchQueue(label: "si-notch.usage", qos: .utility)
     private var store: UsageStore?
     private var scheduled: DispatchWorkItem?
     private var stopped = false
+    private var presentGeneration: UInt64?
+    private var projectedRevision: UInt64?
+    private var initialized = false
+    private var failed = false
+    private var writeError = false
+    private var lastStatus: (incomplete: Bool, error: Bool)?
     func start(directory: URL, roots: [(String, URL)]) {
         queue.async { [self] in
-            do { store = try UsageStore(directory: directory, roots: roots); publish(); run() }
-            catch { publish(error: true) }
+            do {
+                store = try UsageStore(directory: directory, roots: roots)
+                initialized = true
+                publish()
+                run()
+            } catch {
+                initialized = true
+                failed = true
+                publish()
+            }
+        }
+    }
+    func setPresentationGeneration(_ generation: UInt64?) {
+        queue.async { [self] in
+            guard !stopped else { return }
+            presentGeneration = generation
+            projectedRevision = nil
+            if initialized { publish() }
         }
     }
     func record(_ event: AgentEvent, completion: ((Bool) -> Void)? = nil) {
@@ -83,8 +134,18 @@ private final class UsageWorker {
             guard let store else { DispatchQueue.main.async { completion?(false) }; return }
             store.accept(event)
             guard let completion else { return }
-            do { try store.flush(); DispatchQueue.main.async { completion(true) } }
-            catch { store.restoreLastSaved(); publish(error: true); DispatchQueue.main.async { completion(false) } }
+            do {
+                try store.flush()
+                writeError = false
+                // Preserve the scan cadence for large display snapshots.
+                // Acknowledging a live event doesn't trigger UI rebuilds.
+                DispatchQueue.main.async { completion(true) }
+            } catch {
+                store.restoreLastSaved()
+                writeError = true
+                publish()
+                DispatchQueue.main.async { completion(false) }
+            }
         }
     }
     func changeGroups(ids: [String]? = nil, remove: String? = nil) {
@@ -93,15 +154,17 @@ private final class UsageWorker {
             do {
                 if let ids { try store.group(ids) }
                 if let remove { try store.ungroup(remove) }
+                writeError = false
                 publish()
-            } catch { store.restoreLastSaved(); publish(error: true) }
+            } catch { store.restoreLastSaved(); writeError = true; publish() }
         }
     }
     func refresh() { queue.async { [self] in scheduled?.cancel(); run() } }
     private func run() {
         guard !stopped, let store else { return }
         store.scan()
-        do { try store.flush(); publish() } catch { store.restoreLastSaved(); publish(error: true) }
+        do { try store.flush(); writeError = false; publish() }
+        catch { store.restoreLastSaved(); writeError = true; publish() }
         let next = DispatchWorkItem { [weak self] in self?.run() }
         scheduled = next
         queue.asyncAfter(deadline: .now() + (store.incomplete ? 2 : 15), execute: next)
@@ -109,9 +172,20 @@ private final class UsageWorker {
     func shutdown() {
         queue.sync { [self] in stopped = true; scheduled?.cancel(); try? store?.flush() }
     }
-    private func publish(error: Bool = false) {
-        let rows = store?.sessions ?? []
-        onChange?(rows, TaskUsageIndex(sessions: rows, groups: store?.state.groups ?? [:]).tasks,
-                  store?.incomplete ?? false, error || (store?.sourceUnavailable ?? false))
+    private func publish() {
+        let revision = store?.presentationRevision ?? 0
+        let incomplete = store?.incomplete ?? false
+        let reportedError = failed || writeError || (store?.sourceUnavailable ?? false)
+        let dataChanged = presentGeneration != nil && projectedRevision != revision
+        guard dataChanged || lastStatus?.incomplete != incomplete || lastStatus?.error != reportedError else { return }
+        lastStatus = (incomplete, reportedError)
+        if dataChanged, let generation = presentGeneration {
+            projectedRevision = revision
+            let rows = store?.sessions ?? []
+            let tasks = TaskUsageIndex(sessions: rows, groups: store?.state.groups ?? [:]).tasks
+            onChange?(Projection(generation: generation, sessions: rows, tasks: tasks), incomplete, reportedError)
+        } else {
+            onChange?(nil, incomplete, reportedError)
+        }
     }
 }

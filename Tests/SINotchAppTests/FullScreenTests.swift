@@ -3,6 +3,15 @@ import XCTest
 import SINotchCore
 @testable import SINotch
 
+@MainActor
+private final class EmptyFullscreenActivityBackend: SessionLiveBackend {
+    func start(_ counts: LiveSessionCounts) throws -> String { "only-a-test" }
+    func update(id: String, counts: LiveSessionCounts) async {}
+    func end(id: String) async {}
+    func waitForDismissal(id: String) async {}
+    func currentIDs() -> [String] { [] }
+}
+
 final class FullScreenTests: XCTestCase {
     private let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
     private let external = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
@@ -26,6 +35,46 @@ final class FullScreenTests: XCTestCase {
         FullScreenDetector.coveringWindowLevel(windows: windows, frontmostPID: 10, display: screen,
                                               workArea: workArea, topInset: screen == laptop ? 32 : 0,
                                               options: options, space: space)
+    }
+
+    @MainActor
+    func testClosedLivePanelDoesNotArmPeriodicDetectionButManualOpenRefreshesFullscreen() {
+        _ = NSApplication.shared
+        let defaults = UserDefaults(suiteName: "si-notch.periodic-fullscreen.\(UUID())")!
+        let model = AppModel(defaults: defaults)
+        model.attachSystemActivity(SessionLiveController(backend: EmptyFullscreenActivityBackend()))
+        model.sessionPresentation.select(.liveActivity)
+        var fullScreen = false
+        var reads = 0
+        let policy = PresentationPolicy(defaults: defaults, state: { model.presentationState },
+            panel: { nil }, onVisibilityChange: { _ in }, onAutoDismiss: {},
+            fullScreen: { reads += 1; return fullScreen })
+        model.presentationPolicy = policy
+        defer { policy.stop(); model.presentationPolicy = nil }
+        XCTAssertFalse(AppDelegate.requiresPeriodicPresentation(mode: .liveActivity, phase: .hidden))
+        XCTAssertTrue(AppDelegate.requiresPeriodicPresentation(mode: .liveActivity, phase: .open))
+        XCTAssertTrue(AppDelegate.requiresPeriodicPresentation(mode: .liveActivity, phase: .closing))
+        XCTAssertTrue(AppDelegate.requiresPeriodicPresentation(mode: .notch, phase: .hidden))
+        policy.setPeriodicReconciliationEnabled(false)
+        policy.start()
+        XCTAssertFalse(policy.hasPeriodicReconciliation)
+        XCTAssertFalse(policy.isFullScreen)
+        let baseline = reads
+        fullScreen = true
+        let delegate = AppDelegate(model: model)
+        delegate.application(NSApp, open: [URL(string: "si-notch://sessions")!])
+        XCTAssertGreaterThan(reads, baseline, "An explicit Sessions route always checks the actual Space")
+        XCTAssertTrue(policy.isFullScreen)
+        XCTAssertFalse(model.canDrawPanel)
+        XCTAssertFalse(model.expanded)
+        XCTAssertFalse(policy.hasPeriodicReconciliation)
+        fullScreen = false
+        policy.refresh()
+        XCTAssertFalse(policy.isFullScreen, "Notifications can still refresh the state while the timer is off")
+        policy.setPeriodicReconciliationEnabled(true)
+        XCTAssertTrue(policy.hasPeriodicReconciliation)
+        policy.setPeriodicReconciliationEnabled(false)
+        XCTAssertFalse(policy.hasPeriodicReconciliation)
     }
 
     func testSpaceProbeRequiresTheAuxiliaryControlToBeOnTheActiveSpace() {
@@ -129,38 +178,54 @@ final class FullScreenTests: XCTestCase {
     }
 
     @MainActor
-    func testEnteringFullscreenDismissesExistingExpansionAndHoverRevealsThenHides() async throws {
+    func testFullscreenSuppressesAmbientRoutesButAcceptsAnExplicitMenuOpen() async throws {
         _ = NSApplication.shared
         let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.fullscreen-tests." + UUID().uuidString)!)
         var fullScreen = false
         var visible = false
+        var focusCount = 0
         let adapter = PresentationPolicy(defaults: model.defaults, state: { model.presentationState }, panel: { nil },
             onVisibilityChange: { visible = $0 }, onAutoDismiss: {}, fullScreen: { fullScreen },
             onFullScreenChange: { _ in model.hover(false); model.setExpanded(false, origin: .automatic) })
         model.presentationPolicy = adapter
         model.onLayout = { adapter.refresh() }
+        model.focusPanel = { focusCount += 1 }
         defer { adapter.stop(); model.presentationPolicy = nil; model.shutdown() }
         adapter.start()
         model.setExpanded(true)
         XCTAssertTrue(visible)
+        XCTAssertEqual(focusCount, 1)
         fullScreen = true
         adapter.refresh()
         XCTAssertFalse(model.expanded)
         XCTAssertFalse(visible)
+        XCTAssertFalse(model.canExpandNotch)
         XCTAssertFalse(adapter.canAutomaticallyReveal(for: nil))
-        model.hoverLocation = { .zero }
-        let opened = expectation(description: "hover reveals the panel in fullscreen")
-        model.onLayout = { adapter.refresh(); if model.expanded { opened.fulfill() } }
-        model.hover(true)
-        await fulfillment(of: [opened], timeout: 2)
-        XCTAssertTrue(model.expanded)
-        XCTAssertTrue(visible)
         model.defaults.set(true, forKey: "keepOpen")
         model.defaults.set(false, forKey: "collapseOnMouseLeave")
-        model.hover(false)
-        try await Task.sleep(for: .milliseconds(370))
+        model.hoverLocation = { .zero }
+        model.hover(true)
+        model.setExpanded(true)
+        model.reveal()
+        model.revealLiveSessions()
+        try await Task.sleep(for: .milliseconds(430))
         XCTAssertFalse(model.expanded)
+        XCTAssertFalse(model.pointerInside)
         XCTAssertFalse(visible)
+        XCTAssertEqual(focusCount, 1, "An invisible overlay must not steal keyboard focus")
+        XCTAssertEqual(model.tab, .sessions, "A blocked expansion does not change the current tab")
+        let delegate = AppDelegate(model: model)
+        delegate.openIslandFromMenu()
+        XCTAssertTrue(model.expanded)
+        XCTAssertTrue(visible)
+        XCTAssertNotNil(model.menuFullscreenDisplayID)
+        XCTAssertFalse(adapter.canAutomaticallyReveal(for: nil))
+        model.setExpanded(false)
+        XCTAssertNil(model.menuFullscreenDisplayID)
+        XCTAssertFalse(visible)
+        delegate.toggleIsland()
+        model.hover(true)
+        XCTAssertFalse(model.expanded)
         fullScreen = false
         adapter.refresh()
         XCTAssertTrue(visible)
@@ -168,7 +233,7 @@ final class FullScreenTests: XCTestCase {
     }
 
     @MainActor
-    func testChangingHiddenReasonReconcilesTheHiddenHoverTarget() {
+    func testChangingHiddenReasonReconcilesTheStrictFullscreenDecision() {
         _ = NSApplication.shared
         let defaults = UserDefaults(suiteName: "si-notch.fullscreen-tests." + UUID().uuidString)!
         defaults.set(true, forKey: "showOnlyWithSessions")
@@ -182,7 +247,7 @@ final class FullScreenTests: XCTestCase {
         fullscreen = true
         adapter.refresh()
         XCTAssertEqual(adapter.currentDecision?.hiddenReason, .fullScreen)
-        XCTAssertEqual(reconciliations, 2, "A hidden-to-hidden transition must enable fullscreen hover tracking")
+        XCTAssertEqual(reconciliations, 2, "A hidden-to-hidden transition must publish the fullscreen suppression state")
         adapter.refresh()
         XCTAssertEqual(reconciliations, 2, "Routine polling must not interrupt an animation")
         fullscreen = false

@@ -245,7 +245,7 @@
 "settings.hideWhenIdle" = "Скрывать при бездействии";
 "settings.hideWhenIdleHelp" = "Остров скрывается через 30 секунд без активной работы и ожидающих запросов. Новое событие или действие пользователя снова показывает его.";
 "settings.hideInFullScreen" = "Скрывать в полноэкранных приложениях";
-"settings.hideInFullScreenHelp" = "Скрывать во время полноэкранных приложений и видео. Наведите указатель на область камеры или центр верхнего края, чтобы открыть; отведите — чтобы снова скрыть. Сочетание клавиш тоже работает.";
+"settings.hideInFullScreenHelp" = "Скрывает чёлку при наведении и фоновых событиях. Чтобы открыть её поверх полноэкранного приложения, выберите «Открыть si-notch» в строке меню.";
 "settings.suppressTargetFrontmost" = "Не раскрывать автоматически поверх приложения агента";
 "settings.suppressTargetHelp" = "Определяется приложение на переднем плане по адресу из события. Это приближение на уровне приложения, а не определение вкладки терминала.";
 "settings.dismissOutside" = "Сворачивать автоматическое раскрытие при щелчке вне панели";
@@ -766,3 +766,37 @@
 
 "crons.sourcesTruncated" = "Показаны не все задания: %@";
 "crons.noLoadedJobs" = "В загруженной части нет подходящих заданий";
+"live.start" = "Показать Live Activity";
+"live.stop" = "Завершить активность";
+"live.unavailable" = "macOS не запустила Live Activity. Проверьте разрешение для приложения и попробуйте снова.";
+"live.presentation" = "Отображение сессий";
+"live.notchMode" = "Notch";
+"live.activityMode" = "Live Activity";
+"live.requiresSupport" = "Для Live Activity нужна macOS 27.3 или новее и сборка с нативной поддержкой.";
+"live.modeHelp" = "В этом режиме индикатор показывает только macOS. Если его нет, снова откройте SI Notch из «Программ» или воспользуйтесь сочетанием клавиш для сессий. Настройки открываются через шестерёнку в «Сессиях».";
+"live.idle" = "Системный индикатор готов к запуску";
+"live.waiting" = "Появится, когда SI Notch будет на переднем плане";
+"live.active" = "Live Activity запущена";
+"live.stopped" = "Системный индикатор закрыт";
+"live.switching" = "Завершаем Live Activity…";
+"live.openSessions" = "Открыть сессии";
+
+"request.count" = "Запросы · %d";
+"request.continuation" = "Продолжение";
+"request.expanded" = "Развёрнуто";
+"request.collapsed" = "Свёрнуто";
+"request.showMore" = "Ещё запросы";
+"request.noPrompt" = "Текст запроса недоступен";
+"request.openRecord" = "Открыть запись целиком";
+"request.noContent" = "Запись больше недоступна";
+"request.moreMessages" = "В полной записи есть ещё сообщения";
+"request.currentPending" = "Текущий запрос · нет в истории";
+"request.recordsCount" = "Записи · %d";
+"attention.empty" = "Здесь нет запросов и ошибок";
+"attention.previous" = "Предыдущий запрос";
+"attention.next" = "Следующий запрос";
+"attention.review" = "К запросам";
+"attention.remaining" = "Оставшееся время для ответа в чёлке";
+"attention.more" = "Другие варианты решения";
+"session.effortDifference" = "Для сессии выбрано %@. Текущий ход запущен с %@.";
+"attention.expired" = "Время для ответа в чёлке истекло. Ответьте в %@.";

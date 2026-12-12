@@ -1,0 +1,11 @@
+"Working" = "Working";
+"Attention" = "Attention";
+"Input needed" = "Input needed";
+"Open Sessions" = "Open Sessions";
+"Approval needed" = "Approval needed";
+"All quiet" = "All quiet";
+"Agent" = "Agent";
+"Selected sessions" = "Selected sessions";
+"Other waiting: %lld · Working: %lld" = "Other waiting: %lld · Working: %lld";
+"Other waiting: %lld" = "Other waiting: %lld";
+"Other working: %lld" = "Other working: %lld";
