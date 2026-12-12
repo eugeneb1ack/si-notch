@@ -86,6 +86,11 @@ public struct SessionStore: Sendable {
         if let message = event.message { session.lastMessage = message }
         if let terminalBundleID = event.terminalBundleID { session.terminalBundleID = terminalBundleID }
         if let targetURL = event.targetURL { session.targetURL = targetURL }
+        // A prompt hook can precede the new turn's reasoning metadata.
+        if event.provider == "codex", session.connectionID == nil, event.kind == .working,
+           let turn = event.turnID, turn != session.turnID {
+            session.reasoningEffort = nil
+        }
         if let modelName = event.modelName {
             if modelName != session.modelName { session.reasoningEffort = nil }
             session.modelName = modelName
