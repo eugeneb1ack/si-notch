@@ -36,6 +36,7 @@ final class AttentionQueueTests: XCTestCase {
         let session = try XCTUnwrap(model.store.sessions[id])
         XCTAssertEqual(session.reasoningEffort, "xhigh")
         XCTAssertEqual(model.displayEffort(session), "max")
+        model.activeFilter = "В работе"
         let first = question("one"), second = question("two")
         model.receiveLocalSessions(snapshot([first]), bootstrap: false)
         XCTAssertTrue(model.showingAttention)
@@ -53,7 +54,7 @@ final class AttentionQueueTests: XCTestCase {
         model.receiveLocalSessions(snapshot([]), bootstrap: false)
         XCTAssertTrue(model.attentionItems.isEmpty)
         XCTAssertEqual(model.workingCount, 1)
-        XCTAssertFalse(model.showingAttention)
+        XCTAssertEqual(model.activeFilter, "В работе")
     }
 
     @MainActor

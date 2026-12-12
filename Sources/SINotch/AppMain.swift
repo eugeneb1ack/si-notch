@@ -42,7 +42,7 @@ final class AppModel: ObservableObject {
     @Published var connectionReceipts: [String: AgentConnection.Observation] = [:]
     @Published var activity: [String: [SessionActivity]] = [:]
     @Published var selectedID: String?
-    private var autoAttention = false
+    private var filterBeforeAttention: String?
     @Published var selectedAttention: AttentionItem.ID?
     var interactionDrafts: [String: [String: String]] = [:]
     @Published var pending: [String: PendingRequest] = [:] { didSet { pruneDrafts() } }
@@ -60,7 +60,7 @@ final class AppModel: ObservableObject {
     @Published var activeFilter = "Все" {
         didSet {
             if oldValue != activeFilter {
-                if !showingAttention { autoAttention = false }
+                if !showingAttention { filterBeforeAttention = nil }
                 sessionQueryChanged()
             }
         }
@@ -291,7 +291,8 @@ final class AppModel: ObservableObject {
         let filters: CGFloat = 38
         let searchHeight: CGFloat = sessions.count > 3 || !search.isEmpty ? 44 : 0
         let footer: CGFloat = quiet || sessions.contains(where: { $0.status == .completed || $0.status == .failed }) ? 32 : 0
-        let cards = filtered.prefix(4).reduce(0.0) { height, session in
+        let visible = filtered.prefix(4)
+        let cards = visible.reduce(0.0) { height, session in
             let estimate = SessionCardContent(session: session, displayTitle: displayTitle(session),
                 displayMessage: session.lastMessage.map { displayMessage(session, $0) })
                 .estimatedCollapsedHeight(fontSize: defaults.double(forKey: "fontSize"),
@@ -299,10 +300,12 @@ final class AppModel: ObservableObject {
                                           showModel: defaults.bool(forKey: "showModel"),
                                           showReasoning: defaults.bool(forKey: "showReasoning"))
             return height + (measuredSessionHeights[session.id] ??
-                            (estimate + (selectedID == session.id || pending[session.id] != nil ? 100 : 0))) + 5
+                            (estimate + (selectedID == session.id || pending[session.id] != nil ? 100 : 0)))
         }
-        return headerHeight + 14 + filters + searchHeight + footer + agentsSectionHeight + (filtered.isEmpty ? 78 : cards)
+        let stack = visible.isEmpty ? 78 : cards + 2 + CGFloat(visible.count - 1) * Self.cardSpacing
+        return headerHeight + 14 + filters + searchHeight + footer + agentsSectionHeight + stack
     }
+    static let cardSpacing: CGFloat = 5
 
     func panelHeight(limitedTo maximum: CGFloat) -> CGFloat {
         min(maximum, desiredPanelHeight)
@@ -332,6 +335,14 @@ final class AppModel: ObservableObject {
         onLayout?()
     }
     var showingAttention: Bool { activeFilter == "Внимание" }
+    private func openAttentionIfIdle() {
+        guard !showingAttention else { return }
+        if showingHistory { activeFilter = "Внимание" }
+        else if !expanded && search.isEmpty {
+            filterBeforeAttention = activeFilter
+            activeFilter = "Внимание"
+        }
+    }
     var showingHistory: Bool { activeFilter == "history.title" }
 
     // Provider approval handlers can set selectedID automatically. Do not
@@ -705,15 +716,14 @@ final class AppModel: ObservableObject {
                        presentationPolicy?.canAutomaticallyReveal(for: store.sessions[event.sessionID]) ?? true {
                         if needsAnswer {
                             showAgents = false
-                            if showingHistory || (!expanded && activeFilter == "Все" && search.isEmpty) {
-                                autoAttention = !showingHistory
-                                activeFilter = "Внимание"
-                            }
+                            openAttentionIfIdle()
                         }
                         reveal(reason: needsAnswer ? "response-needed" : "completed")
                     }
                 }
-                if autoAttention, showingAttention, !sessions.contains(where: \.needsAttention) { activeFilter = "Все" }
+                if let filterBeforeAttention, showingAttention, !sessions.contains(where: \.needsAttention) {
+                    activeFilter = filterBeforeAttention
+                }
                 if oldAttention != nil, newAttention == nil { resumeAutoDismiss() }
             }
             if disposition == .applied, let status = newStatus,
@@ -1053,10 +1063,7 @@ final class AppModel: ObservableObject {
         if value { expansionOrigin = origin }
         if value && !expanded && (!pending.isEmpty || !codexInteractions.isEmpty) {
             showAgents = false
-            if activeFilter == "Все" && search.isEmpty {
-                autoAttention = true
-                activeFilter = "Внимание"
-            }
+            openAttentionIfIdle()
         }
         guard expanded != value else { presentationPolicy?.expansionChanged(value, origin: origin); return }
         if !value {

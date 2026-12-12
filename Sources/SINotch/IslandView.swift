@@ -179,7 +179,7 @@ struct IslandView: View {
                     else if model.sessions.isEmpty { emptyState }
                     else {
                         ScrollView {
-                            LazyVStack(spacing: 5) {
+                            LazyVStack(spacing: AppModel.cardSpacing) {
                                 ForEach(model.filtered) { session in
                                     SessionCard(session: session, model: model)
                                         .background(GeometryReader { geometry in
