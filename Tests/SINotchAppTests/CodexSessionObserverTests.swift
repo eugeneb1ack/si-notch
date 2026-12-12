@@ -293,6 +293,91 @@ final class CodexSessionObserverTests: XCTestCase {
         XCTAssertEqual(scanner.poll().map(\.event.kind), [.completed])
     }
 
+    func testResumedRolloutRecoversEffortAndQuestionWithoutFileNotification() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date(), old = now.addingTimeInterval(-3600)
+        try append(metadata(), to: file)
+        try append(record("event_msg", ["type": "task_started", "turn_id": UUID().uuidString], at: old), to: file)
+        try append(record("turn_context", ["effort": "ultra"], at: old), to: file)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+        var scanner = CodexRolloutScanner(sessionsRoot: root, includeContent: true)
+        _ = scanner.poll(now: old)
+        _ = scanner.poll(now: now.addingTimeInterval(-65), changedPaths: [])
+        XCTAssertTrue(scanner.localHints().isEmpty)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID], at: now), to: file)
+        try append(record("turn_context", ["turn_id": turnID, "effort": "xhigh"], at: now), to: file)
+        try append(record("response_item", ["type": "function_call", "name": "request_user_input_async", "call_id": "ask"], at: now), to: file)
+        try append(record("response_item", ["type": "function_call_output", "call_id": "ask", "output": #"{"accepted":true}"#], at: now), to: file)
+        let events = scanner.poll(now: now, changedPaths: [])
+        XCTAssertEqual(events.last?.event.reasoningEffort, "xhigh")
+        let recovered = try XCTUnwrap(scanner.localHints(now: now).first)
+        XCTAssertEqual(recovered.turnID, turnID)
+        XCTAssertEqual(Array(recovered.questions.keys), ["ask"])
+        XCTAssertTrue(scanner.poll(now: now.addingTimeInterval(1), changedPaths: []).isEmpty)
+    }
+
+    func testNewTurnCannotInheritPreviousEffortWhileMetadataIsDelayed() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = UUID().uuidString
+        try append(metadata(), to: file)
+        try append(record("event_msg", ["type": "task_started", "turn_id": old]), to: file)
+        try append(record("turn_context", ["turn_id": old, "effort": "ultra"]), to: file)
+        var scanner = CodexRolloutScanner(sessionsRoot: root)
+        var store = SessionStore()
+        for item in scanner.poll() { store.apply(item.event) }
+        XCTAssertEqual(store.sessions[sessionID]?.reasoningEffort, "ultra")
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID]), to: file)
+        try append(record("turn_context", ["turn_id": old, "effort": "ultra"]), to: file)
+        for item in scanner.poll() { store.apply(item.event) }
+        XCTAssertEqual(store.sessions[sessionID]?.turnID, turnID)
+        XCTAssertNil(store.sessions[sessionID]?.reasoningEffort)
+        try append(record("turn_context", ["turn_id": turnID, "effort": "xhigh"]), to: file)
+        for item in scanner.poll() { store.apply(item.event) }
+        XCTAssertEqual(store.sessions[sessionID]?.reasoningEffort, "xhigh")
+    }
+
+    func testHookWakesOnlyVerifiedRolloutsBeforePeriodicDiscovery() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var scanner = CodexRolloutScanner(sessionsRoot: root, includeContent: true)
+        let now = Date()
+        try append(metadata(), to: file)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-3600)], ofItemAtPath: file.path)
+        XCTAssertTrue(scanner.poll(now: now.addingTimeInterval(-3)).isEmpty)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID], at: now), to: file)
+        let other = file.deletingLastPathComponent().appendingPathComponent("rollout-background.jsonl")
+        try append(record("session_meta", ["id": UUID().uuidString, "source": ["subagent": "other"]]), to: other)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID], at: now), to: other)
+        XCTAssertTrue(scanner.poll(now: now, changedPaths: []).isEmpty)
+        scanner.markHookObserved(sessionID: sessionID)
+        XCTAssertEqual(scanner.poll(now: now, changedPaths: []).map(\.event.sessionID), [sessionID])
+        XCTAssertEqual(scanner.localHints(now: now).map(\.sessionID), [sessionID])
+    }
+
+    func testLargeAppendPreservesActiveTurnMetadataAndPendingQuestion() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try append(metadata(), to: file)
+        try append(record("event_msg", ["type": "task_started", "turn_id": turnID]), to: file)
+        try append(record("turn_context", ["turn_id": turnID, "effort": "xhigh"]), to: file)
+        try append(record("response_item", ["type": "function_call", "name": "request_user_input_async", "call_id": "ask"]), to: file)
+        try append(record("response_item", ["type": "function_call_output", "call_id": "ask", "output": #"{"accepted":true}"#]), to: file)
+        var scanner = CodexRolloutScanner(sessionsRoot: root, includeContent: true)
+        _ = scanner.poll()
+        try append(Data(repeating: 120, count: 5 * 1024 * 1024) + Data([10]), to: file)
+        try append(record("response_item", ["type": "function_call", "name": "exec", "call_id": "tool"]), to: file)
+        let observations = (0..<3).flatMap { _ in scanner.poll(changedPaths: []) }
+        XCTAssertEqual(observations.last?.event.reasoningEffort, "xhigh")
+        let hint = try XCTUnwrap(scanner.localHints().first)
+        XCTAssertEqual(hint.turnID, turnID)
+        XCTAssertEqual(Array(hint.questions.keys), ["ask"])
+        try append(record("event_msg", ["type": "task_complete", "turn_id": turnID]), to: file)
+        XCTAssertEqual(scanner.poll(changedPaths: []).map(\.event.kind), [.completed])
+        XCTAssertTrue(scanner.localHints().isEmpty)
+    }
+
     func testParallelSessionsDoNotLoseLeastRecentlyModifiedTurn() throws {
         let (root, file) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

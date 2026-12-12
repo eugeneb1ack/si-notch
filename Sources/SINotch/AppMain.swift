@@ -592,6 +592,10 @@ final class AppModel: ObservableObject {
                     return
                 }
             }
+            if event.provider == "codex", event.connectionID == nil, event.id?.hasPrefix("codex-hook-") == true,
+               raw["codex_hook_transcriptless"] as? Bool != true, event.kind == .working || event.kind == .toolStarted {
+                codexObserver?.markHookObserved(sessionID: event.sessionID)
+            }
             // Background tools can continue while an async question is open.
             var inheritedAttention = false
             if event.provider == "codex", !waitingForReply, event.id?.hasPrefix("interaction-submitted:") != true,

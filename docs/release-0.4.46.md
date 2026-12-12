@@ -1,0 +1,2 @@
+- Show the current reasoning level when a session resumes after a long pause.
+- Keep unanswered questions in Attention as long sessions grow.

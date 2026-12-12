@@ -59,6 +59,8 @@ struct CodexRolloutScanner {
     private var observationBeganAt: Date?
     private var files: [String: FileState] = [:]
     private var directories = SessionDirectoryCache()
+    private var lastDiscovery = Date.distantPast
+    private var needsDiscovery = false
 
     private let maximumLineBytes = 256 * 1_024
     private let maximumBootstrapBytes = 4 * 1_024 * 1_024
@@ -126,11 +128,23 @@ struct CodexRolloutScanner {
         }
     }
 
+    // A writer can keep its file open past the idle cutoff. A local hook
+    // wakes discovery, but only verified rollout metadata can admit a session.
+    mutating func markHookObserved(sessionID: String) {
+        guard UUID(uuidString: sessionID) != nil,
+              !files.values.contains(where: { $0.sessionID == sessionID }) else { return }
+        needsDiscovery = true
+    }
+
     private mutating func candidates(now: Date, changedPaths: [URL]?) -> [Candidate] {
         var urls = Set(files.keys.map { URL(fileURLWithPath: $0) })
-        if let changedPaths {
-            urls.formUnion(changedPaths)
-        } else {
+        if let changedPaths { urls.formUnion(changedPaths) }
+        // FSEvents can coalesce appends to a resumed file. Reconcile even
+        // without hooks, and coalesce bursts of hooks for unknown sessions.
+        let elapsed = now.timeIntervalSince(lastDiscovery)
+        if changedPaths == nil || elapsed < 0 || elapsed >= (needsDiscovery ? 2 : 60) {
+            lastDiscovery = now
+            needsDiscovery = false
             var folders = [sessionsRoot]
             for width in [4, 2, 2] {
                 folders = folders.flatMap { folder in
@@ -221,19 +235,18 @@ struct CodexRolloutScanner {
 
     private func readIncrement(_ candidate: Candidate, state: inout FileState, now: Date,
                                into observations: inout [CodexSessionObservation]) {
-        // A very large append is bounded: its final tail is treated as a fresh
-        // snapshot, never replayed as a sequence of actions.
-        if candidate.size - state.offset > UInt64(maximumBootstrapBytes) {
-            if let replacement = bootstrap(candidate, now: now, into: &observations) { state = replacement }
-            return
-        }
         guard let handle = try? FileHandle(forReadingFrom: candidate.url) else { return }
         defer { try? handle.close() }
-        guard (try? handle.seek(toOffset: state.offset)) != nil,
-              let bytes = try? handle.read(upToCount: min(maximumIncrementBytes,
-                Int(candidate.size - state.offset))) else { return }
-        state.offset += UInt64(bytes.count)
-        consume(bytes, state: &state, now: now, bootstrap: false, into: &observations)
+        guard (try? handle.seek(toOffset: state.offset)) != nil else { return }
+        // Compaction records can exceed the startup tail. Keep the live
+        // cursor and skip oversized lines without losing turn or question IDs.
+        let end = min(candidate.size, state.offset + UInt64(maximumBootstrapBytes))
+        while state.offset < end {
+            let count = min(maximumIncrementBytes, Int(end - state.offset))
+            guard let bytes = try? handle.read(upToCount: count), !bytes.isEmpty else { break }
+            state.offset += UInt64(bytes.count)
+            consume(bytes, state: &state, now: now, bootstrap: false, into: &observations)
+        }
     }
 
     private func consume(_ bytes: Data, state: inout FileState, now: Date, bootstrap: Bool, liveStartsSince: Date? = nil,
@@ -283,6 +296,8 @@ struct CodexRolloutScanner {
         guard let kind = record["type"] as? String,
               let payload = record["payload"] as? [String: Any] else { return }
         if kind == "turn_context" {
+            if let active = state.activeTurnID, let reported = payload["turn_id"] as? String,
+               reported != active { return }
             state.model = Self.safeText(payload["model"], maximum: 256) ?? state.model
             state.effort = Self.safeText(payload["effort"], maximum: 128) ?? state.effort
             if state.visible && !bootstrap {
@@ -325,6 +340,7 @@ struct CodexRolloutScanner {
                 }
             case "task_started":
                 guard let turn = payload["turn_id"] as? String, UUID(uuidString: turn) != nil else { return }
+                if state.activeTurnID != turn { state.effort = nil }
                 state.ended = false
                 state.questions = CodexQuestionHints()
                 state.activeTurnID = turn
@@ -593,6 +609,10 @@ final class CodexSessionObserver {
             self?.rolloutWatcher?.stop()
             self?.rolloutWatcher = nil
         }
+    }
+
+    func markHookObserved(sessionID: String) {
+        queue.async { [weak self] in self?.scanner.markHookObserved(sessionID: sessionID) }
     }
 
     func respond(_ request: CodexInteraction, action: String?, answers: [String: String], completion: @escaping (Bool) -> Void) {
