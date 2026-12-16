@@ -1,9 +1,11 @@
+import { schedules } from './schedules.js?v=6';
 import { mountCompanion } from './assets/companions/companions.js?v=5';
 
 // A local, deliberately fictional preview of IslandView / SessionCard / HistoryView.
 // Provider colors match ProviderStyle.swift. This module never contacts an agent.
 const COPY = {
   en: {
+    crons: 'Crons', contextCrons: 'Example schedules from Hermes and Codex. Expand a group to see last and next runs.',
     open: 'Open si-notch, 4 sessions', region: 'si-notch panel',
     sessions: 'Sessions', agents: 'Agents', online: '5 online', count: '4 sessions',
     all: 'All', working: 'Working', attention: 'Attention', done: 'Done', history: 'History',
@@ -24,6 +26,7 @@ const COPY = {
     remoteDescription: 'Remote availability is separate from task status.',
   },
   ru: {
+    crons: 'Кроны', contextCrons: 'Пример расписания Hermes и Codex. Раскройте группу, чтобы увидеть время запусков.',
     open: 'Открыть чёлку, 4 сессии', region: 'Панель si-notch',
     sessions: 'Сессии', agents: 'Агенты', online: '5 на связи', count: '4 сессии',
     all: 'Все', working: 'В работе', attention: 'Внимание', done: 'Готово', history: 'История',
@@ -146,12 +149,14 @@ export function mountNotchDemo(container, options = {}) {
   let remoteExpanded = false, usageShown = false, settingsShown = false, destroyed = false;
   let quotaExpanded = true, quotaRefreshed = false, noticeKey = '';
   let usageSelection = null, usageReturn = null;
+  let cronFilter = 'all';
+  const openGroups = new Set(['hermes']);
   const preferences = { companion: true, attention: true };
   let enterTimer, leaveTimer, inside = false, keyboardFocus = false, touchPinned = false, pointerType = 'mouse';
   const searches = { sessions: '', history: '' };
   const t = key => COPY[language][key] || key;
   container.classList.add('snd-mount');
-  container.innerHTML = `<div class="snd-shell"><button type="button" class="snd-trigger" aria-expanded="false" aria-controls="${prefix}-panel"><canvas class="snd-compact-pet" width="40" height="40" aria-hidden="true"></canvas><span class="snd-camera" aria-hidden="true"></span><span class="snd-count" aria-hidden="true">4</span></button><section id="${prefix}-panel" class="snd-panel" hidden inert><header class="snd-header"><button type="button" class="snd-header-pet"><canvas width="40" height="40" aria-hidden="true"></canvas></button><span class="snd-header-label"></span><div class="snd-tools"><button type="button" data-command="usage" aria-pressed="false">${icon('chart')}</button><button type="button" data-command="settings">${icon('gear')}</button><button type="button" data-command="collapse">${icon('up')}</button></div></header><div class="snd-navigation" role="tablist"><button type="button" role="tab" data-tab="sessions" id="${prefix}-sessions" aria-controls="${prefix}-content">${icon('list')}<span></span></button><button type="button" role="tab" data-tab="agents" id="${prefix}-agents" aria-controls="${prefix}-content">${icon('terminal')}<span></span><small></small></button></div><div class="snd-search">${icon('search')}<input type="search" autocomplete="off" spellcheck="false"></div><div class="snd-filters" role="group">${['all', 'working', 'attention', 'done', 'history'].map(key => `<button type="button" data-filter="${key}" aria-pressed="false"></button>`).join('')}</div><div class="snd-body" id="${prefix}-content" role="tabpanel" tabindex="0"></div><footer class="snd-footer"><span class="snd-footer-extra"></span></footer><span class="snd-announcement" role="status" aria-live="polite"></span></section></div>`;
+  container.innerHTML = `<div class="snd-shell"><button type="button" class="snd-trigger" aria-expanded="false" aria-controls="${prefix}-panel"><canvas class="snd-compact-pet" width="40" height="40" aria-hidden="true"></canvas><span class="snd-camera" aria-hidden="true"></span><span class="snd-count" aria-hidden="true">4</span></button><section id="${prefix}-panel" class="snd-panel" hidden inert><header class="snd-header"><button type="button" class="snd-header-pet"><canvas width="40" height="40" aria-hidden="true"></canvas></button><span class="snd-header-label"></span><div class="snd-tools"><button type="button" data-command="usage" aria-pressed="false">${icon('chart')}</button><button type="button" data-command="settings">${icon('gear')}</button><button type="button" data-command="collapse">${icon('up')}</button></div></header><div class="snd-navigation" role="tablist"><button type="button" role="tab" data-tab="sessions" id="${prefix}-sessions" aria-controls="${prefix}-content">${icon('list')}<span></span></button><button type="button" role="tab" data-tab="crons" id="${prefix}-crons" aria-controls="${prefix}-content">${icon('clock')}<span></span></button><button type="button" role="tab" data-tab="agents" id="${prefix}-agents" aria-controls="${prefix}-content">${icon('terminal')}<span></span><small></small></button></div><div class="snd-search">${icon('search')}<input type="search" autocomplete="off" spellcheck="false"></div><div class="snd-filters" role="group">${['all', 'working', 'attention', 'done', 'history'].map(key => `<button type="button" data-filter="${key}" aria-pressed="false"></button>`).join('')}</div><div class="snd-body" id="${prefix}-content" role="tabpanel" tabindex="0"></div><footer class="snd-footer"><span class="snd-footer-extra"></span></footer><span class="snd-announcement" role="status" aria-live="polite"></span></section></div>`;
   const shell = container.querySelector('.snd-shell');
   const trigger = container.querySelector('.snd-trigger');
   const panel = container.querySelector('.snd-panel');
@@ -166,10 +171,52 @@ export function mountNotchDemo(container, options = {}) {
   const companions = [mountCompanion(trigger.querySelector('canvas'), { style: 'cat', status: 'waiting' }),
     mountCompanion(headerPet.querySelector('canvas'), { button: headerPet, style: 'cat', status: 'waiting' })];
 
+  const preview = document.createElement('button');
+  preview.type = 'button';
+  preview.className = 'snd-preview';
+  preview.setAttribute('aria-controls', panel.id);
+  container.after(preview);
+  const samples = [
+    ['sessions', 'Codex', 'Updating the settings window', 'Обновляет окно настроек', 'list'],
+    ['crons', 'Hermes', 'Next backup at midnight', 'Следующая копия в полночь', 'clock'],
+    ['agents', 'Studio Mac', 'Two SSH profiles online', 'Два профиля на связи по SSH', 'terminal'],
+  ];
+  function showSample(i) {
+    const [view, agent, en, ru, symbol] = samples[i];
+    preview.dataset.view = view;
+    preview.innerHTML = icon(symbol) + '<span><strong>' + agent + '</strong>' + (language === 'ru' ? ru : en) + '</span>' + icon('right');
+  }
+  preview.addEventListener('click', () => {
+    tab = preview.dataset.view;
+    noticeKey = ''; settingsShown = false; usageShown = false;
+    if (tab === 'crons') { cronFilter = 'all'; openGroups.add('hermes'); }
+    if (tab === 'sessions') { filter = 'working'; selected = null; searches.sessions = ''; }
+    keyboardFocus = true; touchPinned = true;
+    render(); body.scrollTop = 0; setExpanded(true, true);
+  });
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let phase = 0;
+  let activityTimer;
+  function compactActivity() {
+    clearTimeout(activityTimer);
+    if (destroyed || expanded || document.hidden) return;
+    const states = ['working', 'waiting', 'completed'];
+    const index = motion.matches ? 0 : phase++ % states.length;
+    const state = states[index];
+    if (!preview.firstChild || !preview.matches(':hover,:focus')) showSample(index);
+    trigger.dataset.state = state;
+    companions[0].setStatus(state);
+    if (!motion.matches) activityTimer = setTimeout(compactActivity, state === 'completed' ? 2000 : 3700);
+  }
+  motion.addEventListener('change', compactActivity);
+  compactActivity();
+
   function setExpanded(value, focus = false) {
     if (destroyed) return;
     clearTimeout(enterTimer); clearTimeout(leaveTimer);
     expanded = value;
+    preview.hidden = expanded;
+    compactActivity();
     shell.classList.toggle('snd-is-open', value);
     trigger.setAttribute('aria-expanded', String(value));
     trigger.hidden = value;
@@ -226,6 +273,16 @@ export function mountNotchDemo(container, options = {}) {
     const focusedKey = body.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     if (settingsShown) body.innerHTML = settingsContent();
     else if (usageShown) body.innerHTML = usageContent();
+    else if (tab === 'crons') {
+      body.innerHTML = schedules(language, cronFilter, openGroups, icon);
+      body.querySelectorAll('details').forEach(group => {
+        group.ontoggle = () => {
+          if (!body.contains(group)) return;
+          if (group.open) openGroups.add(group.dataset.source);
+          else openGroups.delete(group.dataset.source);
+        };
+      });
+    }
     else if (tab === 'agents') body.innerHTML = agentsContent();
     else if (filter === 'history') body.innerHTML = historyContent();
     else {
@@ -238,11 +295,12 @@ export function mountNotchDemo(container, options = {}) {
   }
   function render() {
     if (destroyed) return;
+    showSample(Math.max(0, phase - 1) % samples.length);
     trigger.setAttribute('aria-label', t('open'));
     panel.setAttribute('aria-label', t('region'));
     headerPet.setAttribute('aria-label', t('greeting'));
-    container.querySelector('.snd-header-label').textContent = settingsShown ? t('settings') : usageShown ? t('usage') : tab === 'agents' ? t('agents') : t('count');
-    const contextKey = settingsShown ? 'contextSettings' : usageShown ? (usageSelection ? 'contextScopedUsage' : 'contextUsage') : tab === 'agents' ? 'contextAgents' : `context${filter[0].toUpperCase()}${filter.slice(1)}`;
+    container.querySelector('.snd-header-label').textContent = settingsShown ? t('settings') : usageShown ? t('usage') : tab === 'sessions' ? t('count') : t(tab);
+    const contextKey = settingsShown ? 'contextSettings' : usageShown ? (usageSelection ? 'contextScopedUsage' : 'contextUsage') : tab === 'crons' ? 'contextCrons' : tab === 'agents' ? 'contextAgents' : `context${filter[0].toUpperCase()}${filter.slice(1)}`;
     context.textContent = t(noticeKey || contextKey);
     trigger.querySelector('canvas').hidden = !preferences.companion; compactStatus.hidden = preferences.companion;
     headerPet.hidden = !preferences.companion;
@@ -288,7 +346,13 @@ export function mountNotchDemo(container, options = {}) {
     if (button.dataset.tab) { tab = button.dataset.tab; usageShown = false; settingsShown = false; noticeKey = ''; render(); body.scrollTop = 0; return; }
     if (button.dataset.filter) { filter = button.dataset.filter; historySelected = null; noticeKey = ''; render(); body.scrollTop = 0; return; }
     const action = button.dataset.command || button.dataset.action;
-    if (action === 'collapse') setExpanded(false, true);
+    if (action === 'cron') {
+      cronFilter = button.dataset.id;
+      renderBody();
+      body.scrollTop = 0;
+      body.querySelector('[aria-pressed="true"]').scrollIntoView({block:'nearest',inline:'nearest'});
+    }
+    else if (action === 'collapse') setExpanded(false, true);
     else if (action === 'settings') { settingsShown = !settingsShown; usageShown = false; noticeKey = ''; render(); body.scrollTop = 0; }
     else if (action === 'full-settings') openSettings();
     else if (action === 'usage') {
@@ -335,7 +399,7 @@ export function mountNotchDemo(container, options = {}) {
   function pointerLeave(event) {
     inside = false; clearTimeout(enterTimer);
     if (event.pointerType !== 'mouse') return;
-    if (!touchPinned && !keyboardFocus) leaveTimer = setTimeout(() => setExpanded(false), 250);
+    if (!touchPinned && !keyboardFocus && !panel.contains(document.activeElement)) leaveTimer = setTimeout(() => setExpanded(false), 250);
   }
   function pointerDown(event) {
     pointerType = event.pointerType; keyboardFocus = false;
@@ -352,13 +416,19 @@ export function mountNotchDemo(container, options = {}) {
     keyboardFocus = true; clearTimeout(leaveTimer);
     if (event.key === 'Escape' && expanded) { event.preventDefault(); event.stopPropagation(); setExpanded(false, true); return; }
     if (event.target.matches('[data-tab]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
-      event.preventDefault(); tab = event.key === 'Home' ? 'sessions' : event.key === 'End' ? 'agents' : tab === 'sessions' ? 'agents' : 'sessions';
+      event.preventDefault();
+      const tabs = ['sessions', 'crons', 'agents'];
+      const next = tabs.indexOf(tab) + (event.key === 'ArrowLeft' ? -1 : 1);
+      tab = event.key === 'Home' ? 'sessions' : event.key === 'End' ? 'agents' : tabs[(next + tabs.length) % tabs.length];
+      body.scrollTop = 0;
       usageShown = false; settingsShown = false; noticeKey = ''; render(); container.querySelector(`[data-tab="${tab}"]`).focus();
     }
   }
   function search() { searches[filter === 'history' ? 'history' : 'sessions'] = input.value; renderBody(); body.scrollTop = 0; }
-  function outside(event) { if (expanded && touchPinned && !container.contains(event.target)) setExpanded(false); }
-  function visibility() { if (document.hidden) { clearTimeout(enterTimer); clearTimeout(leaveTimer); } }
+  function outside(event) { if (expanded && !container.contains(event.target)) setExpanded(false); }
+  function visibility() { compactActivity(); if (document.hidden) { clearTimeout(enterTimer); clearTimeout(leaveTimer); } }
+  function focusIn() { clearTimeout(leaveTimer); }
+  container.addEventListener('focusin', focusIn);
   container.addEventListener('click', click); container.addEventListener('pointerenter', pointerEnter);
   container.addEventListener('pointerleave', pointerLeave); container.addEventListener('pointerdown', pointerDown);
   container.addEventListener('focusout', focusOut); container.addEventListener('keydown', keyDown);
@@ -369,7 +439,9 @@ export function mountNotchDemo(container, options = {}) {
     setLanguage(value) { if (!destroyed) { language = value === 'ru' ? 'ru' : 'en'; announce(''); render(); } },
     destroy() {
       if (destroyed) return; destroyed = true;
+      clearTimeout(activityTimer); motion.removeEventListener('change', compactActivity);
       clearTimeout(enterTimer); clearTimeout(leaveTimer); companions.forEach(companion => companion.destroy());
+      preview.remove(); container.removeEventListener('focusin', focusIn);
       container.removeEventListener('click', click); container.removeEventListener('pointerenter', pointerEnter);
       container.removeEventListener('pointerleave', pointerLeave); container.removeEventListener('pointerdown', pointerDown);
       container.removeEventListener('focusout', focusOut); container.removeEventListener('keydown', keyDown);

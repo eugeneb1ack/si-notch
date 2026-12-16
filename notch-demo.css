@@ -97,3 +97,39 @@
   .snd-shell .snd-setting-action{font-size:12px;gap:8px;text-align:left}
   .snd-shell .snd-full-settings{font-size:12px;padding:11px 0;text-align:left}
 }
+
+/* Schedule catalog, scoped to the synthetic example. */
+.snd-shell {color-scheme:dark}
+.snd-navigation button {border-radius:18px;min-width:0;font-weight:550}
+.snd-navigation button[aria-selected=true] {background:#37373b}
+.snd-nav-crons {display:flex;gap:5px;overflow-x:auto;padding:3px 0 8px}
+.snd-nav-crons button {font-size:12px;white-space:nowrap;padding:7px 10px;border-radius:18px;color:#c3c3ca}
+.snd-nav-crons button[aria-pressed=true] {background:#2b2b30;color:#fff}
+.snd-cron {border:1px solid #ffffff17;background:#141416;border-radius:13px;margin:4px 0 9px;overflow:hidden}
+.snd-cron summary {display:flex;align-items:center;gap:8px;min-height:46px;cursor:pointer;list-style:none;padding:8px 12px;font-size:13px}
+.snd-cron summary::-webkit-details-marker {display:none}
+.snd-cron summary span {color:#bebec5;font-size:12px}
+.snd-cron summary b {margin-left:auto;color:#b4ceff;font-weight:500}
+.snd-cron[open] summary>svg:first-child {transform:rotate(90deg)}
+.snd-job {background:#ffffff0a;margin:0 8px 8px;padding:10px;border-radius:9px;font-size:13px}
+.snd-job strong {display:flex;gap:5px 14px;justify-content:space-between;flex-wrap:wrap}
+.snd-job span {color:#a2dfc5;font-size:12px}
+.snd-job[data-state=attention] span {color:#ff9893}
+.snd-job[data-state=paused] span {color:#ffd18c}
+.snd-job p {margin-top:4px;color:#c3c3ce;font-size:12px}
+.snd-count {font-size:13px}
+.snd-trigger[data-state=working] .snd-count {color:#6ce0ae}
+.snd-trigger[data-state=completed] .snd-count {color:#90c6ff}
+@media(max-width:540px) {
+  .snd-navigation small {display:none}
+  .snd-navigation button {padding-inline:2px;gap:4px}
+  .snd-nav-crons button {min-height:44px}
+}
+@media(max-width:385px) { .snd-navigation svg {display:none} }
+@media(prefers-reduced-motion:no-preference) {
+  .snd-is-open .snd-panel {animation:snd-reveal .21s ease-out}
+  .snd-job {animation:snd-reveal .17s ease-out}
+  .snd-trigger[data-state=working] .snd-count {animation:snd-tick 1.6s ease-in-out infinite}
+  @keyframes snd-tick {50% {transform:translateY(-2px)}}
+  @keyframes snd-reveal {from {opacity:.25;transform:translateY(-5px)}}
+}
