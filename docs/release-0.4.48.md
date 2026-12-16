@@ -1,0 +1,2 @@
+- Prevent false errors while a reply is still being processed.
+- Hide the notch in Mission Control and restore it when you return to the desktop.

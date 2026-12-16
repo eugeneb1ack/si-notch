@@ -185,10 +185,12 @@ final class AppModel: ObservableObject {
         setExpanded(true, reason: "menu-fullscreen")
     }
     var canExpandNotch: Bool {
+        presentationPolicy?.currentDecision?.hiddenReason != .missionControl &&
         (presentationPolicy?.isFullScreen != true || livePanelAdmittedInFullscreen || menuFullscreenDisplayID != nil) &&
             (sessionPresentation.allowsNotch || (sessionPresentation.mode == .liveActivity && livePanelPhase == .open))
     }
     var canDrawPanel: Bool {
+        presentationPolicy?.currentDecision?.hiddenReason != .missionControl &&
         (presentationPolicy?.isFullScreen != true || livePanelAdmittedInFullscreen || menuFullscreenDisplayID != nil) &&
             (sessionPresentation.allowsNotch || (sessionPresentation.mode == .liveActivity && livePanelPhase != .hidden))
     }
@@ -1554,7 +1556,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             onVisibilityChange: { [weak self] in self?.applyIslandVisibility($0) },
             onAutoDismiss: { [weak model] in model?.setExpanded(false, origin: .automatic) },
             fullScreen: { [weak self] in self?.fullScreenWindowLevel() != nil },
+            missionControl: { [weak self] in
+                guard let self, let screen = self.selectedScreen() else { return false }
+                return self.fullScreenSpaceProbe.isInMissionControl(on: screen)
+            },
             onFullScreenChange: { [weak self] in self?.fullScreenChanged($0) })
+        fullScreenSpaceProbe.onOcclusionChange = { [weak self] in
+            self?.model.presentationPolicy?.refresh()
+        }
         if let policy = model.presentationPolicy {
             reconciliationDemandObservation = model.sessionPresentation.$mode
                 .combineLatest(model.$livePanelPhase)
@@ -1590,7 +1599,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Task { @MainActor in self?.layout(allowAnimation: false) }
         })
         observers.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in
-            if self?.model.defaults.bool(forKey: "hideInFullScreen") == false { self?.fullScreenSpaceProbe.reset() }
             self?.model.reconcileFilters(); self?.model.refreshCodexObserver(); self?.reconcileSessionActivity(); self?.layout(); self?.rebuildMenu(); self?.installMainMenu(); self?.installShortcut()
             self?.settingsWindow?.title = L10n.tr("si-notch · Настройки")
         } })
@@ -2045,7 +2053,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 panel.orderFrontRegardless()
             }
         } else {
-            if model.livePanelPhase == .closing {
+            if model.presentationPolicy?.currentDecision?.hiddenReason == .missionControl, model.livePanelPhase == .open {
+                dismissTransientLivePanel()
+            } else if model.livePanelPhase == .closing {
                 finishLivePanelCollapse()
             } else {
                 panel.orderOut(nil)

@@ -20,6 +20,19 @@ final class FullscreenSpaceProbe {
     private final class ProbePanel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
+
+        var onOcclusionChange: (() -> Void)?
+        @objc func occlusionChanged(_ notification: Notification) { onOcclusionChange?() }
+
+        // Mission Control hides transient windows without ordering them out or
+        // changing Spaces. Show Desktop moves them but leaves them on screen.
+        // A covered window alone isn't sufficient evidence.
+        var hiddenByOverview: Bool {
+            guard isVisible, isOnActiveSpace, windowNumber > 0, !occlusionState.contains(.visible),
+                  let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowNumber))
+                    as? [[String: Any]])?.first else { return false }
+            return info[kCGWindowIsOnscreen as String] as? Bool != true
+        }
     }
 
     private struct Pair {
@@ -27,9 +40,12 @@ final class FullscreenSpaceProbe {
         let auxiliary: ProbePanel
 
         @MainActor
-        init(screen: NSScreen, frame: CGRect) {
+        init(screen: NSScreen, frame: CGRect, onOcclusionChange: @escaping () -> Void) {
             desktop = Self.makePanel(screen: screen, frame: frame, behavior: .fullScreenNone)
             auxiliary = Self.makePanel(screen: screen, frame: frame, behavior: .fullScreenAuxiliary)
+            auxiliary.onOcclusionChange = onOcclusionChange
+            NotificationCenter.default.addObserver(auxiliary, selector: #selector(ProbePanel.occlusionChanged(_:)),
+                name: NSWindow.didChangeOcclusionStateNotification, object: auxiliary)
             desktop.orderFrontRegardless()
             auxiliary.orderFrontRegardless()
         }
@@ -65,18 +81,26 @@ final class FullscreenSpaceProbe {
 
         @MainActor
         func retire() {
+            NotificationCenter.default.removeObserver(auxiliary, name: NSWindow.didChangeOcclusionStateNotification, object: auxiliary)
             desktop.orderOut(nil)
             auxiliary.orderOut(nil)
         }
     }
 
     private var pairs: [CGDirectDisplayID: Pair] = [:]
+    var onOcclusionChange: (() -> Void)?
+
+    func isInMissionControl(on screen: NSScreen) -> Bool {
+        guard let id = Self.displayID(screen) else { return false }
+        if pairs[id] == nil { _ = read(on: screen) }
+        return pairs[id]?.auxiliary.hiddenByOverview == true
+    }
 
     func read(on screen: NSScreen) -> Reading {
         guard let id = Self.displayID(screen) else { return .unknown }
         let frame = CGRect(x: floor(screen.frame.midX), y: floor(screen.frame.midY), width: 2, height: 2)
         if let pair = pairs[id] { return pair.read(at: frame) }
-        let pair = Pair(screen: screen, frame: frame)
+        let pair = Pair(screen: screen, frame: frame) { [weak self] in self?.onOcclusionChange?() }
         pairs[id] = pair
         return pair.read(at: frame)
     }

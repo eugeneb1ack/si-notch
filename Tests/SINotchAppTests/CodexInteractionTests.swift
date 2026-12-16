@@ -218,6 +218,35 @@ final class CodexInteractionTests: XCTestCase {
         }
     }
 
+    func testAcknowledgedAsyncReplyCanResolveAfterRPCTimeoutWithoutResending() throws {
+        var frames: [[String: Any]] = [], displayed: [CodexInteraction] = [], outcomes: [Bool] = []
+        let bridge = CodexInteractionBridge(update: { _, value in displayed = value },
+            send: { frames.append($0) }, refresh: { _ in })
+        let now = ProcessInfo.processInfo.systemUptime
+        bridge.connected(clientID: owner)
+        bridge.consume(sessionID: session, host: "local", owner: owner, change: snapshot([question()]), now: now)
+        let request = try XCTUnwrap(displayed.first)
+        let answers = [request.questions[0].id: "First"]
+        bridge.submit(request, action: nil, answers: answers, now: now) { outcomes.append($0) }
+        bridge.consume(sessionID: session, host: "local", owner: owner, change: snapshot([question()], revision: 2))
+        let discovery = try XCTUnwrap(frames.first)
+        bridge.receive(["type": "response", "method": "thread-owner-discovery", "requestId": discovery["requestId"]!,
+            "resultType": "success", "handledByClientId": owner])
+        let steer = try XCTUnwrap(frames.last)
+        let params = try XCTUnwrap(steer["params"] as? [String: Any])
+        let input = try XCTUnwrap(params["input"])
+        bridge.receive(["type": "response", "method": steer["method"]!, "requestId": steer["requestId"]!,
+            "resultType": "success", "handledByClientId": owner, "result": ["result": ["turnId": turn]]])
+        bridge.tick(now: now + 15)
+        XCTAssertTrue(outcomes.isEmpty)
+        let accepted: [String: Any] = ["type": "steeringUserMessage", "status": "accepted", "input": input]
+        bridge.consume(sessionID: session, host: "local", owner: owner,
+            change: snapshot([question(), accepted], revision: 3), now: now + 16)
+        XCTAssertEqual(outcomes, [true])
+        XCTAssertTrue(displayed.isEmpty)
+        XCTAssertEqual(frames.count, 2)
+    }
+
     func testBridgeRevalidatesOwnerSendsOnceAndWaitsForResolution() throws {
         var frames: [[String: Any]] = [], displayed: [CodexInteraction] = []
         var refreshes = 0, outcomes: [Bool] = []

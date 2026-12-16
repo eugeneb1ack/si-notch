@@ -28,6 +28,7 @@ public struct IslandPresentationState: Equatable, Sendable {
     public var keepOpen: Bool
     public var isSettingsVisible: Bool
     public var isNativeFullScreen: Bool
+    public var isInMissionControl = false
     public var admitsNativeFullscreenSessions: Bool
 
     public init(hasSessions: Bool = false, hasWorkingSessions: Bool = false, hasPendingRequest: Bool = false,
@@ -47,7 +48,7 @@ public struct IslandPresentationState: Equatable, Sendable {
 }
 
 public enum IslandHiddenReason: Equatable, Sendable {
-    case settings, fullScreen, noSessions, idle
+    case settings, missionControl, fullScreen, noSessions, idle
 }
 
 public struct IslandPresentationDecision: Equatable, Sendable {
@@ -99,7 +100,9 @@ public struct IslandPresentationPolicy: Sendable {
         wasProtectedFromIdle = protectedFromIdle
         let deadline = options.hideWhenIdle ? lastActivity + Self.idleDelay : nil
         let reason: IslandHiddenReason?
-        if state.admitsNativeFullscreenSessions {
+        if state.isInMissionControl {
+            reason = .missionControl
+        } else if state.admitsNativeFullscreenSessions {
             // The active card explicitly asked for this temporary panel, even
             // when no sessions exist. The host owns and revokes its scope.
             reason = nil
@@ -116,7 +119,7 @@ public struct IslandPresentationPolicy: Sendable {
     public func canAutomaticallyReveal(options: IslandPresentationOptions,
                                        state: IslandPresentationState,
                                        targetBundleID: String?, frontmostBundleID: String?) -> Bool {
-        guard !state.isSettingsVisible,
+        guard !state.isInMissionControl, !state.isSettingsVisible,
               !(options.hideInFullScreen && state.isNativeFullScreen) else { return false }
         guard options.suppressWhenTargetAppFrontmost,
               let targetBundleID, !targetBundleID.isEmpty,

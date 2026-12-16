@@ -22,6 +22,7 @@ final class PresentationPolicy {
     private let onVisibilityChange: (Bool) -> Void
     private let onAutoDismiss: () -> Void
     private let fullScreen: () -> Bool
+    private let missionControl: () -> Bool
     private let onFullScreenChange: (Bool) -> Void
     private let now: () -> TimeInterval
     private var policy: IslandPresentationPolicy
@@ -43,6 +44,7 @@ final class PresentationPolicy {
          onVisibilityChange: @escaping (Bool) -> Void,
          onAutoDismiss: @escaping () -> Void,
          fullScreen: @escaping () -> Bool = { FullScreenDetector.isFullScreen(on: NSScreen.main) },
+         missionControl: @escaping () -> Bool = { false },
          onFullScreenChange: @escaping (Bool) -> Void = { _ in },
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.defaults = defaults
@@ -51,6 +53,7 @@ final class PresentationPolicy {
         self.onVisibilityChange = onVisibilityChange
         self.onAutoDismiss = onAutoDismiss
         self.fullScreen = fullScreen
+        self.missionControl = missionControl
         self.onFullScreenChange = onFullScreenChange
         self.now = now
         policy = IslandPresentationPolicy(now: now())
@@ -184,6 +187,7 @@ final class PresentationPolicy {
 
     private func snapshot(fullScreen: Bool? = nil) -> IslandPresentationState {
         var state = readState()
+        state.isInMissionControl = missionControl()
         state.isNativeFullScreen = fullScreen ?? self.fullScreen()
         return state
     }

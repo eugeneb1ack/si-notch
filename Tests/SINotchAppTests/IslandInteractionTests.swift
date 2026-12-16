@@ -6,6 +6,44 @@ import SINotchCore
 
 final class IslandInteractionTests: XCTestCase {
     @MainActor
+    func testMissionControlHidesCompactAndExpandedPanelAndRespectsFullScreenOnExit() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let model = fixture.model
+        let policy = try XCTUnwrap(model.presentationPolicy)
+        let panel = try XCTUnwrap(fixture.delegate.panel)
+        model.defaults.set(false, forKey: "hideInFullScreen")
+        for expanded in [false, true] {
+            model.setExpanded(expanded)
+            XCTAssertTrue(panel.isVisible)
+            fixture.overview = true
+            policy.refresh()
+            XCTAssertEqual(policy.currentDecision?.hiddenReason, .missionControl)
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertFalse(model.canExpandNotch)
+            XCTAssertFalse(policy.canAutomaticallyReveal(for: nil))
+            model.reveal()
+            policy.refresh(forceVisibilityUpdate: true)
+            XCTAssertFalse(panel.isVisible)
+            fixture.overview = false
+            policy.refresh()
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertEqual(model.expanded, expanded)
+        }
+        fixture.overview = true
+        policy.refresh()
+        model.defaults.set(true, forKey: "hideInFullScreen")
+        fixture.fullScreen = true
+        fixture.overview = false
+        policy.refresh()
+        XCTAssertEqual(policy.currentDecision?.hiddenReason, .fullScreen)
+        XCTAssertFalse(panel.isVisible)
+        fixture.fullScreen = false
+        policy.refresh()
+        XCTAssertTrue(panel.isVisible)
+    }
+
+    @MainActor
     func testShowDesktopKeepsPanelStationaryAcrossHoverAndFullscreenMenu() throws {
         let fixture = try Fixture()
         defer { fixture.close() }
@@ -94,6 +132,8 @@ final class IslandInteractionTests: XCTestCase {
         let suite = "si-notch.clear-tests." + UUID().uuidString
         var point = CGPoint(x: -10000, y: -10000)
         var time = ProcessInfo.processInfo.systemUptime
+        var overview = false
+        var fullScreen = false
 
         init(sessionsOnly: Bool = false) throws {
             _ = NSApplication.shared
@@ -125,7 +165,8 @@ final class IslandInteractionTests: XCTestCase {
             model.presentationPolicy = PresentationPolicy(defaults: defaults,
                 state: { [unowned model] in model.presentationState }, panel: { [weak delegate] in delegate?.panel },
                 onVisibilityChange: { [weak delegate] in delegate?.applyIslandVisibility($0) },
-                onAutoDismiss: {}, fullScreen: { false })
+                onAutoDismiss: {}, fullScreen: { [unowned self] in fullScreen },
+                missionControl: { [unowned self] in overview })
             model.presentationPolicy?.start()
             model.setExpanded(true, origin: .hover)
             delegate.layout(allowAnimation: false)

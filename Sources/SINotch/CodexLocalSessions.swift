@@ -255,7 +255,7 @@ enum CodexLocalSessions {
 
     /// A fresh snapshot must still contain exactly this question on this turn.
     /// The only write is a single turn-bound user reply after an explicit click.
-    static func answer(_ rpc: CodexLocalRPC, request: CodexInteraction, answers: [String: String]) throws -> Bool {
+    private static func submit(_ rpc: CodexLocalRPC, request: CodexInteraction, answers: [String: String]) throws -> Bool {
         guard request.local, !request.isApproval, request.method == "thread-follower-steer-turn",
               request.presentation.accepts(answers: answers), request.expiresAt > ProcessInfo.processInfo.systemUptime,
               let reply = request.response(action: nil, answers: answers),
@@ -266,11 +266,32 @@ enum CodexLocalSessions {
         }), request.expiresAt > ProcessInfo.processInfo.systemUptime else { return false }
         let result = try rpc.call("turn/steer", ["threadId": request.sessionID, "expectedTurnId": request.turnID,
                                                 "input": input, "clientUserMessageId": message])
-        guard result["turnId"] as? String == request.turnID else { return false }
-        for delay in [0.1, 0.3, 0.6, 1.0] {
-            Thread.sleep(forTimeInterval: delay)
-            let (_, updated) = try snapshot(rpc, id: request.sessionID, turnID: request.turnID)
-            if updated.confirmsAsyncAnswer(request) { return true }
+        return result["turnId"] as? String == request.turnID
+    }
+
+    static func answer(_ client: () throws -> CodexLocalRPC, request: CodexInteraction, answers: [String: String],
+                       wait: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) async throws -> Bool {
+        guard try submit(client(), request: request, answers: answers) else { return false }
+        // A turn acknowledgement can precede the accepted message by an entire
+        // tool call. Each socket has its own absolute deadline. Reconnect only
+        // for reads and never replay the write, even after a transport failure.
+        var delay = 0.15
+        var failures = 0
+        while request.expiresAt > ProcessInfo.processInfo.systemUptime {
+            try await wait(min(delay, max(0, request.expiresAt - ProcessInfo.processInfo.systemUptime)))
+            guard request.expiresAt > ProcessInfo.processInfo.systemUptime else { return false }
+            delay = min(5, delay * 2)
+            do {
+                let (_, updated) = try snapshot(client(), id: request.sessionID, turnID: request.turnID)
+                if updated.confirmsAsyncAnswer(request) { return true }
+                guard updated.requests(sessionID: request.sessionID).contains(where: { $0.id == request.id }) else { return false }
+                failures = 0
+            } catch TurnError.inactive {
+                return false
+            } catch {
+                failures += 1
+                if failures >= 3 { throw error }
+            }
         }
         return false
     }
@@ -360,8 +381,9 @@ final class CodexLocalMonitor {
     func answer(_ request: CodexInteraction, answers: [String: String], completion: @escaping (Bool) -> Void) {
         guard sessions[request.sessionID]?.requests.contains(request) == true, sent.count < 4096,
               sent.insert(request.id).inserted else { completion(false); return }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let verified = try? CodexLocalSessions.answer(CodexLocalClient(timeout: 8), request: request, answers: answers)
+        Task.detached(priority: .userInitiated) {
+            let verified = try? await CodexLocalSessions.answer({ try CodexLocalClient(timeout: 8) },
+                                                               request: request, answers: answers)
             completion(verified == true)
         }
     }

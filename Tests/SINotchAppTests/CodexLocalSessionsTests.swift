@@ -10,6 +10,9 @@ final class CodexLocalSessionsTests: XCTestCase {
         var status = "inProgress"
         var offered = true
         var sent = 0
+        var pendingReads = 0
+        var confirmationReads = 0
+        var failedReads = Set<Int>()
         var accepted: [[String: Any]] = []
         var hint: CodexLocalHint { .init(sessionID: id, turnID: turn, questions: ["call": Date()]) }
         func call(_ method: String, _ params: [String: Any]) throws -> [String: Any] {
@@ -24,7 +27,16 @@ final class CodexLocalSessionsTests: XCTestCase {
                 if offered {
                     items.append(["type": "agentMessage", "id": "call", "questions": [["title": "Choose", "options": ["A", "B"]]]])
                 }
-                items += accepted
+                if sent > 0 {
+                    confirmationReads += 1
+                    if failedReads.contains(confirmationReads) { throw CocoaError(.fileReadUnknown) }
+                }
+                if sent > 0, confirmationReads <= pendingReads {
+                    items.append(["type": "steeringUserMessage", "status": "pending",
+                                  "input": accepted[0]["content"]!])
+                } else {
+                    items += accepted
+                }
                 return ["data": [["id": activeTurn.isEmpty ? turn : activeTurn, "status": status, "items": items]]]
             case "turn/steer":
                 sent += 1
@@ -139,7 +151,7 @@ final class CodexLocalSessionsTests: XCTestCase {
         XCTAssertEqual(CodexLocalSessions.observedQuestion(remaining, previous: waiting), waiting)
     }
 
-    func testPartialReceiptWinsOverDelayedReadButCannotAuthorizeWrite() throws {
+    func testPartialReceiptWinsOverDelayedReadButCannotAuthorizeWrite() async throws {
         let rpc = Server()
         rpc.offered = false
         rpc.accepted = [["type": "agentMessage", "id": "call", "questions": [["title": "A"], ["title": "B"]]]]
@@ -149,7 +161,8 @@ final class CodexLocalSessionsTests: XCTestCase {
         let current = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: before)?.requests.first)
         XCTAssertEqual(current.questions.map(\.title), ["B"])
         let question = try XCTUnwrap(current.questions.first)
-        XCTAssertFalse(try CodexLocalSessions.answer(rpc, request: current, answers: [question.id: "answer"]))
+        let confirmed = try await CodexLocalSessions.answer({ rpc }, request: current, answers: [question.id: "answer"])
+        XCTAssertFalse(confirmed)
         XCTAssertEqual(rpc.sent, 0)
     }
 
@@ -172,31 +185,86 @@ final class CodexLocalSessionsTests: XCTestCase {
         XCTAssertNil(try CodexLocalSessions.read(rpc, hint: hint, previous: before))
     }
 
-    func testUserAnswerRechecksQuestionAndRequiresMatchingReceipt() throws {
+    func testSlowReceiptAfterPendingSteeringMessagesDoesNotResend() async throws {
+        let rpc = Server()
+        rpc.pendingReads = 5
+        let request = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: rpc.hint, previous: nil)?.requests.first)
+        let answers = [request.questions[0].id: "B with changes"]
+        var waits: [TimeInterval] = []
+        var connections = 0
+        let confirmed = try await CodexLocalSessions.answer({ connections += 1; return rpc }, request: request, answers: answers) {
+            waits.append($0)
+            if waits.count > 6 { throw CancellationError() }
+        }
+        XCTAssertGreaterThan(waits.reduce(0, +), 8, "Receipts can outlive the original socket")
+        XCTAssertEqual(connections, 7)
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(rpc.confirmationReads, 6)
+        XCTAssertEqual(rpc.sent, 1)
+    }
+
+    func testTransientReceiptReadFailureReconnectsWithoutRepeatingTheWrite() async throws {
+        let rpc = Server()
+        rpc.failedReads = [1, 3]
+        rpc.pendingReads = 3
+        let request = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: rpc.hint, previous: nil)?.requests.first)
+        let confirmed = try await CodexLocalSessions.answer({ rpc }, request: request,
+            answers: [request.questions[0].id: "B with changes"], wait: { _ in })
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(rpc.confirmationReads, 4)
+        XCTAssertEqual(rpc.sent, 1)
+    }
+
+    func testPendingAnswerCannotConfirmOnAnotherTurnOrFromUnrelatedReceipt() async throws {
+        for nextTurn in [true, false] {
+            let rpc = Server()
+            let request = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: rpc.hint, previous: nil)?.requests.first)
+            let confirmed = try await CodexLocalSessions.answer({ rpc }, request: request,
+                answers: [request.questions[0].id: "B with changes"]) { _ in
+                    if nextTurn { rpc.activeTurn = UUID().uuidString }
+                    else {
+                        rpc.offered = false
+                        rpc.accepted = [["type": "userMessage", "content": [["text": "Another reply"]]]]
+                    }
+                }
+            XCTAssertFalse(confirmed)
+            XCTAssertEqual(rpc.sent, 1)
+        }
+    }
+
+    func testUserAnswerRechecksQuestionAndRequiresMatchingReceipt() async throws {
         let rpc = Server()
         let snapshot = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: rpc.hint, previous: nil))
         XCTAssertEqual(snapshot.effort, "max")
         let request = try XCTUnwrap(snapshot.requests.first)
         let answers = [request.questions[0].id: "B with changes"]
-        XCTAssertFalse(try CodexLocalSessions.answer(rpc, request: request, answers: [:]))
+        var confirmed = try await CodexLocalSessions.answer({ rpc }, request: request, answers: [:])
+        XCTAssertFalse(confirmed)
         rpc.offered = false
-        XCTAssertFalse(try CodexLocalSessions.answer(rpc, request: request, answers: answers))
+        confirmed = try await CodexLocalSessions.answer({ rpc }, request: request, answers: answers)
+        XCTAssertFalse(confirmed)
         rpc.offered = true
         rpc.activeTurn = UUID().uuidString
-        XCTAssertThrowsError(try CodexLocalSessions.answer(rpc, request: request, answers: answers))
+        do {
+            _ = try await CodexLocalSessions.answer({ rpc }, request: request, answers: answers)
+            XCTFail("A different active turn must stop submission")
+        } catch {}
         rpc.activeTurn = ""
         var expired = request
         expired.expiresAt = 0
-        XCTAssertFalse(try CodexLocalSessions.answer(rpc, request: expired, answers: answers))
+        confirmed = try await CodexLocalSessions.answer({ rpc }, request: expired, answers: answers)
+        XCTAssertFalse(confirmed)
         XCTAssertEqual(rpc.sent, 0)
-        XCTAssertTrue(try CodexLocalSessions.answer(rpc, request: request, answers: answers))
-        XCTAssertFalse(try CodexLocalSessions.answer(rpc, request: request, answers: answers))
+        confirmed = try await CodexLocalSessions.answer({ rpc }, request: request, answers: answers)
+        XCTAssertTrue(confirmed)
+        confirmed = try await CodexLocalSessions.answer({ rpc }, request: request, answers: answers)
+        XCTAssertFalse(confirmed)
         XCTAssertEqual(rpc.sent, 1)
         XCTAssertEqual(try CodexLocalSessions.read(rpc, hint: rpc.hint, previous: snapshot)?.requests, [])
     }
 
     @MainActor
-    func testOlderUnansweredQuestionRemainsVisibleWithNoReplyChannel() throws {
+    func testOlderUnansweredQuestionRemainsVisibleWithNoReplyChannel() async throws {
         let rpc = Server()
         let hint = CodexLocalHint(sessionID: rpc.id, turnID: rpc.turn, questions: ["call": Date().addingTimeInterval(-610)])
         let snapshot = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: nil))
@@ -208,7 +276,8 @@ final class CodexLocalSessionsTests: XCTestCase {
         XCTAssertEqual(model.attentionCount, 1)
         XCTAssertEqual(model.attentionItems.first?.expired?.id, request.id)
         XCTAssertTrue(model.interactions(for: rpc.id).isEmpty)
-        XCTAssertFalse(try CodexLocalSessions.answer(rpc, request: request, answers: [request.questions[0].id: "A"]))
+        let confirmed = try await CodexLocalSessions.answer({ rpc }, request: request, answers: [request.questions[0].id: "A"])
+        XCTAssertFalse(confirmed)
         XCTAssertEqual(rpc.sent, 0)
         model.receive(try JSONEncoder().encode(AgentEvent(sessionID: rpc.id, provider: "codex", kind: .toolStarted,
             turnID: rpc.turn))) { _ in }
