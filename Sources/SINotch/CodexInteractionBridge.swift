@@ -17,7 +17,7 @@ final class CodexInteractionBridge {
         let owner: String
         let method: String
         let params: [String: Any]
-        let deadline: TimeInterval
+        var deadline: TimeInterval
         let completion: (Bool) -> Void
         var stage: Stage = .snapshot
         var rpcID = UUID().uuidString
@@ -108,6 +108,9 @@ final class CodexInteractionBridge {
                 guard (result["result"] as? [String: Any])?["turnId"] as? String == submission.request.turnID else {
                     finish(sessionID, success: false); return
                 }
+                // The RPC finished. A busy turn may accept the queued reply
+                // later. Keep waiting for its receipt within the original TTL.
+                submission.deadline = submission.request.expiresAt
             } else if result["ok"] as? Bool != true { finish(sessionID, success: false); return }
             // The owner may acknowledge dispatch before the backing request resolves.
             submission.stage = .resolution
