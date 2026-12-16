@@ -1467,14 +1467,20 @@ enum QAExporter {
                 check("empty-filter-resizes-\(language)", delegate.panel.frame.height < sessionFrame.height && delegate.panel.frame.maxY == sessionFrame.maxY,
                       "Top filters resize the panel without moving its top edge.")
                 clearFixtures()
-                for (index, provider) in ["codex", "pi", "claude", "opencode", "hermes", "gemini", "copilot", "cursor", "custom"].enumerated() {
+                let providers = ["codex", "pi", "claude", "opencode", "hermes", "gemini", "copilot", "cursor", "custom"]
+                for (index, provider) in providers.enumerated() {
+                    // A completion without a known task can be a historical receipt.
+                    if index % 3 == 1 {
+                        delegate.model.inject(["event": "working", "session_id": "qa-provider-\(provider)", "provider": provider])
+                    }
                     delegate.model.inject(["event": index % 3 == 0 ? "working" : index % 3 == 1 ? "agent.completed" : "agent.waiting",
                         "session_id": "qa-provider-\(provider)", "provider": provider,
                         "title": "Check layout — \(provider)", "message": "Fixture: checking a deliberately long file name and a narrow viewport."])
                 }
                 try await settle(expanded: true)
                 try capturePanel(name: "island-all-providers-\(language)", language: language)
-                check("all-providers-\(language)", delegate.model.sessions.count == 9, "All nine provider fixtures must remain distinct.")
+                check("all-providers-\(language)", delegate.model.sessions.count == providers.count &&
+                    Set(delegate.model.sessions.map(\.provider)) == Set(providers), "All nine provider fixtures must remain distinct.")
                 if language == "en" {
                     try await captureHosted(ProviderColorGallery(model: delegate.model), name: "provider-colors",
                                             language: language, size: NSSize(width: 1100, height: 560))
