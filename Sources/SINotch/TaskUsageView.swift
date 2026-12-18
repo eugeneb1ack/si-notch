@@ -103,7 +103,9 @@ struct TaskUsageDetail: View {
             Text(taskName(task, history: history.records)).font(.title3.weight(.semibold)).textSelection(.enabled)
             HStack {
                 Text(task.startedAt, format: .dateTime.day().month().year().hour().minute())
-                if let status = task.status { Label(status.historyLabel, systemImage: status.historySymbol) }
+                if let status = task.displayStatus(history: history.records) {
+                    Label(status.historyLabel, systemImage: status.historySymbol)
+                }
             }.font(.caption).foregroundStyle(SettingsPalette.secondary)
             Text(L10n.tr("tokens.withChildren")).font(.caption).foregroundStyle(SettingsPalette.secondary)
             GroupBox { TokenBreakdown(counts: task.counts).padding(12) }

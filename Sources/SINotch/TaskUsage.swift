@@ -52,6 +52,14 @@ struct UsageTask: Identifiable, Equatable, Sendable {
     var counts: TokenCounts? { items.isEmpty ? nil : items.reduce(.zero) { $0.adding($1.counts) } }
     var requestCount: Int { items.filter(\.isRequest).count }
     static func key(session: String, turn: String) -> String { session + ":turn:" + turn }
+
+    func displayStatus(history: [HistorySummary]) -> AgentStatus? {
+        // Replayed usage can create a working entry after History already saved the outcome.
+        guard provider == "hermes", status == .working, let sessionKey, let turnID,
+              let record = history.first(where: { $0.sessionKey == sessionKey && $0.turnID == turnID }),
+              [.completed, .failed, .ended].contains(record.status) else { return status }
+        return record.status
+    }
 }
 
 /// Each numeric fact belongs to exactly one task or the unassigned bucket.
