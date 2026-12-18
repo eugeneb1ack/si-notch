@@ -320,6 +320,29 @@ final class TaskUsageTests: XCTestCase {
         print("Synthetic 78k usage items, process physical MiB: closed \(closed); open \(opened); just closed \(try physicalMiB())")
     }
 
+    func testReplayedUsageUsesOnlyTheMatchingTerminalHistoryStatus() throws {
+        let store = try UsageStore(directory: temporary(), roots: [])
+        store.accept(event("s", "t", "request", 10, 2))
+        var task = try XCTUnwrap(TaskUsageIndex(sessions: store.sessions).task(session: key("s"), turn: "t"))
+        var record = HistorySummary(id: UUID(), sessionKey: key("s"), turnID: "t", title: "",
+            provider: "hermes", startedAt: date, updatedAt: date, status: .completed, memoryService: false, bytes: 0)
+        XCTAssertEqual(task.displayStatus(history: []), .working)
+        for outcome in [AgentStatus.completed, .failed, .ended] {
+            record.status = outcome
+            XCTAssertEqual(task.displayStatus(history: [record]), outcome)
+        }
+        record.status = .waiting
+        XCTAssertEqual(task.displayStatus(history: [record]), .working)
+        record.status = .completed
+        record.turnID = "older"
+        XCTAssertEqual(task.displayStatus(history: [record]), .working)
+        record.turnID = "t"
+        record.sessionKey = UsageSession.key(provider: "hermes", connection: "other", session: "s")
+        XCTAssertEqual(task.displayStatus(history: [record]), .working)
+        record.sessionKey = key("s")
+        task.status = .failed
+        XCTAssertEqual(task.displayStatus(history: [record]), .failed)
+    }
     func testStorageLimitFailureCannotAcknowledgeUnsavedCounts() throws {
         let dir = try temporary()
         let store = try UsageStore(directory: dir, roots: [], maximumBytes: 32)
