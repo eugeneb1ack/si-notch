@@ -33,7 +33,7 @@ _TURN_PARENTS: dict[tuple[str, str], tuple[str, str]] = {}
 _SPOOL_LOCK = threading.RLock()
 _SPOOL_LIMIT = 2000
 _EFFORTS = frozenset({"none", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "auto", "adaptive", "enabled", "disabled"})
-_DISABLED_UNTIL = 0.0
+_RETRY_AFTER: dict[str, float] = {}
 _TIMEOUT_SECONDS = 2.5
 _RETRY_SECONDS = 5.0
 _HEARTBEAT_SECONDS = 30.0
@@ -236,8 +236,9 @@ def _helper_path() -> Path | None:
 
 def _send(payload: dict) -> bool:
     """Bounded, fail-open delivery; never invoke a shell or capture helper output."""
-    global _DISABLED_UNTIL
-    if time.monotonic() < _DISABLED_UNTIL:
+    # A rejected usage commit says nothing about the session event channel.
+    channel = "usage" if payload.get("event") == "usage.update" else "activity"
+    if time.monotonic() < _RETRY_AFTER.get(channel, 0.0):
         return False
     helper = _helper_path()
     command = [str(helper)] if helper else None
@@ -278,7 +279,7 @@ def _send(payload: dict) -> bool:
             return True
     except (OSError, subprocess.TimeoutExpired):
         pass
-    _DISABLED_UNTIL = time.monotonic() + _RETRY_SECONDS
+    _RETRY_AFTER[channel] = time.monotonic() + _RETRY_SECONDS
     return False
 
 
@@ -871,13 +872,13 @@ def _start_heartbeat(ctx, connection: str) -> None:
         next_presence = time.monotonic() + _HEARTBEAT_SECONDS
         while not stop.wait(min(2.0, _HEARTBEAT_SECONDS)):
             if _connection_id() != connection: return
-            _refresh_active()
-            _drain_usage()
             _drain_lifecycle()
             _reconcile_executions()
+            _refresh_active()
             if time.monotonic() >= next_presence:
                 _emit("agent.presence", "presence-" + connection)
                 next_presence = time.monotonic() + _HEARTBEAT_SECONDS
+            _drain_usage()
 
     worker = threading.Thread(target=heartbeat, name="si-notch-presence", daemon=True)
     def dispose() -> None:

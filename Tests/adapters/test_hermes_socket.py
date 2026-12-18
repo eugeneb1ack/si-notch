@@ -42,10 +42,10 @@ class HermesSocketTests(unittest.TestCase):
             try:
                 with mock.patch.dict(os.environ, {"SI_NOTCH_CLI": helper, "SI_NOTCH_SOCKET": endpoint}), \
                      mock.patch.object(plugin, "_lifecycle_directory", return_value=Path(directory) / "outbox"):
-                    plugin._DISABLED_UNTIL = 0
+                    plugin._RETRY_AFTER.clear()
                     plugin.on_session_end(session_id="s", turn_id="t", completed=True)
                     self.assertEqual(len(list(plugin._lifecycle_directory().glob("*.json"))), 1)
-                    plugin._DISABLED_UNTIL = 0; plugin._drain_lifecycle()
+                    plugin._RETRY_AFTER.clear(); plugin._drain_lifecycle()
                     self.assertEqual(list(plugin._lifecycle_directory().glob("*.json")), [])
                 thread.join(4)
                 self.assertEqual(errors, []); self.assertFalse(thread.is_alive())
@@ -65,7 +65,7 @@ class HermesSocketTests(unittest.TestCase):
             seen, errors = [], []
             def serve():
                 try:
-                    for disposition in ("applied", "usage_committed"):
+                    for disposition in ("applied", "applied", "usage_committed"):
                         connection, _ = listener.accept()
                         with connection:
                             frame = bytearray()
@@ -75,15 +75,20 @@ class HermesSocketTests(unittest.TestCase):
                 except Exception as error: errors.append(error)
             thread = threading.Thread(target=serve, daemon=True); thread.start()
             try:
-                with mock.patch.dict(os.environ, {"SI_NOTCH_CLI": helper, "SI_NOTCH_SOCKET": endpoint}), mock.patch.object(plugin, "_spool_directory", return_value=Path(directory) / "outbox"):
-                    plugin._DISABLED_UNTIL = 0
+                with mock.patch.dict(os.environ, {"SI_NOTCH_CLI": helper, "SI_NOTCH_SOCKET": endpoint}), \
+                     mock.patch.object(plugin, "_spool_directory", return_value=Path(directory) / "outbox"), \
+                     mock.patch.object(plugin, "_lifecycle_directory", return_value=Path(directory) / "lifecycle"):
+                    plugin._RETRY_AFTER.clear()
                     plugin.post_api_request(session_id="s", turn_id="t", api_request_id="r", usage={"input_tokens": 20, "output_tokens": 2})
                     self.assertEqual(len(list(plugin._spool_directory().glob("*.json"))), 1)
-                    plugin._DISABLED_UNTIL = 0; plugin._drain_usage()
+                    plugin.on_session_end(session_id="s", turn_id="t", completed=True)
+                    self.assertFalse(list(plugin._lifecycle_directory().glob("*.json")))
+                    plugin._RETRY_AFTER.clear(); plugin._drain_usage()
                     self.assertEqual(list(plugin._spool_directory().glob("*.json")), [])
                 thread.join(4)
                 self.assertEqual(errors, []); self.assertFalse(thread.is_alive())
-                self.assertEqual(len(seen), 2); self.assertEqual(seen[0], seen[1])
+                self.assertEqual([e["event"] for e in seen], ["usage.update", "agent.completed", "usage.update"])
+                self.assertEqual(seen[0], seen[2])
             finally: listener.close()
 
     @unittest.skipUnless(os.environ.get("SI_NOTCH_HELPER"), "set SI_NOTCH_HELPER to test the built helper")

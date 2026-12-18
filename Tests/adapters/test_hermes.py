@@ -149,7 +149,7 @@ class HermesPluginTests(unittest.TestCase):
         self.lifecycle_patch = mock.patch.object(plugin, "_lifecycle_directory", return_value=Path(self.spool.name) / "lifecycle")
         self.lifecycle_patch.start()
         plugin._CONTEXT = None
-        plugin._DISABLED_UNTIL = 0
+        plugin._RETRY_AFTER.clear()
 
     def tearDown(self):
         plugin._stop_heartbeat()
@@ -172,6 +172,49 @@ class HermesPluginTests(unittest.TestCase):
         with mock.patch.object(plugin, "_send", return_value=True) as send: plugin._drain_usage()
         self.assertFalse(files[0].exists())
         self.assertEqual(send.call_args.args[0], payload)
+
+    def test_usage_rejection_cannot_block_completion_or_presence(self):
+        attempts = []
+        def relay(command, **kwargs):
+            kind = json.loads(command[-1])["event"]
+            attempts.append(kind)
+            return subprocess.CompletedProcess(command, 2 if kind == "usage.update" else 0)
+
+        with mock.patch.object(plugin, "_helper_path", return_value=PLUGIN), \
+             mock.patch.object(plugin.subprocess, "run", side_effect=relay), \
+             mock.patch.object(plugin.time, "monotonic", return_value=100):
+            plugin.post_api_request(session_id="s", turn_id="t", api_request_id="r",
+                                    usage={"input_tokens": 10, "output_tokens": 2})
+            plugin._drain_usage()
+            plugin.on_session_end(session_id="s", turn_id="t", completed=True)
+            plugin._emit("agent.presence", "presence")
+        self.assertEqual(attempts, ["usage.update", "agent.completed", "agent.presence"])
+        self.assertEqual(len(list(plugin._spool_directory().glob("*.json"))), 1)
+        self.assertFalse(list(plugin._lifecycle_directory().glob("*.json")))
+
+    def test_queued_completion_survives_usage_timeout_after_reconnect(self):
+        attempts = []
+        def relay(command, **kwargs):
+            event = json.loads(command[-1])
+            attempts.append(event)
+            if event["event"] == "usage.update" or len(attempts) == 1:
+                raise subprocess.TimeoutExpired("relay", 2.5)
+            return subprocess.CompletedProcess(command, 0)
+
+        with mock.patch.object(plugin, "_helper_path", return_value=PLUGIN), \
+             mock.patch.object(plugin.subprocess, "run", side_effect=relay), \
+             mock.patch.object(plugin.time, "monotonic", return_value=100) as clock:
+            plugin.on_session_end(session_id="s", turn_id="t", completed=True)
+            clock.return_value += plugin._RETRY_SECONDS
+            plugin.post_api_request(session_id="s", turn_id="t", api_request_id="r",
+                                    usage={"input_tokens": 10, "output_tokens": 2})
+            plugin._drain_lifecycle()
+            plugin._drain_lifecycle()
+        self.assertEqual([e["event"] for e in attempts], ["agent.completed", "usage.update", "agent.completed"])
+        for key in ("id", "session_id", "turn_id", "timestamp"):
+            self.assertEqual(attempts[0][key], attempts[-1][key])
+        self.assertFalse(list(plugin._lifecycle_directory().glob("*.json")))
+        self.assertEqual(len(list(plugin._spool_directory().glob("*.json"))), 1)
 
     def test_usage_queue_limit_marks_subsequent_delivery_incomplete(self):
         with mock.patch.object(plugin, "_send", return_value=False), mock.patch.object(plugin, "_SPOOL_LIMIT", 1):
