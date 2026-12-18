@@ -39,7 +39,7 @@ final class UsageStore {
     private let maxState: Int
     private var savedState = State()
 
-    init(directory: URL, roots: [(String, URL)], maximumBytes: Int = 64 * 1024 * 1024) throws {
+    init(directory: URL, roots: [(String, URL)], maximumBytes: Int = 128 * 1024 * 1024) throws {
         self.maxState = maximumBytes
         self.directory = directory
         self.roots = roots.map { ($0.0, $0.1.standardizedFileURL.resolvingSymlinksInPath()) }
@@ -321,7 +321,8 @@ final class UsageStore {
     }
     func flush() throws {
         guard dirty else { return }
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        // Sorting the entire private journal delays the remote commit acknowledgement.
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.withoutEscapingSlashes]
         let data = try encoder.encode(state)
         guard data.count <= maxState else { throw CocoaError(.fileWriteOutOfSpace) }
         let temporary = directory.appendingPathComponent(".tokens-" + UUID().uuidString)

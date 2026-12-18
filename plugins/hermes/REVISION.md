@@ -1,5 +1,23 @@
 # Current revision
 
+Plugin **1.19**, bundled with **si-notch 0.4.49**, retries session events separately from usage reports. A rejected or slow usage write no longer blocks completion or presence. The observer retries queued outcomes before usage and retains the original event ID and time. Existing settings and queues are preserved.
+
+[Runtime source at `dfea85e846a543aa40d4699edbee7c685b45d468`](https://github.com/eugeneb1ack/si-notch/tree/dfea85e846a543aa40d4699edbee7c685b45d468/plugins/hermes)
+
+```sh
+hermes plugins install eugeneb1ack/si-notch/plugins/hermes --ref dfea85e846a543aa40d4699edbee7c685b45d468 --no-enable
+```
+
+| File | SHA-256 |
+| --- | --- |
+| `__init__.py` | `6cec3081deb71d5c6607db41a35e4b9b38e57c96f366a345963442a035e6c52c` |
+| `plugin.yaml` | `e69bdf3fc65b71e1090b1fdc93a29a99f080b833e5ed4bb0fb9b2afea2c26ff7` |
+| `relay.py` | `b387d9f5b6d22bd3a76cf51f4b44a845c3bb67d5b2e13cf2866123f173a24728` |
+| `configure.py` | `acfab38546654040b3563517cf44e29ca881fb7d3ea279a6e3193cf82f12762b` |
+| `schedule_catalog.py` | `a3542d08948d88c166e17eceb09f7693ba23e958ca8145b496db88f7b0a2fd4f` |
+
+# Previous plugin 1.18
+
 Plugin **1.18** adds the standalone read-only `schedule_catalog.py` metadata exporter used in the Crons tab. The observer hooks and existing plugin settings are unchanged. The app sends its bundled reader on demand over an already connected SSH account; upgraded remote hooks or a gateway restart are not required to view existing schedules. Native installations include the same reader as a standalone helper. See [Crons](../../docs/crons.md).
 
 # Previous plugin 1.17

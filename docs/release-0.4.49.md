@@ -1,0 +1,2 @@
+- Fixed an issue where completed remote sessions could stay marked as Working.
+- Restored usage tracking for large histories.
