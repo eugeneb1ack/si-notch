@@ -41,6 +41,30 @@ final class AttentionQueueTests: XCTestCase {
     }
 
     @MainActor
+    func testHookOnlyPromptsStayVisibleUntilResolvedWithoutGrantingReplyAccess() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        let providers = ["hermes", "pi"]
+        for provider in providers {
+            model.receive(try JSONEncoder().encode(AgentEvent(sessionID: provider, provider: provider,
+                kind: .waiting, attentionRequestID: provider + "-prompt"))) { _ in }
+        }
+        let later = ProcessInfo.processInfo.systemUptime + 301
+        model.tick(at: later)
+        XCTAssertEqual(model.compactSummary.waiting, 2)
+        XCTAssertEqual(Set(model.attentionItems.map(\.id.sessionID)), Set(providers))
+        for provider in providers {
+            XCTAssertEqual(model.attentionIdentity(provider, at: later), provider + "-prompt")
+            XCTAssertTrue(model.interactions(for: provider).isEmpty)
+            model.receive(try JSONEncoder().encode(AgentEvent(sessionID: provider, provider: provider,
+                kind: .working))) { _ in }
+            XCTAssertNil(model.attentionIdentity(provider))
+        }
+        XCTAssertEqual(model.compactSummary.waiting, 0)
+        XCTAssertTrue(model.attentionItems.isEmpty)
+    }
+
+    @MainActor
     func testSilentObserverLosesAttentionButLiveQuestionKeepsItsOwnDeadline() throws {
         let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
         defer { model.shutdown() }

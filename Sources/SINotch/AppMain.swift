@@ -917,9 +917,9 @@ final class AppModel: ObservableObject {
             }
             changed = true
         }
-        // A passive question can outlive its observer. A confirmed thread,
-        // pending hook or independent reply channel always takes precedence.
-        for session in ordered where session.status == .waiting && session.needsAttention {
+        // Only the local desktop observer refreshes its passive wait. Hook-only
+        // providers send one prompt and a separate resolution, with no heartbeat.
+        for session in ordered where session.status == .waiting && session.needsAttention && usesAttentionLease(session) {
             let id = session.id
             guard store.sessions[id]?.status == .waiting, pending[id] == nil, codexInteractions[id] == nil,
                   configuredThread(session)?.attention == nil else { continue }
@@ -931,9 +931,7 @@ final class AppModel: ObservableObject {
                 changed = true
             }
         }
-        // Retain identity after its freshness lease so a delayed heartbeat of
-        // the same unresolved question cannot become a new reveal. Eligibility
-        // still expires after 45 s; terminal events and removal clear identity.
+        // Retain the observer identity so a delayed heartbeat cannot replay a reveal.
         observedAttention = observedAttention.filter { store.sessions[$0.key] != nil }
         if changed { closeEmptyAttention(); resumeAutoDismiss() }
         let timeout = defaults.integer(forKey: "idleMinutes")
@@ -1175,13 +1173,21 @@ final class AppModel: ObservableObject {
     func cancelRequest(_ id: String) {
         if let p = pending.removeValue(forKey: id) { p.reply(json(["ok": false, "decision": "cancelled", "request_id": p.requestID])) }
     }
+    private func usesAttentionLease(_ session: AgentSession) -> Bool {
+        session.provider == "codex" && session.connectionID == nil
+    }
+
     func attentionIdentity(_ id: String, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
         if let request = pending[id], now < request.expiresAt { return "reply:\(request.requestID)" }
         if let request = codexInteractions[id]?.first(where: { now < $0.expiresAt }) { return request.id }
         if let session = store.sessions[id], session.status == .waiting || session.status == .approval,
            let current = configuredThread(session), current.attention != nil { return current.attentionID }
-        guard let request = observedAttention[id], (0..<45).contains(now - request.seenAt),
-              let status = store.sessions[id]?.status, [.waiting, .approval].contains(status) else { return nil }
+        guard let request = observedAttention[id], let session = store.sessions[id],
+              [.waiting, .approval].contains(session.status) else { return nil }
+        if session.status == .waiting, !usesAttentionLease(session), pending[id] == nil, codexInteractions[id] == nil {
+            return request.id
+        }
+        guard (0..<45).contains(now - request.seenAt) else { return nil }
         return request.id
     }
     private func resumeAutoDismiss() {
