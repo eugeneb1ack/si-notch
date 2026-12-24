@@ -11,6 +11,25 @@ struct UsageActivityView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let readings = snapshot?.limits, scope.quotaSource != nil, !readings.windows.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.tr("quota.task.heading")).font(.headline)
+                    ForEach([300, 10_080], id: \.self) { minutes in
+                        HStack {
+                            Text(L10n.tr(minutes == 300 ? "quota.task.short" : "quota.task.week"))
+                            Spacer()
+                            if let window = readings.windows[minutes], let end = window.last, let delta = window.change {
+                                Text("\(percentage(window.first)) → \(percentage(end))").foregroundStyle(.secondary)
+                                Text(L10n.tr("quota.task.points", delta.formatted(.number.precision(.fractionLength(0...2)))))
+                                    .fontWeight(.semibold)
+                            } else { Text(L10n.tr("quota.task.insufficient")).foregroundStyle(.secondary) }
+                        }.font(.callout).monospacedDigit()
+                    }
+                    note("quota.task.help")
+                    if readings.windows.values.contains(where: \.restarted) { note("quota.task.reset") }
+                }
+                .padding(14).background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 16))
+            }
             HStack {
                 Text(L10n.tr("activity.heading")).font(.headline)
                 Spacer()
@@ -54,6 +73,9 @@ struct UsageActivityView: View {
         }
     }
 
+    private func percentage(_ value: Double) -> String {
+        (value / 100).formatted(.percent.precision(.fractionLength(0...2)))
+    }
     private func metric(_ title: String, _ amount: Int) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(amount > 0 ? TokenFormat.exact(amount) : "—")

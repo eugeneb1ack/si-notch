@@ -6,10 +6,12 @@ import SINotchCore
 struct ActivityScope: Equatable, Sendable {
     let sessions: Set<String>
     let members: Set<String>?
+    private(set) var quotaSource: String?
 
     init(session: String) { sessions = [session]; members = nil }
     init(sessions: Set<String>) { self.sessions = sessions; members = nil }
     init(task: UsageTask) {
+        if task.provider == "codex", !task.unassigned { quotaSource = task.sessionKey }
         members = task.memberIDs
         sessions = Set(task.memberIDs.compactMap { id -> String? in
             guard let range = id.range(of: ":turn:") else { return nil }
@@ -25,6 +27,7 @@ struct ActivityScope: Equatable, Sendable {
 }
 
 struct UsageActivity: Equatable, Sendable {
+    var limits = TaskLimitReadings()
     var calls = 0
     var replies = 0
     var fileEdits: [String: Int] = [:]
@@ -175,6 +178,7 @@ struct ActivityReader {
             } catch { result.partial = true }
         }
         if !scope.sessions.isSubset(of: covered) { result.partial = true }
+        if sources.filter({ $0.key == scope.quotaSource }).count != 1 { result.limits = TaskLimitReadings() }
         return result
     }
 
@@ -196,6 +200,9 @@ struct ActivityReader {
         var media: CodexRecordHeader?
         var replay: UsageLogParser? = source.recheck ? UsageLogParser() : nil
         var header = false
+        var quotaTurn: String?
+        var readings = TaskLimitReadings()
+        let trackLimits = source.provider == "codex" && source.key == scope.quotaSource
         while left > 0, remaining > 0 {
             try Task.checkCancellation()
             let count = min(remaining, Int(min(left, 512 * 1024)))
@@ -243,7 +250,26 @@ struct ActivityReader {
                                 guard row["type"] as? String == (codex ? "session_meta" : "session"),
                                       meta?["id"] as? String == source.sessionID else { throw CocoaError(.fileReadCorruptFile) }
                                 header = true
-                            } else { consume(row, source) }
+                            } else {
+                                if trackLimits, let payload = row["payload"] as? [String: Any] {
+                                    switch (row["type"] as? String, payload["type"] as? String) {
+                                    case ("turn_context", _), ("event_msg", "task_started"):
+                                        quotaTurn = UsageLogParser.identifier(payload["turn_id"])
+                                    case ("token_usage_record", _):
+                                        quotaTurn = payload["thread_id"] as? String == source.sessionID
+                                            ? UsageLogParser.identifier(payload["turn_id"]) : nil
+                                    case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"):
+                                        quotaTurn = nil
+                                    case ("event_msg", "token_count"):
+                                        if scope.includes(source.key, turn: quotaTurn),
+                                           let limits = payload["rate_limits"] as? [String: Any] {
+                                            readings.observe(limits)
+                                        }
+                                    default: break
+                                    }
+                                }
+                                consume(row, source)
+                            }
                         }
                     }
                     pending.removeAll(keepingCapacity: true)
@@ -253,6 +279,7 @@ struct ActivityReader {
                 start = end + 1
             }
         }
+        if trackLimits && header && left == 0 && pending.isEmpty { result.limits = readings }
         if left > 0 || !header || !pending.isEmpty { result.partial = true }
         else if let replay, replay.session?.partial == false {
             replays[source.checkpointPath ?? url.path] = UsageStore.Cursor(inode: source.inode, offset: source.offset, parser: replay)

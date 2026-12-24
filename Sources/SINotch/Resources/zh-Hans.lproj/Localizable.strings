@@ -890,3 +890,10 @@
 "activity.add" = "创建";
 "activity.update" = "修改";
 "activity.delete" = "删除";
+"quota.task.heading" = "任务期间的账户用量";
+"quota.task.short" = "5 小时";
+"quota.task.week" = "一周";
+"quota.task.points" = "+%@ 个百分点";
+"quota.task.insufficient" = "数据不足";
+"quota.task.help" = "账户读数之间的变化，以百分点表示。包括同时运行的其他任务。";
+"quota.task.reset" = "仅比较上次重置或用量下降后的读数。";

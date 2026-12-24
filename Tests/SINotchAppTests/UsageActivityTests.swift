@@ -10,6 +10,38 @@ final class UsageActivityTests: XCTestCase {
                   startedAt: .distantPast, updatedAt: .distantPast)
     }
 
+    func testQuotaStaysWithinMainTurnAndSameReset() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let records = [
+            #"{"type":"session_meta","payload":{"id":"test"}}"#,
+            #"{"type":"turn_context","payload":{"turn_id":"other"}}"#,
+            #"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"window_minutes":300,"used_percent":1,"resets_at":123}}}}"#,
+            #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"a:1"}}"#,
+            #"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"window_minutes":300,"used_percent":24,"resets_at":123},"secondary":{"window_minutes":10080,"used_percent":51,"resets_at":456}}}}"#,
+            #"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"secondary":{"window_minutes":300,"used_percent":27,"resets_at":123},"primary":{"window_minutes":10080,"used_percent":52,"resets_at":456}}}}"#,
+            #"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"a:1"}}"#,
+            #"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"window_minutes":300,"used_percent":72,"resets_at":123}}}}"#
+        ]
+        let data = Data((records.joined(separator: "\n") + "\n").utf8)
+        try data.write(to: url)
+        let source = ActivitySource(url: url, key: session, sessionID: "test", provider: "codex",
+                                    inode: try XCTUnwrap(SessionFileMetadata(url)).inode, offset: UInt64(data.count), messageTurns: nil)
+        var reader = ActivityReader(scope: ActivityScope(task: task))
+        var limits = reader.read([source]).limits
+        XCTAssertEqual(limits.windows[300]?.change, 3)
+        XCTAssertEqual(limits.windows[10080]?.change, 1)
+        limits.observe(["primary": ["window_minutes": 300, "used_percent": 2, "resets_at": 800]])
+        XCTAssertNil(limits.windows[300]?.change)
+        XCTAssertEqual(limits.windows[300]?.restarted, true)
+        limits.observe(["limit_id": "other", "primary": ["window_minutes": 300, "used_percent": 99, "resets_at": 800]])
+        XCTAssertNil(limits.windows[300]?.change)
+        limits.observe(["secondary": ["window_minutes": 300, "used_percent": 2, "resets_at": 800]])
+        XCTAssertEqual(limits.windows[300]?.change, 0)
+        var all = ActivityReader(scope: ActivityScope(session: session))
+        XCTAssertTrue(all.read([source]).limits.windows.isEmpty)
+    }
+
     func testInlineMediaPreservesUsageAndCountsTheToolOnce() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: root) }

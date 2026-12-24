@@ -161,6 +161,9 @@ enum QAExporter {
                     ["type": "session_meta", "timestamp": stamp, "payload": ["id": sid, "cwd": "/work/si-notch"]],
                     ["type": "turn_context", "timestamp": stamp, "payload": ["turn_id": "qa-turn", "model": "gpt-6.3-astra"]],
                     ["type": "event_msg", "timestamp": stamp, "payload": ["type": "task_started", "turn_id": "qa-turn"]],
+                    ["type": "event_msg", "payload": ["type": "token_count", "rate_limits": ["limit_id": "codex",
+                        "primary": ["window_minutes": 300, "used_percent": 34, "resets_at": 1800000000],
+                        "secondary": ["window_minutes": 10080, "used_percent": 12, "resets_at": 1800400000]]]],
                     ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
                         "item": ["id": "read", "type": "CommandExecution", "command": ["cat", "/skills/layout/SKILL.md"], "status": "completed"]]],
                     ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
@@ -169,7 +172,10 @@ enum QAExporter {
                         "item": ["id": "mcp", "type": "McpToolCall", "server": "docs", "tool": "lookup"]]],
                     ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
                         "item": ["id": "message", "type": "AgentMessage"]]],
-                    ["type": "token_usage_record", "timestamp": stamp, "payload": ["thread_id": sid, "session_id": sid, "turn_id": "qa-turn", "root_turn_id": "qa-turn", "response_id": "qa-response", "usage": ["input_tokens": input, "output_tokens": output, "cached_input_tokens": 140000, "reasoning_output_tokens": 3124]]]
+                    ["type": "token_usage_record", "timestamp": stamp, "payload": ["thread_id": sid, "session_id": sid, "turn_id": "qa-turn", "root_turn_id": "qa-turn", "response_id": "qa-response", "usage": ["input_tokens": input, "output_tokens": output, "cached_input_tokens": 140000, "reasoning_output_tokens": 3124]]],
+                    ["type": "event_msg", "payload": ["type": "token_count", "rate_limits": ["limit_id": "codex",
+                        "primary": ["window_minutes": 300, "used_percent": 39, "resets_at": 1800000000],
+                        "secondary": ["window_minutes": 10080, "used_percent": 13, "resets_at": 1800400000]]]]
                 ] : [
                     ["type": "session", "id": sid, "timestamp": stamp, "cwd": "/work/si-notch"],
                     ["type": "message", "id": "qa-user", "timestamp": stamp, "message": ["role": "user"]],
@@ -203,6 +209,11 @@ enum QAExporter {
             check("usage-activity", activity.calls == 3 && activity.tests["swift test"] == 1 &&
                   activity.mcp.count == 1 && activity.skills == ["layout"] && activity.replies == 1,
                   "Local actions are counted once, including MCP calls.")
+            if let task = model.usage.tasks.first(where: { $0.sessionKey == localKey }) {
+                let readings = await model.usage.activity(ActivityScope(task: task)).limits
+                check("usage-quota-change", readings.windows[300]?.change == 5 && readings.windows[10080]?.change == 1,
+                      "Task details distinguish five-hour and weekly account usage changes.")
+            }
             for language in ["en", "ru", "zh-Hans"] {
                 overrides["appLanguage"] = language; applyOverrides(); model.usage.selectedID = nil
                 try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-usage-\(language)", language: language, size: NSSize(width: 820, height: 660))

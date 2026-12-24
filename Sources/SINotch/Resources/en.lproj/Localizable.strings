@@ -890,3 +890,10 @@
 "activity.add" = "Created";
 "activity.update" = "Edited";
 "activity.delete" = "Deleted";
+"quota.task.heading" = "Account usage during this task";
+"quota.task.short" = "5 hours";
+"quota.task.week" = "Week";
+"quota.task.points" = "+%@ pp";
+"quota.task.insufficient" = "Too few readings";
+"quota.task.help" = "Change between recorded account readings, in percentage points. Includes other tasks running at the same time.";
+"quota.task.reset" = "Only readings since the latest reset or decrease are compared.";
