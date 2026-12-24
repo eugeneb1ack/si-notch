@@ -2,6 +2,12 @@
 
 # Feature status
 
+## 2.0.0 beta 1
+
+The compact panel displays independent counts for work, pending replies and approvals, failures and completed sessions. An active companion continues typing while a separate alert marks an error. Six new companions join the four original styles.
+
+On a built-in Retina display, isolated fixtures verified mixed counts, interrupted transitions and multiline replies to both types of desktop question. Command-V, undo, redo and Command-Return were checked with a focused editor. Actual microphone dictation, physical VoiceOver navigation and other display configurations still need manual checks.
+
 ## 0.4.43 beta — Attention and session labels
 
 Attention lists individual requests, preserves nonsecret drafts while a request is open, and shows agent-only prompts without invented actions. A live reply channel and an unexpired matching request are required. The local reader can use a running desktop service to resolve the selected reasoning level and verify asynchronous questions from the current turn. A submitted answer requires an explicit user action and a fresh turn check.

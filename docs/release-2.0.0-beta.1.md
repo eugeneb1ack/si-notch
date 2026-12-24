@@ -1,0 +1,4 @@
+- Paste and edit multiline replies, customize suggested answers, and send with Command-Return.
+- See running tasks, pending questions, errors, and completions together.
+- Meet six new pixel companions and enjoy refreshed animations and retro sounds.
+- Reduced CPU use when saving large usage histories.
