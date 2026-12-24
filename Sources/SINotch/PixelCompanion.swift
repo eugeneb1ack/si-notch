@@ -80,7 +80,7 @@ struct PixelCompanion: Hashable {
         let greeting = greetingAge.map { $0 >= 0 && $0 < 0.8 } ?? false
         let celebrating = status == .completed && stateAge >= 0 && stateAge < 0.7
         let jump = !reduceMotion && (greeting || celebrating) && phase % 2 == 1 ? -1 : 0
-        let blink = !reduceMotion && time.truncatingRemainder(dividingBy: 5.6) > 5.43
+        let blink = !reduceMotion && CompanionTimelineSchedule.blinks(status) && time.truncatingRemainder(dividingBy: 5.6) > 5.43
         var sprite = PixelCompanion(style: style)
         var eyeX = 6, eyeY = 8 + jump, eyeDistance = 6
         switch style {
