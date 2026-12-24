@@ -398,6 +398,22 @@ final class TaskUsageTests: XCTestCase {
         let started = Date()
         repeat { store.scan(timeBudget: 0.4); passes += 1 } while store.incomplete && passes < 3000
         try store.flush(); XCTAssertFalse(store.incomplete); assertConservation(store)
+        // Exercise the same durable writes on the disposable copy only.
+        let fullStart = Date()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let bytes = try encoder.encode(store.state).count
+        let full = Date().timeIntervalSince(fullStart)
+        try store.ungroup("qa-unused-checkpoint")
+        let incrementalStart = Date()
+        try store.ungroup("qa-unused-checkpoint")
+        let incremental = Date().timeIntervalSince(incrementalStart)
+        let reopened = try UsageStore(directory: directory, roots: [])
+        XCTAssertEqual(reopened.state.files, store.state.files)
+        XCTAssertEqual(reopened.state.events, store.state.events)
+        XCTAssertEqual(reopened.state.requestIDs, store.state.requestIDs)
+        XCTAssertEqual(reopened.state.groups, store.state.groups)
+        print("CHECKPOINT bytes=\(bytes) encode=\(full) incremental=\(incremental)")
         let tasks = TaskUsageIndex(sessions: store.sessions).tasks
         print("TASK_AUDIT sessions=\(store.sessions.count) tasks=\(tasks.count) requests=\(tasks.reduce(0) { $0 + $1.requestCount }) unassigned=\(tasks.filter(\.unassigned).count) seconds=\(Date().timeIntervalSince(started))")
     }
