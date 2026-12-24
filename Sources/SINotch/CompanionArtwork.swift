@@ -33,6 +33,7 @@ struct CompanionArtwork: NSViewRepresentable {
         private let spriteLayer = CALayer()
         private var configuration: Configuration?
         private var timer: Timer?
+        private var renderedSize: CGSize = .zero
         private var visibilityObserver: NSObjectProtocol?
         var isAnimating: Bool { timer?.isValid == true }
 
@@ -60,7 +61,7 @@ struct CompanionArtwork: NSViewRepresentable {
 
         override func layout() {
             super.layout()
-            refresh()
+            if bounds.size != renderedSize { refresh() }
         }
 
         override func viewDidMoveToWindow() {
@@ -88,6 +89,7 @@ struct CompanionArtwork: NSViewRepresentable {
         private func refresh() {
             timer?.invalidate(); timer = nil
             guard let config = configuration, bounds.width > 0, bounds.height > 0 else { return }
+            renderedSize = bounds.size
             let date = Date()
             let time = config.previewTime ?? date.timeIntervalSinceReferenceDate
             let pose = config.previewTime == nil

@@ -42,8 +42,8 @@ struct CompanionSettingsView: View {
                         showCompanion = true
                     } label: {
                         VStack(spacing: 8) {
-                            CompanionView(status: .idle, size: 40,
-                                          interactive: false, style: style, animated: false)
+                            CompanionView(status: selected ? previewStatus : .idle, size: 40,
+                                          interactive: false, style: style, animated: selected)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                             HStack(spacing: 5) {
@@ -58,10 +58,8 @@ struct CompanionSettingsView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(selected ? NotchDesign.accent.opacity(0.10) : Color.white.opacity(0.025),
+                        .background(selected ? NotchDesign.accent.opacity(0.16) : Color.white.opacity(0.045),
                                     in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(selected ? NotchDesign.accent.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

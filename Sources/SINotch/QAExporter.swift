@@ -541,6 +541,20 @@ enum QAExporter {
                     "await_response": true, "request_id": "qa-reply-\(i)", "response_timeout": 75 + i])
             }
             model.activeFilter = "Внимание"
+            try await settle(expanded: false)
+            try capturePanel(name: "compact-pair", language: "ru")
+            model.inject(["event": "agent.working", "session_id": "qa-failure", "provider": "custom"])
+            model.inject(["event": "agent.failed", "session_id": "qa-failure", "provider": "custom"])
+            try await settle(expanded: false)
+            try capturePanel(name: "compact-triple", language: "ru")
+            model.inject(["event": "agent.working", "session_id": "qa-finished", "provider": "custom"])
+            model.inject(["event": "agent.completed", "session_id": "qa-finished", "provider": "custom"])
+            try await settle(expanded: false)
+            check("mixed-counters", model.compactSummary.indicators.map(\.count) == [4, 10, 1, 1],
+                  "Running, pending, failed and finished counts are independent.")
+            try capturePanel(name: "compact-four", language: "ru")
+            model.dismiss("qa-failure")
+            model.dismiss("qa-finished")
             check("queue-ten", model.attentionCount == 10 && model.workingCount == 4, "Ten requests alongside four running sessions.")
             try await settle(expanded: true)
             try await captureControlPanel(name: "attention-question")
@@ -936,7 +950,7 @@ enum QAExporter {
             }
             let width = Double(delegate.model.cameraWidth + delegate.model.compactWingWidth + delegate.model.compactStatusWidth + 2 * delegate.model.compactShoulderWidth)
             check("compact-menu-clearance", abs(compact.width - width) <= 1,
-                  "The title and 18 pt status counter have separate wings; the status wing no longer grows with the title.")
+                  "The compact counters fit beside the cutout independently of title length.")
 
             let open = try await trace(name: "open", duration: 0.70, expected: expanded, actions: [
                 ScheduledAction(time: 0, name: "open", apply: { self.delegate.model.setExpanded(true) })
@@ -1246,7 +1260,7 @@ enum QAExporter {
             }
             for screen in NSScreen.screens {
                 try await captureHosted(iconGallery, name: "menu-companions-\(delegate.screenID(screen))-light-dark",
-                                        language: "en", size: NSSize(width: 320, height: 400), screen: screen)
+                                        language: "en", size: NSSize(width: 320, height: 1000), screen: screen)
             }
             overrides["screenID"] = "auto"
             applyOverrides()
@@ -1411,10 +1425,10 @@ enum QAExporter {
                                             size: NSSize(width: 820, height: 660))
                 }
                 try await captureHosted(CompanionGallery(), name: "companion-states-\(language)", language: language,
-                                        size: NSSize(width: 660, height: 440))
+                                        size: NSSize(width: 660, height: 950))
                 if language == "en" {
                     try await captureHosted(PixelCompanionFrames(), name: "companion-pixel-frames", language: language,
-                                            size: NSSize(width: 760, height: 530))
+                                            size: NSSize(width: 760, height: 1330))
                     for provider in ["claude", "opencode", "hermes", "gemini", "copilot", "cursor", "custom"] {
                         try await captureHosted(SettingsView(model: delegate.model, tab: 1, selectedProvider: provider, showAgentDiscovery: false),
                             name: "settings-connect-\(provider)", language: language, size: NSSize(width: 820, height: 660))
@@ -1740,7 +1754,7 @@ enum QAExporter {
                         }
                     }
                 }
-            }.padding(20).frame(width: 660, height: 440, alignment: .topLeading)
+            }.padding(20).frame(width: 660, height: 950, alignment: .topLeading)
                 .background(Color(white: 0.08)).foregroundStyle(.white).preferredColorScheme(.dark)
         }
     }
@@ -1769,7 +1783,7 @@ enum QAExporter {
                         }.frame(width: 130)
                     }
                 }
-            }.padding(24).frame(width: 760, height: 530, alignment: .topLeading)
+            }.padding(24).frame(width: 760, height: 1330, alignment: .topLeading)
                 .background(Color.black).foregroundStyle(.white).preferredColorScheme(.dark)
         }
     }

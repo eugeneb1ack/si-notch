@@ -3,7 +3,7 @@ import SINotchCore
 
 /// Stable preference identifiers. An unknown saved value falls back to the original robot.
 enum CompanionStyle: String, CaseIterable, Identifiable {
-    case robot, cat, sprout, ghost
+    case robot, cat, sprout, ghost, fox, frog, penguin, owl, octopus, dragon
 
     var id: String { rawValue }
     var displayNameKey: String { "companion.style.\(rawValue)" }

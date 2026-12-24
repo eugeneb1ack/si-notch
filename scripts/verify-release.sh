@@ -52,7 +52,7 @@ if native:
     for metadata in (app / "Contents/Resources/Metadata.appintents", resources / "Metadata.appintents"):
         assert not any(path.is_file() and b"SessionWidgetOpenIntent" in path.read_bytes()
                        for path in metadata.rglob("*")), "Sessions must open through LaunchServices, not a system-owned intent host"
-    for style in ("cat","robot","ghost","sprout"):
+    for style in ("cat","robot","ghost","sprout","fox","frog","penguin","owl","octopus","dragon"):
         for state in ("idle","working","approval","waiting"):
             for suffix in ("","@2x"):
                 assert (resources / f"live-{style}-{state}{suffix}.png").is_file()

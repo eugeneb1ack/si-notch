@@ -153,19 +153,29 @@ enum PixelFriends {
         var background: Character = "E", ink: Character = "H"
         var mouthY = 18 + jump
         switch style {
+        case .fox, .frog, .penguin, .owl, .octopus, .dragon:
+            return PixelPets.frame(style: style, status: status, phase: phase, jump: jump, blink: blink,
+                happy: happy, sparkle: !reduceMotion && (greeting || celebrating), detailed: true)
         case .robot:
             sprite.stamp(robot, x: 0, y: jump)
-            if working && phase >= 2 { sprite.stamp("TT", x: 19, y: 3 + jump) }
+            sprite.stamp("DDD\nDHH\nD##\nD##\nDSS\n.DD", x: 3, y: 12 + jump)
+            sprite.stamp("DDD\nHHD\n##D\n##D\nSSD\nDD.", x: 34, y: 12 + jump)
+            sprite.stamp(working && phase >= 2 ? "HTTH" : "HMMH", x: 18, y: 3 + jump)
+
         case .sprout:
             let sway = working && phase >= 2 && !reduceMotion ? 1 : 0
             sprite.stamp(leaf.joined(separator: "\n"), x: 5, y: 4 + jump + sway)
             sprite.stamp(leaf.map { String($0.reversed()) }.joined(separator: "\n"), x: 22, y: 4 + jump - sway)
             sprite.stamp("DD##DD\n.D##D.\n.D##D.\n.D##D.\n.D##D.\n.D##D.\n.D##D.", x: 17, y: 12 + jump)
             sprite.stamp(sprout, x: 0, y: jump)
+            sprite.stamp("..DD..\n.DHHD.\nDH###D\n.D##D.\n..DD..", x: 17, y: 6 + jump - sway)
+            sprite.stamp("MMFF\nFFFF", x: 8, y: 20 + jump)
             eyeY = 24 + jump; background = "F"; ink = "E"; mouthY = 30 + jump
         case .ghost:
-            let y = jump
+            let y = jump - (working && phase >= 2 ? 1 : 0)
             sprite.stamp(ghost, x: 0, y: y)
+            sprite.stamp(".TT.\nTT..\nT...", x: 10, y: 9 + y)
+            sprite.stamp(working && phase % 2 == 1 ? "CC..CC\nDD..DD" : ".CC.CC\n.DD.DD", x: 17, y: 31 + y)
             eyeX = 11; eyeY = 15 + y; eyeDistance = 13
             background = "C"; ink = "E"; mouthY = 22 + y
         case .cat:

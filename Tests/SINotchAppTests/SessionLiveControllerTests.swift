@@ -146,7 +146,8 @@ final class SessionLiveControllerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         try LiveCompanionArtwork.export(to: dir)
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
-        XCTAssertEqual(files.count, 32)
+        XCTAssertEqual(CompanionStyle.allCases.count, 10)
+        XCTAssertEqual(files.count, CompanionStyle.allCases.count * 4 * 2)
         for file in files {
             let resolution = file.contains("@2x") ? 40 : 20
             let bitmap = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: dir.appendingPathComponent(file))))

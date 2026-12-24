@@ -13,6 +13,13 @@ enum StatusBarIcon {
             case .robot: drawRobot()
             case .sprout: drawSprout()
             case .ghost: drawGhost()
+            case .fox, .frog, .penguin, .owl, .octopus, .dragon:
+                let sprite = PixelCompanion.frame(style: style, status: .idle, time: 0, detailed: false)
+                for y in 1..<19 {
+                    for x in 1..<19 where !".EMP".contains(sprite[x, y]) {
+                        NSRect(x: x, y: y - 1, width: 1, height: 1).fill()
+                    }
+                }
             }
             return true
         }

@@ -15,6 +15,7 @@ enum CompanionRaster {
         let pixelsPerCell: Int
     }
     private static var images: [Key: CGImage] = [:]
+    private static var imageBytes = 0
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
     static func image(sprite: PixelCompanion, pose: CompanionPose, pixelsPerCell: Int = 1) -> CGImage? {
@@ -56,9 +57,11 @@ enum CompanionRaster {
                 space: colorSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                 provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
         // Bound transient color-transition frames as well as settled poses.
-        if images.count >= 64 || images.values.reduce(0, { $0 + $1.bytesPerRow * $1.height }) + pixels.count > 2 * 1024 * 1024 {
+        if images.count >= 64 || imageBytes + pixels.count > 2 * 1024 * 1024 {
             images.removeAll(keepingCapacity: true)
+            imageBytes = 0
         }
+        imageBytes += pixels.count
         images[key] = image
         return image
     }

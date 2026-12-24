@@ -15,6 +15,14 @@ struct PixelCompanion: Hashable {
 
     subscript(x: Int, y: Int) -> Character { cells[y * dimension + x] }
 
+    mutating func block(_ pixel: Character, x: Int, y: Int, scale: Int) {
+        for row in y..<(y + scale) where (0..<dimension).contains(row) {
+            for column in x..<(x + scale) where (0..<dimension).contains(column) {
+                cells[row * dimension + column] = pixel
+            }
+        }
+    }
+
     mutating func stamp(_ art: String, x: Int, y: Int) {
         for (dy, row) in art.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             for (dx, pixel) in row.enumerated() where pixel != "." {
@@ -37,6 +45,12 @@ struct PixelCompanion: Hashable {
     mutating func stampTypingHands(style: CompanionStyle, phase: Int, jump: Int) {
         let hand: String
         switch style {
+        case .fox: hand = "..DDD...\n.DFFFD..\nDFFFFFD.\nDMMMMMD.\n.DBDBD..\n..DDD..."
+        case .frog: hand = "........\n..D##D..\n.DH###D.\nD######D\nD#D##D#D\n.D.DD.D."
+        case .penguin: hand = "DD......\nD#DD....\nDH##DD..\n.DS###D.\n..DSS##D\n...DDDD."
+        case .owl: hand = ".DD.....\nDFFDD...\nDHHFFD..\nDBF#BFD.\n.DBDDBD.\n..D..D.."
+        case .octopus: hand = "..DDDD..\n.DH###D.\n.D##D#D.\nD##D.D..\nDPPD....\n.DD....."
+        case .dragon: hand = "..DDD...\n.DH##D..\n.D####D.\nD######D\nDMDMDDMD\nM..M..M."
         case .cat:
             hand = "..DDDD..\n.DHH##D.\nDH#####D\nD##S#S#D\n.D#####D\n..DDDDD."
         case .robot:
@@ -72,6 +86,9 @@ struct PixelCompanion: Hashable {
         var sprite = PixelCompanion()
         var eyeX = 6, eyeY = 8 + jump, eyeDistance = 6
         switch style {
+        case .fox, .frog, .penguin, .owl, .octopus, .dragon:
+            return PixelPets.frame(style: style, status: status, phase: phase, jump: jump, blink: blink,
+                happy: status == .completed || greeting, sparkle: !reduceMotion && (greeting || celebrating), detailed: false)
         case .cat:
             sprite.stamp("""
             ##..........##
@@ -189,7 +206,7 @@ struct PixelCompanion: Hashable {
             case .robot: hand = "HHH\nHKH"
             case .sprout: hand = "H#S\n.#."
             case .ghost: hand = ".C.\nCCC"
-            case .cat: hand = "HHH"
+            case .cat, .fox, .frog, .penguin, .owl, .octopus, .dragon: hand = "HHH"
             }
             sprite.stamp(hand, x: 5, y: 15 + jump - (phase % 2 == 0 ? 1 : 0))
             sprite.stamp(hand.split(separator: "\n").map { String($0.reversed()) }.joined(separator: "\n"),
