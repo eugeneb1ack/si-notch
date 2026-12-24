@@ -890,10 +890,11 @@
 "activity.add" = "创建";
 "activity.update" = "修改";
 "activity.delete" = "删除";
-"quota.task.heading" = "任务期间的账户用量";
+"quota.task.heading" = "任务期间已使用的账户额度";
 "quota.task.short" = "5 小时";
 "quota.task.week" = "一周";
-"quota.task.points" = "+%@ 个百分点";
+"quota.task.details" = "计算方式";
 "quota.task.insufficient" = "数据不足";
-"quota.task.help" = "账户读数之间的变化，以百分点表示。包括同时运行的其他任务。";
+"quota.task.help" = "占账户总额度的比例，包括同时运行的其他任务。";
+"quota.task.method" = "用最后一次读数减去第一次读数。破折号表示数据不足。较小的变化可能四舍五入为 0%。";
 "quota.task.reset" = "仅比较上次重置或用量下降后的读数。";

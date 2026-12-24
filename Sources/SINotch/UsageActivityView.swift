@@ -14,18 +14,26 @@ struct UsageActivityView: View {
             if let readings = snapshot?.limits, scope.quotaSource != nil, !readings.windows.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L10n.tr("quota.task.heading")).font(.headline)
-                    ForEach([300, 10_080], id: \.self) { minutes in
-                        HStack {
-                            Text(L10n.tr(minutes == 300 ? "quota.task.short" : "quota.task.week"))
-                            Spacer()
-                            if let window = readings.windows[minutes], let end = window.last, let delta = window.change {
-                                Text("\(percentage(window.first)) → \(percentage(end))").foregroundStyle(.secondary)
-                                Text(L10n.tr("quota.task.points", delta.formatted(.number.precision(.fractionLength(0...2)))))
-                                    .fontWeight(.semibold)
-                            } else { Text(L10n.tr("quota.task.insufficient")).foregroundStyle(.secondary) }
-                        }.font(.callout).monospacedDigit()
+                    HStack(alignment: .top, spacing: 22) {
+                        limit("quota.task.short", readings.windows[300])
+                        limit("quota.task.week", readings.windows[10_080])
                     }
+                    .padding(.vertical, 4)
                     note("quota.task.help")
+                    DisclosureGroup(L10n.tr("quota.task.details")) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach([300, 10_080], id: \.self) { minutes in
+                                if let window = readings.windows[minutes], let end = window.last, let delta = window.change {
+                                    HStack {
+                                        Text(L10n.tr(minutes == 300 ? "quota.task.short" : "quota.task.week"))
+                                        Spacer()
+                                        Text("\(percentage(end)) − \(percentage(window.first)) = \(percentage(delta))")
+                                    }.monospacedDigit()
+                                }
+                            }
+                            note("quota.task.method")
+                        }.padding(.top, 4)
+                    }.font(.caption)
                     if readings.windows.values.contains(where: \.restarted) { note("quota.task.reset") }
                 }
                 .padding(14).background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 16))
@@ -71,6 +79,24 @@ struct UsageActivityView: View {
             snapshot = value
             busy = false
         }
+    }
+
+    private func limit(_ title: String, _ window: TaskLimitReadings.Window?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(L10n.tr(title)).font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Text(window?.change.map(percentage) ?? "—")
+                    .font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .accessibilityLabel(window?.change.map(percentage) ?? L10n.tr("quota.task.insufficient"))
+            }
+            GeometryReader { bounds in
+                Capsule().fill(Color.secondary.opacity(0.16))
+                if let amount = window?.change, amount > 0 {
+                    Capsule().fill(NotchPalette.work).frame(width: bounds.size.width * CGFloat(amount / 100))
+                }
+            }.frame(height: 5).accessibilityHidden(true)
+        }.accessibilityElement(children: .combine)
     }
 
     private func percentage(_ value: Double) -> String {

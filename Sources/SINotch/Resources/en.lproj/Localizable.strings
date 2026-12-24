@@ -890,10 +890,11 @@
 "activity.add" = "Created";
 "activity.update" = "Edited";
 "activity.delete" = "Deleted";
-"quota.task.heading" = "Account usage during this task";
+"quota.task.heading" = "Account limits used during this task";
 "quota.task.short" = "5 hours";
 "quota.task.week" = "Week";
-"quota.task.points" = "+%@ pp";
-"quota.task.insufficient" = "Too few readings";
-"quota.task.help" = "Change between recorded account readings, in percentage points. Includes other tasks running at the same time.";
+"quota.task.details" = "How it’s calculated";
+"quota.task.insufficient" = "Not enough readings";
+"quota.task.help" = "Share of the full account limit. Includes other tasks running at the same time.";
+"quota.task.method" = "We subtract the first recorded percentage from the last. A dash means too few readings. Small changes can round to 0%.";
 "quota.task.reset" = "Only readings since the latest reset or decrease are compared.";
