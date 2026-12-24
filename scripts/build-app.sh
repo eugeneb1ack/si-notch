@@ -34,7 +34,13 @@ if [[ -f plugins/hermes/relay.py ]]; then cp plugins/hermes/relay.py "$app/Conte
 if [[ -f scripts/claude-permission.py ]]; then cp scripts/claude-permission.py "$app/Contents/Resources/adapters/claude-permission.py"; fi
 iconset="$scratch/AppIcon.iconset"
 mkdir -p "$iconset"
-swift -module-cache-path "$scratch/icon-modules" scripts/render-icon.swift "$iconset"
+# Build the iconset from the checked-in brand artwork. Packaging must never
+# parse sprite implementation details or rewrite tracked files.
+for dimension in 16 32 128 256 512; do
+  sips -z "$dimension" "$dimension" Assets/AppIcon.png --out "$iconset/icon_${dimension}x${dimension}.png" >/dev/null
+  double=$((dimension * 2))
+  sips -z "$double" "$double" Assets/AppIcon.png --out "$iconset/icon_${dimension}x${dimension}@2x.png" >/dev/null
+done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 for resources in "$bindir"/*SINotch.bundle; do
   [[ -d "$resources" ]] || continue
