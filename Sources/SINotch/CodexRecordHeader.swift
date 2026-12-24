@@ -9,6 +9,8 @@ enum CodexRecordHeader {
     private static let prefix = #"^\s*\{\s*(?:"timestamp"\s*:\s*"[0-9T:Z.+-]+"\s*,\s*)?(?:"ordinal"\s*:\s*\d+\s*,\s*)?"type"\s*:\s*"#
     // The token journal and item_completed events carry the counts. Messages may embed full images.
     private static let outputPattern = try! NSRegularExpression(pattern: prefix + #""response_item"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"(?:function_call_output|custom_tool_call_output|message)""#)
+    // Compaction repeats earlier messages and attachments, never new usage or calls.
+    private static let compactedPattern = try! NSRegularExpression(pattern: prefix + #""compacted"\s*,\s*"payload"\s*:\s*\{\s*"message"\s*:\s*""#)
     private static let toolPattern = try! NSRegularExpression(pattern: prefix +
         #""event_msg"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"item_completed"\s*,\s*"# +
         #""thread_id"\s*:\s*"([A-Za-z0-9_.:-]{1,512})"\s*,\s*"turn_id"\s*:\s*"([A-Za-z0-9_.:-]{1,512})"\s*,\s*"# +
@@ -17,7 +19,8 @@ enum CodexRecordHeader {
     static func parse(_ line: Data) -> Self? {
         let text = String(decoding: line.prefix(4096), as: UTF8.self)
         let range = NSRange(text.startIndex..., in: text)
-        if outputPattern.firstMatch(in: text, range: range) != nil { return .output }
+        if outputPattern.firstMatch(in: text, range: range) != nil ||
+            compactedPattern.firstMatch(in: text, range: range) != nil { return .output }
         guard let match = toolPattern.firstMatch(in: text, range: range) else { return nil }
         let fields = text as NSString
         func value(_ index: Int) -> String { fields.substring(with: match.range(at: index)) }

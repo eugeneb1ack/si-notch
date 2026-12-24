@@ -59,6 +59,7 @@ final class UsageActivityTests: XCTestCase {
             media, media,
             #"{"timestamp":"\#(stamp)","ordinal":18,"type":"response_item","payload":{"type":"message","id":"user","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,\#(body)"}]}}"#,
             #"{"timestamp":"\#(stamp)","type":"response_item","payload":{"type":"function_call_output","output":"\#(body)"}}"#,
+            #"{"timestamp":"\#(stamp)","ordinal":20,"type":"compacted","payload":{"message":"summary","replacement_history":[{"type":"message","content":"\#(body)"}]}}"#,
             #"{"timestamp":"\#(stamp)","type":"token_usage_record","payload":{"thread_id":"test","session_id":"test","turn_id":"a:1","response_id":"r","usage":{"input_tokens":10,"output_tokens":2}}}"#
         ]
         try Data((records.joined(separator: "\n") + "\n").utf8).write(to: file)
@@ -92,6 +93,7 @@ final class UsageActivityTests: XCTestCase {
         XCTAssertEqual(reopened.sessions.first?.title, "Renamed from the session index")
         XCTAssertEqual(reopened.sessions.first?.counts, row.counts)
         XCTAssertNil(CodexRecordHeader.parse(Data(#"{"type":"token_usage_record","payload":{"type":"function_call_output"}}"#.utf8)))
+        XCTAssertNil(CodexRecordHeader.parse(Data(#"{"type":"token_usage_record","payload":{"type":"compacted","payload":{"message":"summary"}}}"#.utf8)))
     }
 
     func testTaskAndSessionCountCompletedItemsOnlyAndSkipForeignMirrors() throws {
