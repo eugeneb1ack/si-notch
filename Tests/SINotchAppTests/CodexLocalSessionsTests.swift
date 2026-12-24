@@ -264,7 +264,7 @@ final class CodexLocalSessionsTests: XCTestCase {
     }
 
     @MainActor
-    func testOlderUnansweredQuestionRemainsVisibleWithNoReplyChannel() async throws {
+    func testExpiredQuestionDoesNotReopenAttentionOrAllowReplies() async throws {
         let rpc = Server()
         let hint = CodexLocalHint(sessionID: rpc.id, turnID: rpc.turn, questions: ["call": Date().addingTimeInterval(-610)])
         let snapshot = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: nil))
@@ -273,15 +273,15 @@ final class CodexLocalSessionsTests: XCTestCase {
         let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
         defer { model.shutdown() }
         model.receiveLocalSessions([rpc.id: snapshot], bootstrap: true)
-        XCTAssertEqual(model.attentionCount, 1)
-        XCTAssertEqual(model.attentionItems.first?.expired?.id, request.id)
+        XCTAssertEqual(model.attentionCount, 0)
+        XCTAssertTrue(model.attentionItems.isEmpty)
         XCTAssertTrue(model.interactions(for: rpc.id).isEmpty)
         let confirmed = try await CodexLocalSessions.answer({ rpc }, request: request, answers: [request.questions[0].id: "A"])
         XCTAssertFalse(confirmed)
         XCTAssertEqual(rpc.sent, 0)
         model.receive(try JSONEncoder().encode(AgentEvent(sessionID: rpc.id, provider: "codex", kind: .toolStarted,
             turnID: rpc.turn))) { _ in }
-        XCTAssertEqual(model.attentionCount, 1)
+        XCTAssertEqual(model.attentionCount, 0)
         rpc.offered = false
         let resolved = try XCTUnwrap(CodexLocalSessions.read(rpc, hint: hint, previous: snapshot))
         model.receiveLocalSessions([rpc.id: resolved], bootstrap: false)

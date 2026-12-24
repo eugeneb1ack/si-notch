@@ -2,6 +2,22 @@
 
 # Feature status
 
+## 2.0.0 beta 2
+
+Editable replies now create one undo manager on demand. A standalone AppKit check reproduced duplicate initialization and verified balanced allocation and release across 100 editors. This check does not cover long-running sessions.
+
+## 2.0.0 beta 1
+
+The compact panel displays independent counts for work, pending replies and approvals, failures and completed sessions. An active companion continues typing while a separate alert marks an error. Six new companions join the four original styles.
+
+On a built-in Retina display, isolated fixtures verified mixed counts, interrupted transitions and multiline replies to both types of desktop question. Command-V, undo, redo and Command-Return were checked with a focused editor. Actual microphone dictation, physical VoiceOver navigation and other display configurations still need manual checks.
+
+The token view separates task totals, individual sessions, and subagent totals. Two consecutive turns of one remote session matched the recorded input, output, and cache counters. The full range of models and remote configurations remains unverified.
+
+The [custom companion library](examples/companions/README.md) accepts local JSON artwork. Tests cover palette validation, animation frames, replacement, export and deletion. SSH tests simulate a busy remote socket and a wake during backoff. A prolonged physical disconnect of a remote machine was not tested.
+
+Task and session details read recorded activity on demand. Tests cover matching linked turns, deduplication, recognized test commands, SKILL.md reads, file operations and MCP calls. Counts reflect observed events, including failed tool attempts. File operations count successful patch entries. Test runs count recognized invocations, with no inference about individual cases or nested scripts. Missing records, older log formats and unrecognized shell wrappers can lead to undercounts. Local scans stop at 128 MiB. Live integrations such as Hermes expose only a rolling window of up to 2,048 recent tool starts across connections since launch. No new transcript copies are stored.
+
 ## 0.4.43 beta — Attention and session labels
 
 Attention lists individual requests, preserves nonsecret drafts while a request is open, and shows agent-only prompts without invented actions. A live reply channel and an unexpired matching request are required. The local reader can use a running desktop service to resolve the selected reasoning level and verify asynchronous questions from the current turn. A submitted answer requires an explicit user action and a fresh turn check.

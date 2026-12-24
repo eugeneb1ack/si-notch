@@ -33,15 +33,15 @@ struct IslandView: View {
         let _ = appLanguage
         GeometryReader { viewport in
             let compactHeight = model.compactHeight
-            let compactWidth = model.cameraWidth + model.compactWingWidth + model.compactStatusWidth + 2 * model.compactShoulderWidth
+            let summary = model.compactSummary
+            let compactWidth = model.cameraWidth + model.compactWingWidth + summary.width + 2 * model.compactShoulderWidth
             let expansion = Self.revealProgress(viewport: viewport.size, compactWidth: compactWidth,
                                                 expandedWidth: model.expandedPanelWidth)
             let native = model.sessionPresentation.mode == .liveActivity
-            let droplet = reduceMotion ? 0 : sin(expansion * .pi)
             // Live mode has no custom collapsed interface, not even during the
             // initial/last frame. The silhouette grows from the existing cutout.
             let backgroundOpacity = native ? min(1, expansion * 5) : 1
-            let reveal = min(1, max(0, (expansion - 0.12) / 0.60))
+            let reveal = min(1, max(0, (expansion - 0.16) / 0.65))
             let contentOpacity = reveal * reveal * (3 - 2 * reveal)
             ZStack(alignment: model.trailingSurface ? .topTrailing : .top) {
                 // The native frame includes one point of top bleed. Do not keep
@@ -57,7 +57,7 @@ struct IslandView: View {
                         .accessibilityHidden(!model.expanded)
                 }
                 if !native && (!model.expanded || expansion < 0.72) {
-                    compactContent.frame(width: compactWidth, height: compactHeight)
+                    compactContent(summary).frame(width: compactWidth, height: compactHeight)
                         .opacity(1 - contentOpacity)
                         .allowsHitTesting(!model.expanded)
                         .accessibilityHidden(model.expanded)
@@ -71,9 +71,8 @@ struct IslandView: View {
             // The silhouette follows the same live geometry as the window.
             // Switching these radii with the boolean state caused a corner pop
             // before the first animation frame and again on fast reversal.
-            .clipShape(IslandSilhouette(shoulder: model.compactShoulderWidth + (14 - model.compactShoulderWidth) * expansion,
-                                       bottomRadius: model.floatingSurface ? 15 + 9 * expansion : 13 + 11 * expansion + 6 * droplet,
-                                       droplet: droplet * 0.5, floating: model.floatingSurface))
+            .clipShape(IslandSilhouette.surface(progress: expansion, shoulder: model.compactShoulderWidth,
+                                                 floating: model.floatingSurface, reduceMotion: reduceMotion))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
@@ -94,11 +93,9 @@ struct IslandView: View {
         min(1, max(0, (viewport.width - compactWidth) / max(1, expandedWidth - compactWidth)))
     }
 
-    var compactContent: some View {
-        let sessions = model.sessions
-        let status = model.dominantStatus(in: sessions)
-        let attention = model.attentionCount(in: sessions)
-        let count = attention > 0 ? attention : sessions.count
+    private func compactContent(_ summary: CompactSummary) -> some View {
+        let status = summary.companion
+        let description = summary.indicators.map { "\($0.id.label) \($0.count)" }.joined(separator: ", ")
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
                 if model.paused {
@@ -110,14 +107,7 @@ struct IslandView: View {
                 }
             }.padding(.horizontal, 3).frame(width: model.compactWingWidth)
             Color.clear.frame(width: model.cameraWidth)
-            Group {
-                if sessions.isEmpty { Circle().fill(status.tint).frame(width: 5, height: 5) }
-                else {
-                    Text(count > 99 ? "99+" : "\(count)")
-                        .monospacedDigit().font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(status.tint).lineLimit(1).minimumScaleFactor(0.8)
-                }
-            }.frame(width: model.compactStatusWidth)
+            CompactIndicators(summary: summary)
         }
         .padding(.horizontal, model.compactShoulderWidth)
         .font(.system(size: 11))
@@ -125,8 +115,8 @@ struct IslandView: View {
         .contentShape(Rectangle())
         .onTapGesture { openCompact() }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(attention > 0 ? L10n.tr("Требуют внимания: %d", attention) :
-            L10n.tr("Открыть si-notch, %@, %@", L10n.count("sessions", sessions.count), status.label))
+        .accessibilityLabel([model.serverError?.text, description.isEmpty ? status.label : description]
+            .compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openCompact() }
         .help(shortcutLabel)
@@ -147,7 +137,7 @@ struct IslandView: View {
                     Text(model.tab == .crons ? L10n.tr("crons.title") : L10n.tr("agents.title")).font(.system(size: 11, weight: .medium)).foregroundStyle(NotchDesign.secondary)
                 } else if !model.sessions.isEmpty {
                     HStack(spacing: 6) {
-                        if showCompanion { CompanionView(status: model.dominantStatus, size: 22) }
+                        if showCompanion { CompanionView(status: model.compactSummary.companion, size: 22) }
                         if model.expandedPanelWidth < 470 {
                             Text("\(model.sessions.count)").font(.system(size: 11, weight: .medium)).fixedSize()
                                 .accessibilityLabel(L10n.count("sessions", model.sessions.count))
@@ -164,7 +154,7 @@ struct IslandView: View {
                     toolbarButton("chevron.up", label: L10n.tr("Свернуть панель")) { model.setExpanded(false) }
                 }
                 .padding(.horizontal, 3).padding(.vertical, 1)
-                .background { NotchControlSurface() }
+
             }
             .frame(height: model.headerHeight).padding(.horizontal, 20)
             // Navigation stays at the top while either tab adapts its height.
@@ -184,7 +174,6 @@ struct IslandView: View {
                         }
                         .font(.system(size: 12)).padding(.horizontal, 12).frame(height: 34)
                         .background(NotchDesign.card, in: Capsule())
-                        .overlay(Capsule().strokeBorder(NotchDesign.divider, lineWidth: 0.5).allowsHitTesting(false))
                         .padding(.horizontal, 16).padding(.vertical, 5)
                         .transition(.opacity)
                     }
@@ -242,24 +231,30 @@ struct IslandView: View {
 
     private var filters: some View {
         let narrow = model.expandedPanelWidth < 480
+        let counts = model.compactSummary
         return HStack(spacing: narrow ? 2 : 5) {
             ForEach(model.sessionFilters, id: \.self) { filter in
                 let selected = model.activeFilter == filter
                 let attention = filter == "Внимание"
-                let count = attention ? model.attentionCount : filter == "В работе" ? model.workingCount : 0
-                let color = attention ? NotchDesign.attention : NotchDesign.secondary
+                let count = attention ? counts.waiting : filter == "В работе" ? counts.working :
+                    filter == "Готово" && !narrow ? counts.completed : 0
+                let color = attention ? NotchDesign.attention : filter == "В работе" ? NotchDesign.work : NotchDesign.secondary
                 Button { model.activeFilter = filter } label: {
                     HStack(spacing: 4) {
                         Text(L10n.tr(filter)).lineLimit(1).minimumScaleFactor(0.85)
                         if count > 0 {
                             Text(count > 99 ? "99+" : "\(count)")
                                 .monospacedDigit().fontWeight(.semibold).foregroundStyle(color)
-                                .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
-                                .background(color.opacity(0.13), in: Capsule()).fixedSize()
+                                .fixedSize()
+                        }
+                        if attention && counts.failed > 0 {
+                            Text(counts.failed > 99 ? "99+" : "\(counts.failed)")
+                                .monospacedDigit().fontWeight(.semibold).foregroundStyle(AgentStatus.failed.tint)
+                                .accessibilityLabel("\(AgentStatus.failed.label) \(counts.failed)").fixedSize()
                         }
                     }
                     .font(.system(size: narrow ? 10 : 11, weight: selected ? .semibold : .medium))
-                    .padding(.horizontal, narrow ? 6 : 10).frame(height: 27)
+                    .padding(.horizontal, narrow ? 5 : 9).frame(height: 27)
                 }.buttonStyle(NotchSegmentStyle(selected: selected))
                     .accessibilityAddTraits(selected ? .isSelected : [])
             }
@@ -269,7 +264,6 @@ struct IslandView: View {
 
     var navigation: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(.white.opacity(0.08)).frame(height: 1).padding(.horizontal, 20)
             HStack(spacing: 4) {
                 navigationTab(title: L10n.tr("agents.sessions"), symbol: "list.bullet", tab: .sessions)
                 navigationTab(title: L10n.tr("crons.title"), symbol: "clock", tab: .crons)
@@ -626,14 +620,8 @@ struct SessionCard: View {
             }
         }
         .padding(13)
-        .background(selected ? NotchDesign.surface : NotchDesign.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            if needsAgentResponse || model.pending[session.id] != nil {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NotchDesign.attention.opacity(0.32), lineWidth: 0.75)
-            } else if selected {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NotchDesign.divider, lineWidth: 0.75)
-            }
-        }
+        .background(selected ? NotchDesign.surface : NotchDesign.card,
+                    in: RoundedRectangle(cornerRadius: 15, style: .continuous))
     }
 }
 
@@ -650,16 +638,29 @@ private struct SessionUsageButton: View {
         let _ = appLanguage
         let key = UsageSession.key(provider: session.provider, connection: session.connectionID, session: session.id)
         let tokenRow = usage.task(session: key, turn: session.turnID)
-        Button { openUsage(tokenRow?.id ?? key) } label: {
-            HStack {
-                Label(L10n.tr("task.tokens"), systemImage: "chart.bar")
-                Spacer()
-                Text(tokenRow?.counts.map { TokenFormat.compact($0.total) } ?? "—").monospacedDigit()
-                if tokenRow?.partial == true { Image(systemName: "info.circle").help(L10n.tr("tokens.partial")) }
-                Image(systemName: "chevron.right")
+        let sessionRow = usage.session(session)
+        HStack(spacing: 8) {
+            if let tokenRow {
+                link("task.tokens", id: tokenRow.id, icon: "chart.bar", counts: usage.taskTotals[tokenRow.id], partial: tokenRow.partial)
+                    .accessibilityIdentifier("session-usage-" + session.id)
+            }
+            link("tokens.session", id: key, icon: "bubble.left", counts: usage.sessionTotals[key], partial: sessionRow?.partial == true)
+                .accessibilityIdentifier("session-total-" + session.id)
+        }.usagePresentation(usage, active: presentationVisible)
+    }
+
+    private func link(_ title: String, id: String, icon: String, counts: TokenCounts?, partial: Bool) -> some View {
+        Button { openUsage(id) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                Text(L10n.tr(title)).lineLimit(2)
+                Spacer(minLength: 0)
+                Text(counts.map { TokenFormat.compact($0.total) } ?? "—").monospacedDigit().layoutPriority(1)
+                    .foregroundStyle(.white)
+                if partial { Image(systemName: "info.circle").help(L10n.tr("tokens.partial")) }
+                Image(systemName: "chevron.right").font(.system(size: 8))
             }.font(.system(size: 11)).foregroundStyle(NotchDesign.secondary)
-                .padding(9).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-        }.buttonStyle(.plain).accessibilityIdentifier("session-usage-" + session.id)
-            .usagePresentation(usage, active: presentationVisible)
+                .padding(9).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        }.buttonStyle(.plain)
     }
 }

@@ -9,6 +9,8 @@ struct CompanionTimelineSchedule: TimelineSchedule {
     var greetingStartedAt: Date?
     var paused = false
 
+    static func blinks(_ status: AgentStatus) -> Bool { status != .completed && status != .ended }
+
     func entries(from startDate: Date, mode: Mode) -> AnySequence<Date> {
         AnySequence {
             var next: Date? = startDate
@@ -34,14 +36,20 @@ struct CompanionTimelineSchedule: TimelineSchedule {
         let celebrating = status == .completed && time < celebrationEnd
         let greeting = greetingStart.map { time >= $0 && time < $0 + 0.8 } ?? false
         if let greetingStart, time < greetingStart { next = min(next, greetingStart) }
-        if status == .working || celebrating || greeting {
+        if celebrating && time < motion.startedAt + PixelMotion.settleAfter {
+            next = min(next, motion.startedAt + PixelMotion.settleAfter + 0.001)
+        }
+        if greeting, let greetingStart, time < greetingStart + PixelMotion.settleAfter {
+            next = min(next, greetingStart + PixelMotion.settleAfter + 0.001)
+        }
+        if status == .working {
             // Step just beyond a boundary so floating point rounding cannot
             // select the preceding sprite phase or a still-closed eye.
             next = min(next, (floor(time * 6) + 1) / 6 + 0.001)
         }
         if celebrating { next = min(next, celebrationEnd) }
         if greeting, let greetingEnd { next = min(next, greetingEnd) }
-        if status != .completed && status != .ended {
+        if Self.blinks(status) {
             let cycle = floor(time / 5.6) * 5.6
             let close = cycle + 5.431
             next = min(next, time < close ? close : cycle + 5.601)

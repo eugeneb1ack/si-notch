@@ -137,9 +137,9 @@ enum IslandPreviewLayout: String, CaseIterable, Identifiable {
                 }.frame(height: 244)
 
                 HStack(spacing: 16) {
-                    Picker(L10n.tr("appearance.layout"), selection: Binding(get: { preview.layout }, set: { preview.setLayout($0) })) {
-                        ForEach(IslandPreviewLayout.allCases) { option in Text(option.label).tag(option) }
-                    }.pickerStyle(.segmented)
+                    NotchSegments(title: L10n.tr("appearance.layout"),
+                        selection: Binding(get: { preview.layout }, set: { preview.setLayout($0) }),
+                        choices: IslandPreviewLayout.allCases.map { ($0, $0.label) })
                     Picker(L10n.tr("appearance.state"), selection: Binding(get: { preview.status }, set: { preview.setStatus($0) })) {
                         ForEach([AgentStatus.working, .waiting, .completed], id: \.rawValue) { status in Text(status.label).tag(status) }
                     }.frame(maxWidth: 180)

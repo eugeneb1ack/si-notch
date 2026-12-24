@@ -8,10 +8,13 @@ import json
 import os
 from pathlib import Path
 import socket
+import sys
 import struct
 import tempfile
 import uuid
 
+custom = "--custom-answers" in sys.argv
+custom_text = "Мой ответ 🐱\nTest"
 directory = Path(tempfile.mkdtemp(prefix="si-notch-interaction-qa-", dir="/private/tmp"))
 os.chmod(directory, 0o700)
 socket_path = directory / "events.sock"
@@ -105,7 +108,7 @@ try:
                 text = params["input"][0]["text"]
                 value = json.loads(text.removeprefix("<send_user_message_question_reply>\n").removesuffix("\n</send_user_message_question_reply>"))
                 assert value == [{"questionItemId": '["request_user_input_async","qa-async",0]',
-                                  "question": "QA: choose the second option", "answer": "Second option"}], value
+                                  "question": "QA: choose the second option", "answer": custom_text if custom else "Second option"}], value
                 accepted.append({"type": "steeringUserMessage", "status": "accepted", "input": params["input"]})
                 result = {"result": {"turnId": turn}}
             elif stage in (1, 2, 3):
@@ -115,14 +118,14 @@ try:
                 result = {"ok": True}
             elif stage == 4:
                 assert method == "thread-follower-submit-user-input" and params.get("requestId") == 44
-                assert params.get("response") == {"answers": {"choice": {"answers": ["Blue"]}, "free": {"answers": ["verified"]}}}, params
+                assert params.get("response") == {"answers": {"choice": {"answers": [custom_text if custom else "Blue"]}, "free": {"answers": ["verified"]}}}, params
                 result = {"ok": True}
             else:
                 raise AssertionError("Unsupported request must not be answered")
             with (directory / "receipts.jsonl").open("a") as output:
                 output.write(json.dumps({"stage": stage, "method": method, "verified": True}) + "\n")
             reply(frame, result)
-            stage += 1
+            stage = 4 if custom and stage == 0 else stage + 1
             revision += 1
             snapshot()
 except EOFError:

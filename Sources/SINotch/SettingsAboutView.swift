@@ -8,7 +8,7 @@ struct SettingsAboutView: View {
     @State private var copied = false
 
     private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
+        Bundle.main.object(forInfoDictionaryKey: "SIReleaseVersion") as? String ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     }
 
     private var build: String {
@@ -32,7 +32,7 @@ struct SettingsAboutView: View {
             VStack(spacing: 10) {
                 CompanionView(status: .idle, size: 78, style: .cat)
                     .frame(width: 86, height: 86)
-                    .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .strokeBorder(SettingsPalette.border))
                 Text("si-notch")

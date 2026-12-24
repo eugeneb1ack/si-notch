@@ -5,7 +5,7 @@ import SINotchCore
 /// Utility-queue confined, incremental, private journal. File offsets and numeric
 /// aggregates commit together; reopening cannot replay an already counted tail.
 final class UsageStore {
-    struct Cursor: Codable {
+    struct Cursor: Codable, Equatable {
         var inode: UInt64
         var offset: UInt64 = 0
         var parser = UsageLogParser()
@@ -24,7 +24,7 @@ final class UsageStore {
     private(set) var state = State()
     private let directory: URL
     private var directories = SessionDirectoryCache()
-    private var pending: [URL] = []
+    private var pending: ArraySlice<URL> = []
     private var discoveredProviders: [String: String] = [:]
     private var dirty = false {
         didSet { if dirty { presentationRevision &+= 1 } }
@@ -38,6 +38,10 @@ final class UsageStore {
     private let maxLine = 2 * 1024 * 1024
     private let maxState: Int
     private var savedState = State()
+    // Only byte ranges of our last successful write. Never index an unknown
+    // journal on startup or retain another full copy of the encoded journal.
+    private var checkpoint: SessionFileMetadata?
+    private var cursorRanges: [String: Range<Int>] = [:]
 
     init(directory: URL, roots: [(String, URL)], maximumBytes: Int = 128 * 1024 * 1024) throws {
         self.maxState = maximumBytes
@@ -145,7 +149,10 @@ final class UsageStore {
         var row = state.events[key] ?? UsageSession(sessionID: event.sessionID, provider: event.provider,
             connectionID: event.connectionID, title: event.title, date: event.timestamp)
         let old = row
-        if let title = event.title { row.title = String(title.prefix(160)) }
+        // Some hooks send the current turn as their title. Only fill an unnamed
+        // session here. Explicit renames from the session index still take precedence.
+        if row.title == String(row.sessionID.prefix(12)) || row.title.isEmpty || row.title == row.provider,
+           let title = event.title, !title.isEmpty { row.title = String(title.prefix(160)) }
         row.project = event.projectPath ?? row.project
         row.model = event.modelName ?? row.model
         row.connectionName = event.connectionName ?? row.connectionName
@@ -260,6 +267,7 @@ final class UsageStore {
                 for index in data.indices where data[index] == 10 {
                     let line = data.subdata(in: consumed..<index)
                     if !cursor.discarding, !line.isEmpty,
+                       !(provider == "codex" && line.count > 65_536 && CodexRecordHeader.parse(line) != nil),
                        let row = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                         cursor.parser.consume(row, provider: provider)
                     }
@@ -267,8 +275,10 @@ final class UsageStore {
                     consumed = index + 1
                 }
                 if consumed == 0, data.count == maxLine {
+                    if !cursor.discarding && (provider != "codex" || CodexRecordHeader.parse(data) == nil) {
+                        cursor.parser.session?.partial = true
+                    }
                     cursor.discarding = true; consumed = data.count
-                    cursor.parser.session?.partial = true
                 }
                 cursor.offset += UInt64(consumed)
                 if let legacy = state.legacyFiles?[url.path], cursor.inode == legacy.inode, cursor.offset >= legacy.offset {
@@ -296,12 +306,32 @@ final class UsageStore {
         incomplete = !pending.isEmpty || sourceUnavailable
         return changed
     }
+    /// Only retire an old warning if a complete replay reproduces the parser state of
+    /// the same checkpoint. A concurrently advanced cursor must be checked again.
+    func acceptReplays(_ replays: [String: Cursor]) {
+        for (path, verified) in replays {
+            guard verified.parser.session?.partial == false, var current = state.files[path],
+                  current.parser.session?.partial == true else { continue }
+            current.parser.session?.partial = false
+            // The separate session index can rename a conversation after its log was written.
+            var replay = verified
+            if let title = current.parser.session?.title { replay.parser.session?.title = title }
+            guard current == replay else { continue }
+            state.files[path] = current
+            dirty = true
+        }
+    }
+
     private func refreshTitles() {
         for (provider, root) in roots where provider == "codex" && root.lastPathComponent == "sessions" {
             let index = root.deletingLastPathComponent().appendingPathComponent("session_index.jsonl")
             guard let meta = SessionFileMetadata(index), meta.isRegularFile, meta.owner == geteuid(),
                   meta.size <= 8 * 1024 * 1024, titleMetadata[index] != meta,
                   let data = try? Data(contentsOf: index) else { continue }
+            var pathsBySession: [String: [String]] = [:]
+            for (path, cursor) in state.files {
+                if let id = cursor.parser.session?.id { pathsBySession[id, default: []].append(path) }
+            }
             for line in data.split(separator: 10) {
                 guard let row = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                       let sid = UsageLogParser.identifier(row["id"]),
@@ -312,7 +342,7 @@ final class UsageStore {
                     presentationRevision &+= 1
                 }
                 // Retain known names when the native index later disappears.
-                for path in state.files.keys where state.files[path]?.parser.session?.id == key {
+                for path in pathsBySession[key] ?? [] {
                     if state.files[path]?.parser.session?.title != title { state.files[path]?.parser.session?.title = title; dirty = true }
                 }
             }
@@ -321,21 +351,74 @@ final class UsageStore {
     }
     func flush() throws {
         guard dirty else { return }
-        // Sorting the entire private journal delays the remote commit acknowledgement.
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.withoutEscapingSlashes]
-        let data = try encoder.encode(state)
-        guard data.count <= maxState else { throw CocoaError(.fileWriteOutOfSpace) }
+        let destination = directory.appendingPathComponent("tokens.json")
         let temporary = directory.appendingPathComponent(".tokens-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
+        guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
         let handle = try FileHandle(forWritingTo: temporary)
         defer { try? handle.close() }
+        let ranges = try writeJournal(to: handle, previous: destination)
         try handle.synchronize()
         guard rename(temporary.path, directory.appendingPathComponent("tokens.json").path) == 0 else { throw CocoaError(.fileWriteUnknown) }
         let fd = open(directory.path, O_RDONLY)
         guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
         defer { close(fd) }
         guard fsync(fd) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        checkpoint = SessionFileMetadata(destination)
+        cursorRanges = ranges
         dirty = false; savedState = state
+    }
+
+    // Preserve the v2 JSON object and atomic commit. Stream one file entry at
+    // a time so peak encoding memory depends on the largest changed session.
+    private func writeJournal(to handle: FileHandle, previous: URL) throws -> [String: Range<Int>] {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        var offset = 0
+        var buffer = Data()
+        func append(_ data: Data) throws {
+            guard data.count <= maxState - offset else { throw CocoaError(.fileWriteOutOfSpace) }
+            offset += data.count
+            buffer.append(data)
+            if buffer.count >= 256 * 1024 {
+                try handle.write(contentsOf: buffer)
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+
+        // Reuse only intact entries committed by this process. A replaced
+        // journal or failed read simply falls back to the in-memory cursor.
+        let input = checkpoint != nil && checkpoint == SessionFileMetadata(previous)
+            ? try? FileHandle(forReadingFrom: previous) : nil
+        defer { try? input?.close() }
+        var ranges: [String: Range<Int>] = [:]
+        try append(Data(#"{"files":{"#.utf8))
+        for (path, cursor) in state.files {
+            if !ranges.isEmpty { try append(Data([44])) }
+            let start = offset
+            if let input, let range = cursorRanges[path], cursor == savedState.files[path],
+               (try? input.seek(toOffset: UInt64(range.lowerBound))) != nil,
+               let bytes = try? input.read(upToCount: range.count), bytes.count == range.count {
+                try append(bytes)
+            } else {
+                let entry = try encoder.encode([path: cursor])
+                try append(entry.dropFirst().dropLast())
+            }
+            ranges[path] = start..<offset
+        }
+        if input != nil && checkpoint != SessionFileMetadata(previous) { throw CocoaError(.fileReadCorruptFile) }
+        try append(Data("}".utf8))
+        func field<T: Encodable>(_ key: String, _ value: T) throws {
+            try append(Data(",".utf8))
+            try append(encoder.encode([key: value]).dropFirst().dropLast())
+        }
+        try field("version", state.version)
+        try field("events", state.events)
+        try field("requestIDs", state.requestIDs)
+        if let groups = state.groups { try field("groups", groups) }
+        if let legacy = state.legacyFiles { try field("legacyFiles", legacy) }
+        try append(Data("}".utf8))
+        try handle.write(contentsOf: buffer)
+        return ranges
     }
 }

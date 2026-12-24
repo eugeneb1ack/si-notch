@@ -1,27 +1,26 @@
 import SwiftUI
+import AppKit
 
 enum SettingsPalette {
-    static let background = Color(white: 0.12)
-    static let sidebar = Color(white: 0.15)
-    static let card = Color(white: 0.155)
-    static let selected = Color.accentColor
-    static let border = Color.white.opacity(0.09)
-    static let secondary = Color.white.opacity(0.65)
+    static let background = Color(nsColor: .windowBackgroundColor)
+    static let sidebar = Color(nsColor: .controlBackgroundColor)
+    static let card = Color(nsColor: .textBackgroundColor).opacity(0.62)
+    static let border = Color(nsColor: .separatorColor)
+    static let secondary = Color(nsColor: .secondaryLabelColor)
 }
 
-/// Glass belongs to navigation. Content cards stay opaque for comfortable reading.
+/// Glass is confined to navigation so the reading surface stays quiet.
 struct SettingsSidebarBackground: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         if reduceTransparency || contrast == .increased {
-            SettingsPalette.sidebar
+            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(SettingsPalette.sidebar)
         } else if #available(macOS 26.0, *) {
-            Color.clear.glassEffect(.regular.tint(.black.opacity(0.12)), in: Rectangle())
+            Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         } else {
-            Rectangle().fill(.regularMaterial)
-                .overlay(Color.black.opacity(0.08))
+            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.regularMaterial)
         }
     }
 }
@@ -30,39 +29,19 @@ struct SettingsSidebarBackground: View {
 struct SettingsBrandHeader: View {
     var body: some View {
         HStack(spacing: 10) {
-            BrandMark(size: 38)
+            BrandMark(size: 34)
             VStack(alignment: .leading, spacing: 3) {
                 Text("si-notch")
                     .font(.system(size: 16, weight: .semibold))
-                Text(L10n.tr("Настройки"))
+                Text(Bundle.main.object(forInfoDictionaryKey: "SIReleaseVersion") as? String ?? L10n.tr("Настройки"))
                     .font(.system(size: 11))
                     .foregroundStyle(SettingsPalette.secondary)
             }
-            .foregroundStyle(.white.opacity(0.94))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 18)
-        .padding(.top, 22)
-        .padding(.bottom, 18)
+        .padding(.vertical, 14)
         .accessibilityElement(children: .combine)
-    }
-}
-
-struct SettingsIconTile: View {
-    let symbol: String
-    let color: Color
-    var size: CGFloat = 26
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.47, weight: .medium))
-            .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(color.gradient, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                .strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
-            .accessibilityHidden(true)
     }
 }
 
@@ -70,17 +49,16 @@ struct SettingsCardGroupBoxStyle: GroupBoxStyle {
     @Environment(\.colorSchemeContrast) private var contrast
 
     func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             configuration.label
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.9))
+                .font(.system(size: 14, weight: .semibold))
                 .padding(.horizontal, 2)
             configuration.content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(17)
                 .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(.white.opacity(contrast == .increased ? 0.35 : 0.045), lineWidth: 1))
+                    .strokeBorder(.primary.opacity(contrast == .increased ? 0.35 : 0), lineWidth: 1))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -187,11 +165,17 @@ struct SettingsDestination: Identifiable {
                              L10n.tr("settings.cardDetails"), L10n.tr("settings.showModel"), L10n.tr("settings.showReasoning"),
                              L10n.tr("settings.showProject"), L10n.tr("settings.showTasks"), L10n.tr("settings.showSubagents"),
                              L10n.tr("settings.showActivity")]),
+            .init(id: 4, title: L10n.tr("companion.title"), subtitle: L10n.tr("settings.subtitleCompanion"),
+                  symbol: "pawprint.fill", color: .mint, group: 0,
+                  keywords: [L10n.tr("companion.description"), L10n.tr("pet.mine"), L10n.tr("pet.import"),
+                             L10n.tr("pet.create"), L10n.tr("Спутник в острове")] +
+                      CompanionStyle.allCases.map { L10n.tr($0.displayNameKey) }),
             .init(id: 3, title: L10n.tr("sound.title"), subtitle: L10n.tr("settings.subtitleSound"),
                   symbol: "speaker.wave.2.fill", color: .green, group: 0,
                   keywords: [L10n.tr("sound.volume"), L10n.tr("sound.library"), L10n.tr("sound.import")]),
             .init(id: 8, title: L10n.tr("settings.usage"), subtitle: L10n.tr("settings.subtitleUsage"),
-                  symbol: "chart.pie.fill", color: .pink, group: 0),
+                  symbol: "chart.pie.fill", color: .pink, group: 0,
+                  keywords: [L10n.tr("price.title"), "USD API", L10n.tr("activity.tools")]),
             .init(id: 11, title: L10n.tr("history.title"), subtitle: L10n.tr("history.subtitle"),
                   symbol: "clock.arrow.circlepath", color: .blue, group: 1),
             .init(id: 7, title: L10n.tr("settings.shortcuts"), subtitle: L10n.tr("settings.subtitleShortcuts"),
@@ -199,9 +183,6 @@ struct SettingsDestination: Identifiable {
                   keywords: [L10n.tr("settings.shortcutModifier")]),
             .init(id: 10, title: L10n.tr("remote.settingsTab"), subtitle: L10n.tr("settings.subtitleRemote"),
                   symbol: "network", color: .teal, group: 1, keywords: ["SSH Hermes"]),
-            .init(id: 4, title: L10n.tr("companion.title"), subtitle: L10n.tr("settings.subtitleCompanion"),
-                  symbol: "pawprint.fill", color: .mint, group: 1,
-                  keywords: [L10n.tr("companion.description")]),
             .init(id: 2, title: L10n.tr("Диагностика"), subtitle: L10n.tr("settings.subtitleDiagnostics"),
                   symbol: "waveform.path.ecg", color: .orange, group: 1, keywords: ["CLI", L10n.tr("Unix-сокет")]),
             .init(id: 9, title: L10n.tr("about.title"), subtitle: L10n.tr("settings.subtitleAbout"),

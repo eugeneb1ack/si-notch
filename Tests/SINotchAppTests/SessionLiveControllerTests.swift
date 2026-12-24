@@ -146,7 +146,8 @@ final class SessionLiveControllerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         try LiveCompanionArtwork.export(to: dir)
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
-        XCTAssertEqual(files.count, 32)
+        XCTAssertEqual(CompanionStyle.allCases.count, 10)
+        XCTAssertEqual(files.count, CompanionStyle.allCases.count * 4 * 2)
         for file in files {
             let resolution = file.contains("@2x") ? 40 : 20
             let bitmap = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: dir.appendingPathComponent(file))))
@@ -504,8 +505,7 @@ final class SessionPresentationTests: XCTestCase {
         model.hover(true)
         model.recordPhysicalEntryIntoLivePanel()
         model.hover(false)
-        XCTAssertNotNil(model.expansionTimer)
-        try await Task.sleep(for: .milliseconds(350))
+        try await waitForHoverExit(model)
         XCTAssertEqual(model.livePanelPhase, .closing)
         XCTAssertFalse(model.expanded)
         model.releaseLivePanel()

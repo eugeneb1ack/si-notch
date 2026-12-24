@@ -10,6 +10,7 @@ final class SettingsSearchTests: XCTestCase {
             else { defaults.removeObject(forKey: "appLanguage") }
         }
         for (language, query, destination) in [
+            ("en", "cat", 4), ("ru", "Дракончик", 4), ("zh-Hans", "JSON", 4),
             ("en", "LOGIN", 0), ("en", "card   text", 5), ("en", "volume", 3),
             ("ru", "при входе", 0), ("ru", "размер текста", 5), ("ru", "громкость", 3),
             ("zh-Hans", "登录", 0), ("zh-Hans", "文字大小", 5), ("zh-Hans", "音量", 3)

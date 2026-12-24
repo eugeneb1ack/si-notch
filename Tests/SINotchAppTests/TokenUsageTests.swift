@@ -81,6 +81,25 @@ final class TokenUsageTests: XCTestCase {
         let encoded = String(decoding: try JSONEncoder().encode(parser), as: UTF8.self)
         XCTAssertFalse(encoded.contains("PRIVATE PROMPT"))
     }
+    func testIncrementalCheckpointMatchesCodableAfterReuseAndReplacement() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("sessions"), journal = root.appendingPathComponent("journal")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let store = try UsageStore(directory: journal, roots: [("codex", source)])
+        let file = journal.appendingPathComponent("tokens.json")
+        for i in 0..<4 {
+            if i == 3 { try Data("{}".utf8).write(to: file, options: .atomic) }
+            let bytes = try JSONSerialization.data(withJSONObject: row("session_meta", ["id": "s\(i)"])) + Data([10])
+            try bytes.write(to: source.appendingPathComponent("тест-\\\"\(i % 3).jsonl"), options: .atomic)
+            store.scan(timeBudget: 2)
+            try store.flush()
+            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? NSDictionary
+            let expected = try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.state)) as? NSDictionary
+            XCTAssertNotNil(json)
+            XCTAssertEqual(json, expected)
+        }
+    }
     func testIncrementalStoreReopenPartialTailAndDeletedSource() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

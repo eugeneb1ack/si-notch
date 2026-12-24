@@ -4,7 +4,7 @@ import SINotchCore
 
 final class PixelCompanionTests: XCTestCase {
     func testEveryStateAndFrameUsesPaletteAndStaysInsideCanvas() {
-        let palette = Set(".#HSETDMPKWFCB")
+        let palette = Set(".#HSETDMPKWFCBLVIAUJYRZOG")
         for style in CompanionStyle.allCases {
             for status in AgentStatus.allCases {
                 for tick in 0..<40 {
@@ -30,11 +30,32 @@ final class PixelCompanionTests: XCTestCase {
         var firstFrames = Set<[Character]>()
         for style in CompanionStyle.allCases {
             let frames = (0..<4).map { PixelCompanion.frame(style: style, status: .working, time: Double($0) / 6 + 0.01) }
-            XCTAssertGreaterThan(Set(frames.map(\.cells)).count, 1, style.rawValue)
-            XCTAssertEqual(frames[0], PixelCompanion.frame(style: style, status: .working, time: 4.0 / 6 + 0.01))
+            XCTAssertEqual(Set(frames.map(\.cells)).count, 4, style.rawValue)
+            XCTAssertEqual(frames[0], PixelCompanion.frame(style: style, status: .working, time: 8.0 / 6 + 0.01))
             firstFrames.insert(frames[0].cells)
         }
         XCTAssertEqual(firstFrames.count, CompanionStyle.allCases.count)
+    }
+
+    func testTypingAndBlinkingNeverDisplaceAnEarOrHeadAccessory() {
+        for detailed in [false, true] {
+            for style in [CompanionStyle.cat, .fox, .owl, .frog, .dragon, .penguin, .octopus, .robot] {
+                func crown(_ time: Double) -> [Character] {
+                    let frame = PixelCompanion.frame(style: style, status: .working, time: time, detailed: detailed)
+                    let scale = detailed ? 2 : 1
+                    if style == .robot {
+                        // The beacon can pan. Both side panels stay anchored to the visor.
+                        return (6 * scale..<11 * scale).flatMap { y in
+                            (0..<5 * scale).flatMap { x in [frame[x, y], frame[frame.dimension - 1 - x, y]] }
+                        }
+                    }
+                    return Array(frame.cells.prefix(frame.dimension * 5 * scale))
+                }
+                let initial = crown(0)
+                let times = (0...8).map { Double($0) / 6 + 0.01 } + [5.5, 5.61]
+                XCTAssertTrue(times.allSatisfy { crown($0) == initial }, "\(style), detailed=\(detailed)")
+            }
+        }
     }
 
     func testReduceMotionFreezesAnimationButRetainsStateExpression() {
@@ -100,6 +121,21 @@ final class PixelCompanionTests: XCTestCase {
                     XCTAssertLessThanOrEqual(layout.originX + layout.cell * Double(side), size)
                 }
             }
+        }
+    }
+
+    func testOctopusUsesEightSeparateTipsAndPenguinFoldsFlippersToType() {
+        let octopus = PixelCompanion.frame(style: .octopus, status: .idle, time: 0)
+        let tips = [(2, 27), (3, 33), (10, 35), (16, 36)]
+        for (x, y) in tips {
+            XCTAssertNotEqual(octopus[x, y], ".")
+            XCTAssertNotEqual(octopus[39 - x, y], ".")
+        }
+        let idle = PixelCompanion.frame(style: .penguin, status: .idle, time: 0)
+        let typing = PixelCompanion.frame(style: .penguin, status: .working, time: 0)
+        for x in [2, 37] {
+            XCTAssertNotEqual(idle[x, 27], ".")
+            XCTAssertEqual(typing[x, 27], ".")
         }
     }
 

@@ -1,0 +1,4 @@
+- Preview all ten redrawn pixel companions and their animations in a new gallery.
+- Navigate refreshed settings with controls that match the notch.
+- Compare token usage and estimated API costs across projects, tasks, and sessions. Explore daily trends over the last 30 days.
+- Fixed incorrect incomplete-data warnings for sessions with large image and tool results.

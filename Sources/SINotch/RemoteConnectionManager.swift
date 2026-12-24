@@ -182,6 +182,10 @@ final class RemoteConnectionManager: ObservableObject {
         if isActive(id) { remember(id, reconnect: true) }
     }
 
+    func resumePendingRetries() {
+        for controller in controllers.values { controller.resumePendingRetry() }
+    }
+
     func restoreConnections(localSocketPath: String) {
         for connection in connections where reconnectIDs.contains(connection.id) && !isActive(connection.id) {
             connect(connection.id, localSocketPath: localSocketPath)

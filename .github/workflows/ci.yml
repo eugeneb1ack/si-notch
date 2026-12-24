@@ -4,12 +4,18 @@ on:
     branches: [main, codex/remote-ssh-beta]
   pull_request:
   workflow_dispatch:
+    inputs:
+      intel_validation:
+        description: Run the same checks on an Intel Mac during ARM runner shortages
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
   test:
-    # Use another hosted ARM64 image on a retry; the required check name stays test.
-    runs-on: ${{ github.run_attempt == 1 && 'macos-15' || 'macos-26' }}
+    # Automatic runs stay on ARM. This job never publishes its local build.
+    runs-on: ${{ inputs.intel_validation && 'macos-15-intel' || github.run_attempt == 1 && 'macos-15' || 'macos-26' }}
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer

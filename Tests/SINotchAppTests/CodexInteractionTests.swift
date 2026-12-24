@@ -34,6 +34,26 @@ final class CodexInteractionTests: XCTestCase {
         XCTAssertEqual(reply.params["conversationId"] as? String, session)
         XCTAssertNil(reply.params["permissionProfileId"])
     }
+    func testCustomAnswersWithOptionsRespectUTF8LimitAndPreserveNewlines() throws {
+        var state = CodexInteractionState()
+        state.apply(snapshot([question()]))
+        let request = try XCTUnwrap(state.requests(sessionID: session).first)
+        let id = try XCTUnwrap(request.questions.first).id
+        for value in ["Мой вариант 🐱\nВторая строка", String(repeating: "я", count: 6000)] {
+            XCTAssertTrue(request.presentation.accepts(answers: [id: value]))
+            let reply = try XCTUnwrap(request.response(action: nil, answers: [id: value]))
+            let input = try XCTUnwrap(reply.params["input"] as? [[String: Any]])
+            let text = try XCTUnwrap(input.first?["text"] as? String)
+            let json = try XCTUnwrap(text.split(separator: "\n").dropFirst().first)
+            let rows = try JSONDecoder().decode([[String: String]].self, from: Data(json.utf8))
+            XCTAssertEqual(rows.first?["answer"], value)
+        }
+        for value in ["  \n ", String(repeating: "я", count: 6001)] {
+            XCTAssertFalse(request.presentation.accepts(answers: [id: value]))
+            XCTAssertNil(request.response(action: nil, answers: [id: value]))
+        }
+    }
+
     func testAcceptedAnswerClearsQuestionButPendingAnswerDoesNot() throws {
         var state = CodexInteractionState()
         state.apply(snapshot([question()]))

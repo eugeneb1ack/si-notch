@@ -3,48 +3,28 @@ import SINotchCore
 
 /// Companion portraits share the cat's grid, highlights and small expressions.
 enum PixelFriends {
-    private static let robot = """
-    ........................................
-    ........................................
-    ..................DDDD..................
-    .................DHMMHD.................
-    ..................DDDD..................
-    ...................SS...................
-    ...................SS...................
-    ..........DDDDDDDDDDDDDDDDDDDD..........
-    ........DDHHHHHHHHHHHHHHHHHHHHDD........
-    .......D########################D.......
-    ......D#HH##SSSSSSSSSSSSSSSS#####D......
-    ......D#HH#SEEEEEEEEEEEEEEEES####D......
-    ......D#HHSEEHHHEEEEEEEEHHHEES#SSD......
-    ......D#HHSEHTHHHEEEEEEHTHHHES#SSD......
-    ......D#HHSEHHHHHEEEEEEHHHHHES#SSD......
-    ......D#HHSEHHHTHEEEEEEHHHTHES#SSD......
-    ......D#HHSEEHHHEEEEEEEEHHHEES#SSD......
-    ......D#HHSEEEEEEEEEEEEEEEEEES#SSD......
-    ......D#HHSPPEEEEMEEEEMEEEEPPS#SSD......
-    ......D#HHSPPEEEEEMMMMEEEEEPPS#SSD......
-    ......D###SSEEEEEEEEEEEEEEEESS###D......
-    ......D#####SSSSSSSSSSSSSSSS#####D......
-    .......D########################D.......
-    ........DD####################DD........
-    ..........DDDDDDDDDDDDDDDDDDDD..........
-    .............DDDDDDDDDDDDDD.............
-    ............D#HHHHHHHHHHHH#D............
-    ............D#H##M#M#M#####D............
-    ............D#H##MMMMM##SS#D............
-    ............D#H###MMM###SS#D............
-    ............D#H####M####SS#D............
-    ............D##############D............
-    .............DDDDDDDDDDDDDD.............
-    ............DDDDDD....DDDDDD............
-    ...........DHHHHHHD..DHHHHHHD...........
-    ...........DDDDDDDD..DDDDDDDD...........
-    ........................................
-    ........................................
-    ........................................
-    ........................................
-    """
+    // Half-shell mirrored around the visor. Only the antenna pans.
+    private static let helmet = [
+        ".........DDDDDDDDDDD",
+        ".......DDTTTTTTTTTTT",
+        "......DTTTTTTTTTTTTT",
+        ".....DTTTTTCCCCCCCCC",
+        "....DTTTCCIIIIIIIIII",
+        "....DTTICDVVVVVVVVVV",
+        "...DTTCIDVVVVVVVVVVV",
+        "...DTTIDVVVVVVVVVVVV",
+        "...DTCIVVVVVVVVVVVVV",
+        "...DTCIVVVVVVVVVVVVV",
+        "...DTCIVVVVVVVVVVVVV",
+        "...DCCIVVVVVVVVVVVVV",
+        "...DCCIVVVVVVVVVVVVV",
+        "...DCCIDVVPPPVVVVVVV",
+        "....DCCIDVVVVVVVVVVV",
+        "....DCCIIDDDDDDDDDDD",
+        ".....DICCCCCCCCCCCCC",
+        "......DDIIIIIIIIIIII",
+        "........DDDDDDDDDDDD"
+    ].map { $0 + String($0.reversed()) }.joined(separator: "\n")
 
     private static let sprout = """
     ........................................
@@ -138,39 +118,72 @@ enum PixelFriends {
         ".....DD##SS#D", ".......DD##DD"
     ]
 
-    static func frame(style: CompanionStyle, status: AgentStatus, time: TimeInterval,
-                      stateAge: TimeInterval, greetingAge: TimeInterval?, reduceMotion: Bool) -> PixelCompanion {
-        let time = time.isFinite ? max(0, time) : 0
-        let phase = reduceMotion ? 0 : Int((time.truncatingRemainder(dividingBy: 2.0 / 3) * 6).rounded(.down)) % 4
-        let working = status == .working
-        let greeting = greetingAge.map { $0 >= 0 && $0 < 0.8 } ?? false
-        let celebrating = status == .completed && stateAge >= 0 && stateAge < 0.7
-        let jump = !reduceMotion && (greeting || celebrating) && phase % 2 == 1 ? -1 : 0
-        let blink = !reduceMotion && time.truncatingRemainder(dividingBy: 5.6) > 5.43
+    static func frame(style: CompanionStyle, status: AgentStatus, motion: PixelMotion) -> PixelCompanion {
+        let phase = motion.phase, jump = motion.jump, blink = motion.blink
+        let working = status == .working, greeting = motion.greeting
         let happy = status == .completed || greeting
-        var sprite = PixelCompanion(dimension: 40)
+        var sprite = PixelCompanion(dimension: 40, style: style)
         var eyeX = 12, eyeY = 12 + jump, eyeDistance = 11
         var background: Character = "E", ink: Character = "H"
         var mouthY = 18 + jump
         switch style {
+        case .fox, .frog, .penguin, .owl, .octopus, .dragon:
+            return PixelPets.frame(style: style, status: status, motion: motion, detailed: true)
         case .robot:
-            sprite.stamp(robot, x: 0, y: jump)
-            if working && phase >= 2 { sprite.stamp("TT", x: 19, y: 3 + jump) }
+            let lean = working ? motion.sway : 0
+            sprite.stamp(".DDDD.\nDHTLLD\nDHLLLD\n.DSSD.", x: 17 + lean, y: 2 + jump)
+            sprite.stamp("II\nII", x: 19, y: 5 + jump)
+            sprite.stamp(helmet, x: 0, y: 7 + jump)
+            sprite.stamp(".DDD\nDH#D\nDL#D\nDL#D\nDS#D\n.DDD", x: 1, y: 14 + jump)
+            sprite.stamp("DDD.\nD#HD\nD#LD\nD#LD\nD#SD\nDDD.", x: 35, y: 14 + jump)
+            eyeX = 11; eyeY = 14 + jump; eyeDistance = 13; background = "V"; ink = "L"
+            for x in [eyeX, eyeX + eyeDistance] {
+                sprite.stamp(".HHH.\n.HTL.\n.LLL.\n.LLL.\n.###.", x: x, y: eyeY)
+            }
+            sprite.stamp("H....H\n.HHHH.", x: 17, y: mouthY)
+            sprite.stamp("TTTTTTT\nTTT..TT", x: 10, y: 9 + jump)
+            sprite.stamp("II.II\nII.II", x: 25, y: 9 + jump)
+            sprite.stamp("G..\nGG.\n.GG", x: 7, y: 14 + jump)
+            sprite.stamp(".TT.\nTLLT\n.LL.", x: 18 + lean, y: 2 + jump)
+            sprite.stamp("""
+            ....DDDDDDDDDDDDDDDD....
+            ..DDTTTTTTTTTTTTTTTTDD..
+            .DCCDCCCIIVVVVIICCCDCCD.
+            DTCIDCCIVVLLLLVVICCDICTD
+            DTCIDCCIVVLLLLVVICCDICTD
+            DCISDCCCIIVVVVIICCCDSICD
+            .DD..DICCCCCCCCCCID..DD.
+            ......DDIIIIIIIIDD......
+            """, x: 8, y: 26 + jump)
+            if !working { sprite.stamp(".DDDDDD..DDDDDD.\nDTTTTTCD.DCTTTTTD\nDIIIIIID.DIIIIIID", x: 12, y: 34 + jump) }
         case .sprout:
-            let sway = working && phase >= 2 && !reduceMotion ? 1 : 0
+            let sway = working ? motion.sway : 0
             sprite.stamp(leaf.joined(separator: "\n"), x: 5, y: 4 + jump + sway)
             sprite.stamp(leaf.map { String($0.reversed()) }.joined(separator: "\n"), x: 22, y: 4 + jump - sway)
             sprite.stamp("DD##DD\n.D##D.\n.D##D.\n.D##D.\n.D##D.\n.D##D.\n.D##D.", x: 17, y: 12 + jump)
             sprite.stamp(sprout, x: 0, y: jump)
+            sprite.stamp("..DD..\n.DHHD.\nDH###D\n.D##D.\n..DD..", x: 17, y: 6 + jump - sway)
+            sprite.stamp("MMFF\nFFFF", x: 8, y: 20 + jump)
+            sprite.stamp(".TT.\nTH..", x: 7, y: 6 + jump + sway)
+            sprite.stamp("..YY..\n.YTTY.\nYTOOTY\nYTOOTY\n.YTTY.\n..YY..", x: 17, y: 5 + jump - sway)
+            sprite.stamp("TTT..T", x: 9, y: 20 + jump)
+            sprite.stamp("LL\nLL", x: 19, y: 7 + jump - sway)
             eyeY = 24 + jump; background = "F"; ink = "E"; mouthY = 30 + jump
         case .ghost:
-            let y = jump
+            let y = jump - (working && motion.wave ? 1 : 0)
             sprite.stamp(ghost, x: 0, y: y)
+            let drift = working && phase >= 4 ? 1 : 0
+            sprite.stamp("..H...\n.HHH..\nHHMHH.\n.HHH..\n..H...", x: 4, y: 5 + y + drift)
+            sprite.stamp("..DD\n.DCC\nDCCC\n.DC.", x: 4, y: 24 + y - drift)
+            sprite.stamp("DD..\nCCD.\nCCCD\n.CD.", x: 32, y: 24 + y + drift)
+            sprite.stamp(".TT.\nTT..\nT...", x: 10, y: 9 + y)
+            sprite.stamp(working && phase >= 4 ? "CC..CC\nDD..DD" : ".CC.CC\n.DD.DD", x: 17, y: 31 + y)
+            sprite.stamp(".YY.\nY...\nY...\n.YYY", x: 26, y: 10 + y)
+            sprite.stamp("..A..\n.AGA.\nAGLGA\n.AGA.\n..A..", x: 18, y: 25 + y)
             eyeX = 11; eyeY = 15 + y; eyeDistance = 13
             background = "C"; ink = "E"; mouthY = 22 + y
         case .cat:
-            return PixelCat.frame(status: status, time: time, stateAge: stateAge,
-                                  greetingAge: greetingAge, reduceMotion: reduceMotion)
+            return PixelCat.frame(status: status, motion: motion)
         }
         if happy || blink || status == .ended {
             let b = String(background), e = String(ink)
@@ -191,8 +204,8 @@ enum PixelFriends {
             sprite.stampKeyboard()
             sprite.stampTypingHands(style: style, phase: phase, jump: jump)
         }
-        if (greeting || celebrating) && !reduceMotion {
-            sprite.stamp(phase < 2 ? ".H.\nHHH\n.H." : "H.H\n.H.\nH.H", x: 35, y: 2)
+        if motion.sparkle {
+            sprite.stamp(jump < 0 ? ".H.\nHHH\n.H." : "H.H\n.H.\nH.H", x: 35, y: 2)
         }
         if status == .approval { sprite.stamp("PP\nPP\nPP\n..\nPP", x: 36, y: 2) }
         return sprite

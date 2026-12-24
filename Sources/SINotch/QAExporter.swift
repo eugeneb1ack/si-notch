@@ -159,8 +159,23 @@ enum QAExporter {
                 let stamp = ISO8601DateFormatter().string(from: Date())
                 let records: [[String: Any]] = provider == "codex" ? [
                     ["type": "session_meta", "timestamp": stamp, "payload": ["id": sid, "cwd": "/work/si-notch"]],
+                    ["type": "turn_context", "timestamp": stamp, "payload": ["turn_id": "qa-turn", "model": "gpt-6.3-astra"]],
                     ["type": "event_msg", "timestamp": stamp, "payload": ["type": "task_started", "turn_id": "qa-turn"]],
-                    ["type": "token_usage_record", "timestamp": stamp, "payload": ["thread_id": sid, "session_id": sid, "turn_id": "qa-turn", "root_turn_id": "qa-turn", "response_id": "qa-response", "usage": ["input_tokens": input, "output_tokens": output, "cached_input_tokens": 140000, "reasoning_output_tokens": 3124]]]
+                    ["type": "event_msg", "payload": ["type": "token_count", "rate_limits": ["limit_id": "codex",
+                        "primary": ["window_minutes": 300, "used_percent": 34, "resets_at": 1800000000],
+                        "secondary": ["window_minutes": 10080, "used_percent": 12, "resets_at": 1800400000]]]],
+                    ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
+                        "item": ["id": "read", "type": "CommandExecution", "command": ["cat", "/skills/layout/SKILL.md"], "status": "completed"]]],
+                    ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
+                        "item": ["id": "tests", "type": "CommandExecution", "command": ["swift", "test"]]]],
+                    ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
+                        "item": ["id": "mcp", "type": "McpToolCall", "server": "docs", "tool": "lookup"]]],
+                    ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
+                        "item": ["id": "message", "type": "AgentMessage"]]],
+                    ["type": "token_usage_record", "timestamp": stamp, "payload": ["thread_id": sid, "session_id": sid, "turn_id": "qa-turn", "root_turn_id": "qa-turn", "response_id": "qa-response", "usage": ["input_tokens": input, "output_tokens": output, "cached_input_tokens": 140000, "reasoning_output_tokens": 3124]]],
+                    ["type": "event_msg", "payload": ["type": "token_count", "rate_limits": ["limit_id": "codex",
+                        "primary": ["window_minutes": 300, "used_percent": 39, "resets_at": 1800000000],
+                        "secondary": ["window_minutes": 10080, "used_percent": 13, "resets_at": 1800400000]]]]
                 ] : [
                     ["type": "session", "id": sid, "timestamp": stamp, "cwd": "/work/si-notch"],
                     ["type": "message", "id": "qa-user", "timestamp": stamp, "message": ["role": "user"]],
@@ -186,11 +201,29 @@ enum QAExporter {
             model.usage.refresh()
             try await pause(0.3)
             check("usage-fixture-recorded", model.usage.sessions.count == 4, "Three providers and one identified child are available in the private fixture.")
+            let localKey = UsageSession.key(provider: "codex", session: "qa-codex")
+            let amount = model.usage.costs.sessions[localKey]
+            check("usage-api-price", amount?.pricedTokens == 195949 && abs((amount?.total ?? 0) - 0.903368) < 1e-8,
+                  "The session price separates cached input and includes reasoning once.")
+            let activity = await model.usage.activity(ActivityScope(session: localKey))
+            check("usage-activity", activity.calls == 3 && activity.tests["swift test"] == 1 &&
+                  activity.mcp.count == 1 && activity.skills == ["layout"] && activity.replies == 1,
+                  "Local actions are counted once, including MCP calls.")
+            if let task = model.usage.tasks.first(where: { $0.sessionKey == localKey }) {
+                let readings = await model.usage.activity(ActivityScope(task: task)).limits
+                check("usage-quota-change", readings.windows[300]?.change == 5 && readings.windows[10080]?.change == 1,
+                      "Task details distinguish five-hour and weekly account usage changes.")
+            }
             for language in ["en", "ru", "zh-Hans"] {
                 overrides["appLanguage"] = language; applyOverrides(); model.usage.selectedID = nil
                 try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-usage-\(language)", language: language, size: NSSize(width: 820, height: 660))
-                model.usage.selectedID = UsageTask.key(session: UsageSession.key(provider: "hermes", connection: "qa-host", session: "qa-hermes"), turn: "qa-parent-turn")
+                let sessionKey = UsageSession.key(provider: "hermes", connection: "qa-host", session: "qa-hermes")
+                model.usage.selectedID = sessionKey
+                try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-session-detail-\(language)", language: language, size: NSSize(width: 820, height: 660))
+                model.usage.selectedID = UsageTask.key(session: sessionKey, turn: "qa-parent-turn")
                 try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-usage-detail-\(language)", language: language, size: NSSize(width: 820, height: 660))
+                model.usage.selectedID = UsageTask.key(session: localKey, turn: "qa-turn")
+                try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-usage-activity-\(language)", language: language, size: NSSize(width: 820, height: 760))
                 if let task = model.usage.tasks.first(where: { $0.id == model.usage.selectedID }) {
                     try await captureHosted(TaskUsageDetail(task: task, usage: model.usage, history: model.history).padding(24)
                         .preferredColorScheme(.dark).background(.black), name: "task-detail-full-\(language)", language: language, size: NSSize(width: 560, height: 1180))
@@ -238,6 +271,8 @@ enum QAExporter {
                 }
                 if CommandLine.arguments.contains("--qa-showcase-only") {
                     try await exportShowcase()
+                } else if CommandLine.arguments.contains("--qa-settings-only") {
+                    try await exportSettings()
                 } else if CommandLine.arguments.contains("--qa-plugin-updates-only") {
                     let plugins = PluginUpdateCatalog.bundled()
                     check("bundled-plugin-announcements", PluginUpdate.validList(plugins), "Bundled plugin metadata is valid; releases without plugin changes may have no announcements.")
@@ -541,6 +576,20 @@ enum QAExporter {
                     "await_response": true, "request_id": "qa-reply-\(i)", "response_timeout": 75 + i])
             }
             model.activeFilter = "Внимание"
+            try await settle(expanded: false)
+            try capturePanel(name: "compact-pair", language: "ru")
+            model.inject(["event": "agent.working", "session_id": "qa-failure", "provider": "custom"])
+            model.inject(["event": "agent.failed", "session_id": "qa-failure", "provider": "custom"])
+            try await settle(expanded: false)
+            try capturePanel(name: "compact-triple", language: "ru")
+            model.inject(["event": "agent.working", "session_id": "qa-finished", "provider": "custom"])
+            model.inject(["event": "agent.completed", "session_id": "qa-finished", "provider": "custom"])
+            try await settle(expanded: false)
+            check("mixed-counters", model.compactSummary.indicators.map(\.count) == [4, 10, 1, 1],
+                  "Running, pending, failed and finished counts are independent.")
+            try capturePanel(name: "compact-four", language: "ru")
+            model.dismiss("qa-failure")
+            model.dismiss("qa-finished")
             check("queue-ten", model.attentionCount == 10 && model.workingCount == 4, "Ten requests alongside four running sessions.")
             try await settle(expanded: true)
             try await captureControlPanel(name: "attention-question")
@@ -936,7 +985,7 @@ enum QAExporter {
             }
             let width = Double(delegate.model.cameraWidth + delegate.model.compactWingWidth + delegate.model.compactStatusWidth + 2 * delegate.model.compactShoulderWidth)
             check("compact-menu-clearance", abs(compact.width - width) <= 1,
-                  "The title and 18 pt status counter have separate wings; the status wing no longer grows with the title.")
+                  "The compact counters fit beside the cutout independently of title length.")
 
             let open = try await trace(name: "open", duration: 0.70, expected: expanded, actions: [
                 ScheduledAction(time: 0, name: "open", apply: { self.delegate.model.setExpanded(true) })
@@ -1246,7 +1295,7 @@ enum QAExporter {
             }
             for screen in NSScreen.screens {
                 try await captureHosted(iconGallery, name: "menu-companions-\(delegate.screenID(screen))-light-dark",
-                                        language: "en", size: NSSize(width: 320, height: 400), screen: screen)
+                                        language: "en", size: NSSize(width: 320, height: 1000), screen: screen)
             }
             overrides["screenID"] = "auto"
             applyOverrides()
@@ -1344,6 +1393,22 @@ enum QAExporter {
 
         /// Real application views with explicitly synthetic, non-private content.
         /// Used by the product site; never captures the user's sessions or desktop.
+        func exportSettings() async throws {
+            for (language, width, height, style) in [("ru", 820, 660, "cat"), ("en", 900, 720, "robot"), ("zh-Hans", 1060, 760, "dragon")] {
+                overrides["appLanguage"] = language
+                overrides["companionStyle"] = style
+                applyOverrides()
+                for dark in [true, false] {
+                    let mode = dark ? "dark" : "light"
+                    for tab in language == "ru" ? SettingsDestination.all.map(\.id) : [4] {
+                        let root = SettingsView(model: delegate.model, tab: tab).defaultAppStorage(delegate.model.defaults)
+                        try await captureShowcaseWindow(root, name: "settings-\(tab)-\(mode)-\(language)",
+                            language: language, size: NSSize(width: width, height: height), dark: dark)
+                    }
+                }
+            }
+        }
+
         func exportShowcase() async throws {
             let model = delegate.model
             overrides["panelWidth"] = 680.0
@@ -1411,10 +1476,10 @@ enum QAExporter {
                                             size: NSSize(width: 820, height: 660))
                 }
                 try await captureHosted(CompanionGallery(), name: "companion-states-\(language)", language: language,
-                                        size: NSSize(width: 660, height: 440))
+                                        size: NSSize(width: 660, height: 950))
                 if language == "en" {
                     try await captureHosted(PixelCompanionFrames(), name: "companion-pixel-frames", language: language,
-                                            size: NSSize(width: 760, height: 530))
+                                            size: NSSize(width: 760, height: 1330))
                     for provider in ["claude", "opencode", "hermes", "gemini", "copilot", "cursor", "custom"] {
                         try await captureHosted(SettingsView(model: delegate.model, tab: 1, selectedProvider: provider, showAgentDiscovery: false),
                             name: "settings-connect-\(provider)", language: language, size: NSSize(width: 820, height: 660))
@@ -1568,7 +1633,7 @@ enum QAExporter {
         /// API does not request broad Screen Recording access or enumerate other
         /// apps' unredacted windows. Fail instead of substituting a bitmap capture.
         func captureShowcaseWindow<Content: View>(_ content: Content, name: String, language: String,
-                                                  size: NSSize) async throws {
+                                                  size: NSSize, dark: Bool = true) async throws {
             guard #available(macOS 14.4, *) else { throw ExportError.unavailableView }
             let host = NSHostingView(rootView: content.environment(\.locale, Locale(identifier: language)))
             host.sizingOptions = []
@@ -1578,8 +1643,8 @@ enum QAExporter {
             window.isReleasedWhenClosed = false
             window.title = L10n.tr("si-notch · Настройки")
             window.titlebarAppearsTransparent = true
-            window.backgroundColor = NSColor(white: 0.12, alpha: 1)
-            window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = .windowBackgroundColor
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             window.setContentSize(size)
             host.frame = NSRect(origin: .zero, size: size)
@@ -1624,6 +1689,11 @@ enum QAExporter {
 
         func captureHosted<Content: View>(_ content: Content, name: String, language: String, size: NSSize,
                                         screen: NSScreen? = nil) async throws {
+            if #available(macOS 14.4, *), CommandLine.arguments.contains("--qa-native-controls"),
+               name.hasPrefix("settings-usage-") || name.hasPrefix("settings-session-detail-") {
+                try await captureShowcaseWindow(content, name: name, language: language, size: size)
+                return
+            }
             let host = NSHostingView(rootView: content.environment(\.locale, Locale(identifier: language)))
             host.sizingOptions = []
             let window = NSWindow(contentRect: NSRect(origin: screen?.visibleFrame.origin ?? .zero, size: size), styleMask: [.borderless],
@@ -1740,7 +1810,7 @@ enum QAExporter {
                         }
                     }
                 }
-            }.padding(20).frame(width: 660, height: 440, alignment: .topLeading)
+            }.padding(20).frame(width: 660, height: 950, alignment: .topLeading)
                 .background(Color(white: 0.08)).foregroundStyle(.white).preferredColorScheme(.dark)
         }
     }
@@ -1769,7 +1839,7 @@ enum QAExporter {
                         }.frame(width: 130)
                     }
                 }
-            }.padding(24).frame(width: 760, height: 530, alignment: .topLeading)
+            }.padding(24).frame(width: 760, height: 1330, alignment: .topLeading)
                 .background(Color.black).foregroundStyle(.white).preferredColorScheme(.dark)
         }
     }

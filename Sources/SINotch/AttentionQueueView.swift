@@ -34,25 +34,6 @@ struct AttentionQueueView: View {
                         AgentInteractionView(model: model, request: request, providerName: content(item).providerName,
                             canOpenAgent: canJump(item), openAgent: { model.jump(item.session) })
                             .id(item.id)
-                    } else if let expired = item.expired {
-                        VStack(alignment: .leading, spacing: 12) {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    ForEach(expired.questions) { question in
-                                        Text(question.title).font(.system(size: 13, weight: .semibold))
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    Text(L10n.tr("attention.expired", content(item).providerName))
-                                        .font(.system(size: 11)).foregroundStyle(NotchDesign.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            if canJump(item) {
-                                Button(L10n.tr("interaction.openAgent", content(item).providerName)) { model.jump(item.session) }
-                                    .buttonStyle(NotchActionButtonStyle(prominent: true, size: .large))
-                            }
-                        }.padding(12).background(NotchDesign.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .id(item.id)
                     } else {
                         ScrollView {
                             SessionCard(session: item.session, model: model)
@@ -88,7 +69,7 @@ struct AttentionQueueView: View {
                     Text(info.primaryTitle).font(.system(size: 11, weight: .medium)).lineLimit(1)
                     HStack(spacing: 4) {
                         Image(systemName: item.status.symbol).foregroundStyle(selected ? tint : NotchDesign.muted)
-                        Text(item.request?.questions.first?.title ?? item.expired?.questions.first?.title ??
+                        Text(item.request?.questions.first?.title ??
                              info.toolActivity?.detail ?? item.status.label)
                             .foregroundStyle(selected ? NotchDesign.secondary : NotchDesign.muted).lineLimit(1)
                     }.font(.system(size: 10))

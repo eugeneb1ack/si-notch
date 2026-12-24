@@ -4,6 +4,15 @@ import SINotchCore
 @testable import SINotch
 
 final class TaskUsageTests: XCTestCase {
+    func testCompositionDoesNotCountCacheOrReasoningTwice() {
+        let first = TokenCounts(input: 80, output: 20, cached: 60, cacheWrite: 10, reasoning: 11)
+        XCTAssertEqual(TokenComposition(first).parts.map(\.value), [20, 60, 20])
+        let mixed = first.adding(TokenCounts(input: 10, output: 2))
+        XCTAssertEqual(TokenComposition(mixed).parts.map(\.value), [90, 22])
+        XCTAssertEqual(TokenComposition(.zero).parts.map(\.value), [0, 0, 0])
+        XCTAssertEqual(TokenComposition(TokenCounts(input: 1, output: 7, cached: 3)).parts.map(\.value), [1, 7])
+    }
+
     private let date = Date(timeIntervalSince1970: 1_792_641_600)
     private func temporary() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("task-usage-" + UUID().uuidString)
@@ -19,6 +28,49 @@ final class TaskUsageTests: XCTestCase {
                    parentSessionID: parent, parentTurnID: parentTurn), modelName: model, turnID: turn, connectionID: "host")
     }
     private func key(_ session: String) -> String { UsageSession.key(provider: "hermes", connection: "host", session: session) }
+    func testTaskNamesSeparateSessionFromFollowUpsAndSearchBoth() throws {
+        let store = try UsageStore(directory: temporary(), roots: [])
+        var initial = event("game", "first", "a", 12, 3)
+        initial.title = "Design a 16-bit game"
+        initial.projectPath = "/Projects/Arcade"
+        store.accept(initial)
+        var followUp = event("game", "next", "b", 7, 1)
+        followUp.title = "Continue"
+        store.accept(followUp)
+        let session = try XCTUnwrap(store.sessions.first)
+        let task = try XCTUnwrap(TaskUsageIndex(sessions: [session]).task(session: session.id, turn: "next"))
+        let next = HistorySummary(id: UUID(), sessionKey: session.id, turnID: "next", title: "Continue",
+            provider: "hermes", startedAt: date, updatedAt: date, status: .completed, memoryService: false, bytes: 0)
+        let label = TaskUsageNames(sessions: [session], history: [next]).label(for: task)
+        XCTAssertEqual(label.title, "Design a 16-bit game")
+        XCTAssertEqual(label.step, "Continue")
+        XCTAssertEqual(label.project, "Arcade")
+        for query in ["16-bit", "continue", "arcade"] { XCTAssertTrue(label.matches(query)) }
+    }
+
+    func testTaskNamesUseEarliestMatchingHistoryWhenSessionHasOnlyAnID() throws {
+        let store = try UsageStore(directory: temporary(), roots: [])
+        store.accept(event("same", "first", "a", 12, 3))
+        store.accept(event("same", "next", "b", 7, 1))
+        let index = TaskUsageIndex(sessions: store.sessions)
+        let first = try XCTUnwrap(index.task(session: key("same"), turn: "first"))
+        let next = try XCTUnwrap(index.task(session: key("same"), turn: "next"))
+        var record = HistorySummary(id: UUID(), sessionKey: key("same"), turnID: "next", title: "Continue",
+            provider: "hermes", startedAt: date, updatedAt: date, status: .completed, memoryService: false, bytes: 0)
+        var earlier = record
+        earlier.turnID = "first"; earlier.title = "Initial task"; earlier.startedAt = date.addingTimeInterval(-1)
+        var unrelated = earlier
+        unrelated.sessionKey = UsageSession.key(provider: "hermes", connection: "other", session: "same")
+        unrelated.title = "Unrelated"; unrelated.startedAt = date.addingTimeInterval(-2)
+        let names = TaskUsageNames(sessions: store.sessions, history: [record, unrelated, earlier])
+        XCTAssertEqual(names.label(for: next).title, "Initial task")
+        XCTAssertEqual(names.label(for: next).step, "Continue")
+        XCTAssertNil(names.label(for: first).step)
+        record.memoryService = true
+        let hidden = TaskUsageNames(sessions: store.sessions, history: [earlier, record]).label(for: next)
+        XCTAssertEqual(hidden.title, record.historyTitle)
+        XCTAssertNil(hidden.step)
+    }
     private func assertConservation(_ store: UsageStore, file: StaticString = #filePath, line: UInt = #line) {
         let sessions = store.sessions.compactMap(\.counts).reduce(TokenCounts.zero) { $0.adding($1) }
         let tasks = TaskUsageIndex(sessions: store.sessions, groups: store.state.groups ?? [:]).tasks
@@ -247,6 +299,8 @@ final class TaskUsageTests: XCTestCase {
         controller.setPresentationVisible(false, client: settings)
         XCTAssertFalse(controller.projectionReady)
         XCTAssertTrue(controller.tasks.isEmpty)
+        XCTAssertTrue(controller.sessionTotals.isEmpty)
+        XCTAssertTrue(controller.taskTotals.isEmpty)
         let backgroundCommit = await commit(event("root", "t", "during", 50, 5))
         XCTAssertTrue(backgroundCommit)
         XCTAssertTrue(controller.sessions.isEmpty)
@@ -259,6 +313,9 @@ final class TaskUsageTests: XCTestCase {
         controller.setPresentationVisible(true, client: settings)
         try await waitUntil { controller.projectionReady }
         XCTAssertEqual(controller.task(session: key("root"), turn: "t")?.counts?.total, 165)
+        XCTAssertEqual(controller.taskTotals[UsageTask.key(session: key("root"), turn: "t")]?.total, 165)
+        XCTAssertEqual(controller.sessionTotals[key("root")]?.total, 165)
+        XCTAssertEqual(controller.total(controller.sessions)?.total, 165)
         controller.setPresentationVisible(false, client: settings)
         XCTAssertTrue(controller.tasks.isEmpty)
     }
@@ -398,6 +455,22 @@ final class TaskUsageTests: XCTestCase {
         let started = Date()
         repeat { store.scan(timeBudget: 0.4); passes += 1 } while store.incomplete && passes < 3000
         try store.flush(); XCTAssertFalse(store.incomplete); assertConservation(store)
+        // Exercise the same durable writes on the disposable copy only.
+        let fullStart = Date()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let bytes = try encoder.encode(store.state).count
+        let full = Date().timeIntervalSince(fullStart)
+        try store.ungroup("qa-unused-checkpoint")
+        let incrementalStart = Date()
+        try store.ungroup("qa-unused-checkpoint")
+        let incremental = Date().timeIntervalSince(incrementalStart)
+        let reopened = try UsageStore(directory: directory, roots: [])
+        XCTAssertEqual(reopened.state.files, store.state.files)
+        XCTAssertEqual(reopened.state.events, store.state.events)
+        XCTAssertEqual(reopened.state.requestIDs, store.state.requestIDs)
+        XCTAssertEqual(reopened.state.groups, store.state.groups)
+        print("CHECKPOINT bytes=\(bytes) encode=\(full) incremental=\(incremental)")
         let tasks = TaskUsageIndex(sessions: store.sessions).tasks
         print("TASK_AUDIT sessions=\(store.sessions.count) tasks=\(tasks.count) requests=\(tasks.reduce(0) { $0 + $1.requestCount }) unassigned=\(tasks.filter(\.unassigned).count) seconds=\(Date().timeIntervalSince(started))")
     }

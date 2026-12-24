@@ -273,16 +273,27 @@ final class AppModel: ObservableObject {
             return matchesFilter && matchesSearch
         }
     }
-    var dominantStatus: AgentStatus { dominantStatus(in: sessions) }
-    func dominantStatus(in visible: [AgentSession]) -> AgentStatus {
-        if serverError != nil { return .failed }
-        for status: AgentStatus in [.approval, .waiting, .failed, .working, .completed] {
-            if visible.contains(where: { $0.status == status }) { return status }
-        }
-        return .idle
-    }
+    var dominantStatus: AgentStatus { compactSummary.companion }
     let compactWingWidth: CGFloat = 26
-    let compactStatusWidth: CGFloat = 18
+    var compactStatusWidth: CGFloat { compactSummary.width }
+
+    var compactSummary: CompactSummary {
+        var summary = CompactSummary(channelError: serverError != nil)
+        let filter = sessionFilter
+        for session in store.sessions.values where Self.isVisibleTask(session, filter: filter) {
+            switch session.status {
+            case .working: summary.working += 1
+            case .approval, .waiting:
+                guard session.needsAttention else { continue }
+                summary.hasApproval = summary.hasApproval || session.status == .approval
+                summary.waiting += max(1, interactions(for: session.id).count)
+            case .failed: summary.failed += 1
+            case .completed: summary.completed += 1
+            case .idle, .ended: summary.idle += 1
+            }
+        }
+        return summary
+    }
     var compactShoulderWidth: CGFloat { floatingSurface ? 10 : 3 }
     var compactHeight: CGFloat { floatingSurface ? 30 : max(33, headerHeight) }
     var desiredPanelHeight: CGFloat {
@@ -305,9 +316,8 @@ final class AppModel: ObservableObject {
             let content: CGFloat
             if items.isEmpty { content = 150 }
             else if long || request == nil { content = 450 }
-            else if items.count > 1 { content = 302 }
-            else if request?.isApproval == true { content = 235 }
-            else { content = 302 }
+            else if request?.isApproval == true { content = items.count > 1 ? 302 : 235 }
+            else { content = 386 }
             return headerHeight + agentsSectionHeight + content
         }
         let sessions = self.sessions
@@ -403,7 +413,7 @@ final class AppModel: ObservableObject {
     func attentionCount(in visible: [AgentSession]) -> Int {
         visible.reduce(0) { total, session in
             guard session.needsAttention else { return total }
-            return total + max(1, interactions(for: session.id).count + expiredQuestions(for: session).count)
+            return total + max(1, interactions(for: session.id).count)
         }
     }
     var workingCount: Int { sessions.filter { $0.status == .working }.count }
@@ -449,6 +459,11 @@ final class AppModel: ObservableObject {
         history.start(codexSessionsRoot: defaults.bool(forKey: "codexAutoDetect") ?
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions", isDirectory: true) : nil)
         detectedHarnesses = HarnessDiscoveryService().scan().detected
+        presenceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.remoteConnections.resumePendingRetries() }
+        })
         refreshAgentPresence()
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             presenceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -876,14 +891,49 @@ final class AppModel: ObservableObject {
             changed = true
         }
         for (id, requests) in codexInteractions where requests.contains(where: { $0.expiresAt <= monotonicNow }) {
-            receiveCodexInteractions(id, requests: requests.filter { $0.expiresAt > monotonicNow })
+            let remaining = requests.filter { $0.expiresAt > monotonicNow }
+            if requests.contains(where: \.local), let snapshot = localCodex[id] {
+                localCodex[id] = snapshot.excludingAnswered(answeredLocalRequests, at: monotonicNow)
+            }
+            receiveCodexInteractions(id, requests: remaining)
+            // Only retire the wait owned by this request and turn. A newer
+            // question, a separate permission hook or a failure must survive.
+            if remaining.isEmpty, pending[id] == nil, let session = store.sessions[id],
+               let owner = observedAttention[id]?.id,
+               requests.contains(where: { $0.id == owner && $0.turnID == session.turnID }),
+               session.status == .waiting || session.status == .approval {
+                if let thread = configuredThread(session) {
+                    let event = AgentEvent(sessionID: id, provider: "codex", kind: thread.attention ?? .working,
+                        id: "local-state:" + UUID().uuidString, turnID: thread.turn, attentionRequestID: thread.attentionID)
+                    if let data = try? JSONEncoder().encode(event) {
+                        receive(data, suppressPresentation: true, reply: { _ in })
+                    }
+                } else {
+                    observedAttention[id] = nil
+                    store.expireInteraction(sessionID: id)
+                    reminders.cancel(id)
+                    closeEmptyAttention()
+                }
+            }
             changed = true
         }
-        // Retain identity after its freshness lease so a delayed heartbeat of
-        // the same unresolved question cannot become a new reveal. Eligibility
-        // still expires after 45 s; terminal events and removal clear identity.
+        // Only the local desktop observer refreshes its passive wait. Hook-only
+        // providers send one prompt and a separate resolution, with no heartbeat.
+        for session in ordered where session.status == .waiting && session.needsAttention && usesAttentionLease(session) {
+            let id = session.id
+            guard store.sessions[id]?.status == .waiting, pending[id] == nil, codexInteractions[id] == nil,
+                  configuredThread(session)?.attention == nil else { continue }
+            let stale = observedAttention[id].map { monotonicNow - $0.seenAt >= 45 }
+                ?? (now.timeIntervalSince(session.updatedAt) >= 300)
+            if stale {
+                store.expireInteraction(sessionID: id)
+                reminders.cancel(id)
+                changed = true
+            }
+        }
+        // Retain the observer identity so a delayed heartbeat cannot replay a reveal.
         observedAttention = observedAttention.filter { store.sessions[$0.key] != nil }
-        if changed { resumeAutoDismiss() }
+        if changed { closeEmptyAttention(); resumeAutoDismiss() }
         let timeout = defaults.integer(forKey: "idleMinutes")
         // A mutating call on @Published sends objectWillChange even if the
         // reducer leaves every session untouched. Publish actual changes only.
@@ -897,7 +947,7 @@ final class AppModel: ObservableObject {
             for id in pruned { forgetCard(id) }
             closeEmptyAttention()
         }
-        let after = changedStore ? sessions : before
+        let after = changedStore || changed ? sessions : before
         if let selectedID, !after.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
             requestBrowseSessionID = nil
@@ -920,7 +970,7 @@ final class AppModel: ObservableObject {
         guard [.approval, .waiting].contains(store.sessions[id]?.status ?? .idle) else { cancelRequest(id); return }
         guard decision == "deny" || (decision == "allow" && !request.question) ||
               (decision == "answer" && request.question && answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false &&
-               (answer?.utf8.count ?? 0) <= 12000) else { return }
+               (answer?.utf8.count ?? 0) <= AgentInteraction.maxAnswerBytes) else { return }
         pending.removeValue(forKey: id)
         var response: [String: Any] = ["ok": true, "decision": decision, "request_id": request.requestID]
         if let answer { response["answer"] = answer }
@@ -953,7 +1003,7 @@ final class AppModel: ObservableObject {
               let request = codexInteractions[id]?.first(where: {
                   $0.turnID == session.turnID && $0.method == "thread-follower-steer-turn" &&
                       $0.expiresAt > ProcessInfo.processInfo.systemUptime
-              }) ?? configuredThread(session)?.requests.first else { return false }
+              }) ?? configuredThread(session)?.requests.first(where: { $0.expiresAt > ProcessInfo.processInfo.systemUptime }) else { return false }
         let event = AgentEvent(sessionID: id, provider: "codex", kind: .waiting,
             turnID: request.turnID, attentionRequestID: request.id)
         guard let data = try? JSONEncoder().encode(event) else { return false }
@@ -1051,8 +1101,7 @@ final class AppModel: ObservableObject {
                     projectPath: current.path, targetURL: "codex://threads/\(id)", modelName: current.model,
                     turnID: current.turn, attentionRequestID: current.attentionID)
                 if let data = try? JSONEncoder().encode(event) {
-                    let expired = actionable.isEmpty && !current.requests.isEmpty
-                    receive(data, suppressPresentation: bootstrap || expired || current.attention == nil, reply: { _ in })
+                    receive(data, suppressPresentation: bootstrap || current.attention == nil, reply: { _ in })
                 }
             }
             if !actionable.isEmpty, store.sessions[id]?.status.isActive == true {
@@ -1064,11 +1113,21 @@ final class AppModel: ObservableObject {
 
     func receiveCodexInteractions(_ id: String, requests: [CodexInteraction], restoring: Bool = false) {
         guard defaults.bool(forKey: "codexAutoDetect") else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let requests = requests.filter { $0.expiresAt > now && $0.sessionID == id }
         let previous = codexInteractions[id] ?? []
         guard previous != requests else { return }
         codexInteractions[id] = requests.isEmpty ? nil : requests
         let active = Set(codexInteractions.values.flatMap { $0.map(\.id) })
         interactionErrors.formIntersection(active)
+        if requests.isEmpty, pending[id] == nil, let session = store.sessions[id], session.status == .waiting,
+           configuredThread(session)?.attention == nil, let owner = observedAttention[id]?.id,
+           previous.contains(where: { !$0.local && $0.id == owner && $0.turnID == session.turnID }) {
+            store.expireInteraction(sessionID: id)
+            reminders.cancel(id)
+            observedAttention[id] = nil
+            closeEmptyAttention()
+        }
         if let request = requests.first, pending[id] == nil, let session = store.sessions[id],
            session.provider == "codex", !sessionFilter.hides(path: session.projectPath, firstPrompt: session.firstPrompt) {
             let event = AgentEvent(sessionID: id, provider: "codex",
@@ -1114,13 +1173,21 @@ final class AppModel: ObservableObject {
     func cancelRequest(_ id: String) {
         if let p = pending.removeValue(forKey: id) { p.reply(json(["ok": false, "decision": "cancelled", "request_id": p.requestID])) }
     }
+    private func usesAttentionLease(_ session: AgentSession) -> Bool {
+        session.provider == "codex" && session.connectionID == nil
+    }
+
     func attentionIdentity(_ id: String, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
         if let request = pending[id], now < request.expiresAt { return "reply:\(request.requestID)" }
         if let request = codexInteractions[id]?.first(where: { now < $0.expiresAt }) { return request.id }
         if let session = store.sessions[id], session.status == .waiting || session.status == .approval,
            let current = configuredThread(session), current.attention != nil { return current.attentionID }
-        guard let request = observedAttention[id], (0..<45).contains(now - request.seenAt),
-              let status = store.sessions[id]?.status, [.waiting, .approval].contains(status) else { return nil }
+        guard let request = observedAttention[id], let session = store.sessions[id],
+              [.waiting, .approval].contains(session.status) else { return nil }
+        if session.status == .waiting, !usesAttentionLease(session), pending[id] == nil, codexInteractions[id] == nil {
+            return request.id
+        }
+        guard (0..<45).contains(now - request.seenAt) else { return nil }
         return request.id
     }
     private func resumeAutoDismiss() {
@@ -1430,6 +1497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var utilityStatusItemObservation: AnyCancellable?
     private var reconciliationDemandObservation: AnyCancellable?
     private(set) var statusIconStyle: CompanionStyle?
+    private var statusCustomPet: CustomCompanion?
     var settingsWindow: NSWindow?
     private var allowLegacyOverlay = true
     private var transientCloseWatchdog: Task<Void, Never>?
@@ -1988,7 +2056,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let height = model.expandedPanelHeight
         let menuMode = placement.isFloating
-        let compactFrame = placement.compactFrame(leftWidth: model.compactWingWidth, rightWidth: model.compactStatusWidth)
+        let rightWidth = model.compactStatusWidth
+        let compactFrame = placement.compactFrame(leftWidth: model.compactWingWidth, rightWidth: rightWidth)
         let rect = model.expanded
             ? placement.expandedFrame(width: width, height: height)
             : compactFrame
@@ -1998,12 +2067,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.compactHoverRegion = compactFrame
         if let host = panel.contentView as? TrackingHost<IslandView> {
             host.hiddenInteractionFrame = placement.fullScreenRevealFrame(
-                leftWidth: model.compactWingWidth, rightWidth: model.compactStatusWidth)
+                leftWidth: model.compactWingWidth, rightWidth: rightWidth)
             host.allowsHoverDuringDrag = model.expanded
             host.updateInteraction(frame: rect,
-                shape: IslandSilhouette(shoulder: model.expanded ? 14 : model.compactShoulderWidth,
-                                        bottomRadius: model.expanded ? 24 : (placement.isFloating ? 15 : 13),
-                                        floating: placement.isFloating),
+                shape: .surface(progress: model.expanded ? 1 : 0, shoulder: model.compactShoulderWidth,
+                                floating: placement.isFloating, reduceMotion: true),
                 preservingHover: model.expanded && targetExpanded && targetScreenID == screenID(screen) &&
                     targetBelowMenu == menuMode)
         }
@@ -2087,10 +2155,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func screenID(_ s: NSScreen) -> String { String(describing: s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "main") }
     func refreshStatusIcon() {
         guard let button = statusItem?.button else { return }
-        let style = CompanionStyle(rawValue: model.defaults.string(forKey: "companionStyle") ?? "") ?? .robot
-        guard statusIconStyle != style else { return }
-        button.image = StatusBarIcon.make(style: style)
+        let selection = model.defaults.string(forKey: "companionStyle") ?? ""
+        let style = CompanionStyle(rawValue: selection) ?? .robot
+        let pet = selection.hasPrefix("custom:") ? CustomCompanionLibrary.shared.selected(selection)?.pet : nil
+        guard statusIconStyle != style || pet != statusCustomPet else { return }
+        if let pet, let image = CompanionRaster.image(sprite: pet.sprite(status: .idle, time: 0, greeting: false, reduceMotion: true),
+                                                      pose: .target(.idle), customColors: pet.colors) {
+            button.image = NSImage(cgImage: image, size: NSSize(width: 18, height: 18))
+        } else {
+            button.image = StatusBarIcon.make(style: style)
+        }
         statusIconStyle = style
+        statusCustomPet = pet
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -2101,11 +2177,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func rebuildMenu() {
         let m = NSMenu()
-        m.addItem(withTitle: L10n.tr("Открыть si-notch"), action: #selector(openIslandFromMenu), keyEquivalent: "")
-        m.addItem(withTitle: L10n.tr("Настройки…"), action: #selector(showSettings), keyEquivalent: ",")
-        m.addItem(withTitle: L10n.tr("settings.usage"), action: #selector(showUsage), keyEquivalent: "")
+        @discardableResult
+        func item(_ title: String, _ symbol: String, _ action: Selector, key: String = "") -> NSMenuItem {
+            let entry = m.addItem(withTitle: title, action: action, keyEquivalent: key)
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            return entry
+        }
+        item(L10n.tr("Открыть si-notch"), "macbook", #selector(openIslandFromMenu))
+        item(L10n.tr("companion.title") + "…", "pawprint.fill", #selector(showCompanions))
+        item(L10n.tr("settings.usage"), "chart.bar", #selector(showUsage))
+        m.addItem(.separator())
+        item(L10n.tr("Настройки…"), "gearshape", #selector(showSettings), key: ",")
         let available = model.defaults.string(forKey: "updateAvailableVersion") ?? ""
-        m.addItem(withTitle: available.isEmpty ? L10n.tr("updates.menuCheck") : L10n.tr("updates.menuAvailable", available), action: #selector(showUpdates), keyEquivalent: "")
+        item(available.isEmpty ? L10n.tr("updates.menuCheck") : L10n.tr("updates.menuAvailable", available),
+                 "arrow.triangle.2.circlepath", #selector(showUpdates))
         let plugins = PluginUpdateCatalog.displayed(
             data: model.defaults.data(forKey: "updatePluginCatalog") ?? Data(), availableVersion: available,
             channel: UpdateChannel(rawValue: model.defaults.string(forKey: "updateChannel") ?? "stable") ?? .stable)
@@ -2121,12 +2206,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.submenu = submenu
         }
         m.addItem(.separator())
-        m.addItem(withTitle: model.paused ? L10n.tr("Возобновить события") : L10n.tr("Приостановить события"), action: #selector(togglePause), keyEquivalent: "")
-        let quiet = m.addItem(withTitle: L10n.tr("Тихий режим"), action: #selector(toggleQuiet), keyEquivalent: "")
-        quiet.state = model.quiet ? .on : .off
-        m.addItem(withTitle: L10n.tr("Убрать завершённые"), action: #selector(clearFinished), keyEquivalent: "")
+        item(model.paused ? L10n.tr("Возобновить события") : L10n.tr("Приостановить события"),
+                 model.paused ? "play" : "pause", #selector(togglePause))
+        item(L10n.tr("Тихий режим"), "moon", #selector(toggleQuiet)).state = model.quiet ? .on : .off
+        item(L10n.tr("Убрать завершённые"), "checkmark.circle", #selector(clearFinished))
         m.addItem(.separator())
-        m.addItem(withTitle: L10n.tr("Выйти из si-notch"), action: #selector(quit), keyEquivalent: "q")
+        item(L10n.tr("Выйти из si-notch"), "power", #selector(quit), key: "q")
         for i in m.items { i.target = self }
         statusItem.menu = m
     }
@@ -2135,9 +2220,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSWorkspace.shared.open(plugin.installURL)
     }
     @objc func showUsage() { model.openUsage?(nil) }
-    @objc func showUpdates() {
+    @objc func showCompanions() { openSettingsSection(4) }
+    @objc func showUpdates() { openSettingsSection(9) }
+
+    private func openSettingsSection(_ tab: Int) {
+        guard settingsWindow?.attachedSheet == nil else {
+            settingsWindow?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let needsChange = settingsWindow?.contentView != nil && settingsTab != tab
+        settingsTab = tab
         showSettings()
-        setSettingsContent(tab: 9)
+        if needsChange { setSettingsContent() }
     }
     @objc func openIslandFromMenu() {
         model.presentationPolicy?.refresh()
@@ -2181,8 +2275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.title = L10n.tr("si-notch · Настройки"); w.isReleasedWhenClosed = false
             w.contentMinSize = NSSize(width: 820, height: 660)
             w.titlebarAppearsTransparent = true
-            w.backgroundColor = NSColor(white: 0.12, alpha: 1)
-            w.appearance = NSAppearance(named: .darkAqua)
+            w.backgroundColor = .windowBackgroundColor
             w.delegate = self
             w.center(); settingsWindow = w
             setSettingsContent()
@@ -2242,6 +2335,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         exit.target = self
         appMenuItem.submenu = appMenu
         root.addItem(appMenuItem)
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: L10n.tr("edit.title"))
+        edit.addItem(withTitle: L10n.tr("edit.undo"), action: #selector(AnswerEditor.Input.undo(_:)), keyEquivalent: "z")
+        edit.addItem(withTitle: L10n.tr("edit.redo"), action: #selector(AnswerEditor.Input.redo(_:)), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: L10n.tr("edit.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: L10n.tr("edit.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: L10n.tr("edit.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: L10n.tr("edit.all"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        root.addItem(editItem)
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: L10n.tr("Окно"))
         windowMenu.addItem(withTitle: L10n.tr("Закрыть окно"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -2278,6 +2382,18 @@ private protocol MotionTrackingSurface: AnyObject {
 final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let editor = firstResponder as? NSTextView {
+            if let action = Self.editAction(for: event) {
+                if action == #selector(AnswerEditor.Input.undo(_:)) { editor.undoManager?.undo(); return true }
+                if action == #selector(AnswerEditor.Input.redo(_:)) { editor.undoManager?.redo(); return true }
+                return editor.tryToPerform(action, with: self)
+            }
+            if let input = editor as? AnswerEditor.Input, input.performKeyEquivalent(with: event) { return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
     // AppKit can leave the hosting view attached when its panel is ordered
     // out. Notify it at our ordering boundary rather than waiting for detach.
     private func refreshMotionMonitorDemand() {
