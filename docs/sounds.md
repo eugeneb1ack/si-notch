@@ -2,7 +2,7 @@
 
 # Sounds
 
-Seven original 8-bit effects created with OpenAI Sound mark opening, closing, session start, working, completion, attention and failure.
+Seven original 8-bit and 16-bit retro effects created with OpenAI Sound mark opening, closing, session start, working, completion, attention and failure.
 
 **Settings → Sound** controls the master switch, volume, per-event switches and preview.
 

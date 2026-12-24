@@ -82,10 +82,10 @@ final class EventSoundTests: XCTestCase {
     func testBuiltInCuesMatchApprovedRecordings() throws {
         let approved: [EventSoundPlayer.Cue: String] = [
             .expand: "ce462eeefe653218b3176ec37bdf23ad51fe2201dc680b663c391aaa32eac076",
-            .collapse: "d6d77a8256d6fe1ffa93692c936ea4838124968768884e502762f4c8bb73fb97",
+            .collapse: "4556a7789bb1eac3434ccf903922c86d355a2e9027d3afd99b54226b7d51dcdd",
             .sessionStart: "ae998adfadb729ba158eb19f264b1efde9928210368e3e3cbf5d6a54c81a7699",
             .working: "5393291af084c4bcb74bffa882df575f7de148e56c21f78f872c86dce6ea730d",
-            .completion: "37e77001a087e465f661d70ea38aeab89155d41e4d2cc39c8bab0feb2eaf5df1",
+            .completion: "7f982b07bdd05c3cc4bf2f76dea1d268719543084bc03f3b2e840c978eb8caf7",
             .attention: "ee760ddca6d3bbd841154cd9e1a35e5bc44ede88b39e7390263a2bfec1cffae5",
             .failure: "5e9165464b4acd11d652c9e195fd5c6c6f465489deb064d6303d15b51024adc8"
         ]

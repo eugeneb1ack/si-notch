@@ -1,4 +1,5 @@
-- Paste and edit multiline replies, customize suggested answers, and send with Command-Return.
-- See running tasks, pending questions, errors, and completions together.
-- Meet six new pixel companions and enjoy refreshed animations and retro sounds.
-- Reduced CPU use when saving large usage histories.
+- Paste and edit multiline replies, customize suggestions, and send with Command-Return.
+- See simultaneous session states at a glance. Expired questions leave the queue automatically.
+- Compare token use by task, session, agent, and request.
+- Meet six new pixel companions, import your own characters, and enjoy new retro sounds.
+- Improved SSH recovery after sleep and reduced CPU use when saving large histories.
