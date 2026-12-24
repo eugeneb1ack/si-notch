@@ -159,6 +159,7 @@ enum QAExporter {
                 let stamp = ISO8601DateFormatter().string(from: Date())
                 let records: [[String: Any]] = provider == "codex" ? [
                     ["type": "session_meta", "timestamp": stamp, "payload": ["id": sid, "cwd": "/work/si-notch"]],
+                    ["type": "turn_context", "timestamp": stamp, "payload": ["turn_id": "qa-turn", "model": "gpt-6.3-astra"]],
                     ["type": "event_msg", "timestamp": stamp, "payload": ["type": "task_started", "turn_id": "qa-turn"]],
                     ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
                         "item": ["id": "read", "type": "CommandExecution", "command": ["cat", "/skills/layout/SKILL.md"], "status": "completed"]]],
@@ -195,6 +196,9 @@ enum QAExporter {
             try await pause(0.3)
             check("usage-fixture-recorded", model.usage.sessions.count == 4, "Three providers and one identified child are available in the private fixture.")
             let localKey = UsageSession.key(provider: "codex", session: "qa-codex")
+            let amount = model.usage.costs.sessions[localKey]
+            check("usage-api-price", amount?.pricedTokens == 195949 && abs((amount?.total ?? 0) - 0.903368) < 1e-8,
+                  "The session price separates cached input and includes reasoning once.")
             let activity = await model.usage.activity(ActivityScope(session: localKey))
             check("usage-activity", activity.calls == 3 && activity.tests["swift test"] == 1 &&
                   activity.mcp.count == 1 && activity.skills == ["layout"] && activity.replies == 1,
@@ -256,6 +260,8 @@ enum QAExporter {
                 }
                 if CommandLine.arguments.contains("--qa-showcase-only") {
                     try await exportShowcase()
+                } else if CommandLine.arguments.contains("--qa-settings-only") {
+                    try await exportSettings()
                 } else if CommandLine.arguments.contains("--qa-plugin-updates-only") {
                     let plugins = PluginUpdateCatalog.bundled()
                     check("bundled-plugin-announcements", PluginUpdate.validList(plugins), "Bundled plugin metadata is valid; releases without plugin changes may have no announcements.")
@@ -1376,6 +1382,22 @@ enum QAExporter {
 
         /// Real application views with explicitly synthetic, non-private content.
         /// Used by the product site; never captures the user's sessions or desktop.
+        func exportSettings() async throws {
+            for (language, width, height, style) in [("ru", 820, 660, "cat"), ("en", 900, 720, "robot"), ("zh-Hans", 1060, 760, "dragon")] {
+                overrides["appLanguage"] = language
+                overrides["companionStyle"] = style
+                applyOverrides()
+                for dark in [true, false] {
+                    let mode = dark ? "dark" : "light"
+                    for tab in language == "ru" ? SettingsDestination.all.map(\.id) : [4] {
+                        let root = SettingsView(model: delegate.model, tab: tab).defaultAppStorage(delegate.model.defaults)
+                        try await captureShowcaseWindow(root, name: "settings-\(tab)-\(mode)-\(language)",
+                            language: language, size: NSSize(width: width, height: height), dark: dark)
+                    }
+                }
+            }
+        }
+
         func exportShowcase() async throws {
             let model = delegate.model
             overrides["panelWidth"] = 680.0
@@ -1600,7 +1622,7 @@ enum QAExporter {
         /// API does not request broad Screen Recording access or enumerate other
         /// apps' unredacted windows. Fail instead of substituting a bitmap capture.
         func captureShowcaseWindow<Content: View>(_ content: Content, name: String, language: String,
-                                                  size: NSSize) async throws {
+                                                  size: NSSize, dark: Bool = true) async throws {
             guard #available(macOS 14.4, *) else { throw ExportError.unavailableView }
             let host = NSHostingView(rootView: content.environment(\.locale, Locale(identifier: language)))
             host.sizingOptions = []
@@ -1610,8 +1632,8 @@ enum QAExporter {
             window.isReleasedWhenClosed = false
             window.title = L10n.tr("si-notch · Настройки")
             window.titlebarAppearsTransparent = true
-            window.backgroundColor = NSColor(white: 0.12, alpha: 1)
-            window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = .windowBackgroundColor
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             window.setContentSize(size)
             host.frame = NSRect(origin: .zero, size: size)

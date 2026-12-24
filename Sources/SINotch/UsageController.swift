@@ -14,6 +14,7 @@ final class UsageController: ObservableObject {
     // Persistent data stays with the worker. These summaries have the same lifetime as the visible rows.
     private(set) var taskTotals: [String: TokenCounts] = [:]
     private(set) var sessionTotals: [String: TokenCounts] = [:]
+    @Published private(set) var costs = APICostIndex()
     private let worker = UsageWorker()
     private var started = false
     private var presentationClients: Set<UUID> = []
@@ -24,6 +25,7 @@ final class UsageController: ObservableObject {
                 guard let self else { return }
                 if let projection, projection.generation == self.presentationGeneration,
                    !self.presentationClients.isEmpty {
+                    self.costs = projection.costs
                     self.taskTotals = projection.taskTotals
                     self.sessionTotals = projection.sessionTotals
                     if self.sessions != projection.sessions { self.sessions = projection.sessions }
@@ -57,6 +59,7 @@ final class UsageController: ObservableObject {
         if !isVisible {
             taskTotals = [:]
             sessionTotals = [:]
+            costs = APICostIndex()
             if !sessions.isEmpty { sessions = [] }
             if !tasks.isEmpty { tasks = [] }
             if projectionReady { projectionReady = false }
@@ -80,9 +83,11 @@ final class UsageController: ObservableObject {
         guard !Task.isCancelled else { return live }
         let scan = Task.detached(priority: .utility) {
             var reader = ActivityReader(scope: scope, live: live)
-            return reader.read(sources)
+            return (reader.read(sources), reader.replays)
         }
-        return await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+        let (activity, replays) = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+        if !replays.isEmpty, !Task.isCancelled { worker.acceptReplays(replays) }
+        return activity
     }
     func mergeTasks(_ ids: [String]) { worker.changeGroups(ids: ids) }
     func ungroup(_ id: String) { worker.changeGroups(remove: id) }
@@ -112,6 +117,7 @@ private final class UsageWorker {
         let generation: UInt64
         let sessions: [UsageSession]
         let tasks: [UsageTask]
+        let costs: APICostIndex
         let taskTotals: [String: TokenCounts]
         let sessionTotals: [String: TokenCounts]
     }
@@ -126,10 +132,19 @@ private final class UsageWorker {
         }
     }
 
+    func acceptReplays(_ replays: [String: UsageStore.Cursor]) {
+        queue.async { [self] in
+            guard !stopped, let store else { return }
+            store.acceptReplays(replays)
+            publish()
+        }
+    }
+
     private var scheduled: DispatchWorkItem?
     private var stopped = false
     private var presentGeneration: UInt64?
     private var projectedRevision: UInt64?
+    private var projectedDay: Date?
     private var initialized = false
     private var failed = false
     private var writeError = false
@@ -204,14 +219,17 @@ private final class UsageWorker {
         let revision = store?.presentationRevision ?? 0
         let incomplete = store?.incomplete ?? false
         let reportedError = failed || writeError || (store?.sourceUnavailable ?? false)
-        let dataChanged = presentGeneration != nil && projectedRevision != revision
+        let today = presentGeneration == nil ? nil : Calendar.current.startOfDay(for: Date())
+        let dataChanged = presentGeneration != nil && (projectedRevision != revision || today != projectedDay)
         guard dataChanged || lastStatus?.incomplete != incomplete || lastStatus?.error != reportedError else { return }
         lastStatus = (incomplete, reportedError)
         if dataChanged, let generation = presentGeneration {
             projectedRevision = revision
+            projectedDay = today
             let rows = store?.sessions ?? []
             let tasks = TaskUsageIndex(sessions: rows, groups: store?.state.groups ?? [:]).tasks
             onChange?(Projection(generation: generation, sessions: rows, tasks: tasks,
+                                 costs: APICostIndex(tasks, sources: rows),
                                  taskTotals: tasks.reduce(into: [:]) { $0[$1.id] = $1.counts },
                                  sessionTotals: rows.reduce(into: [:]) { $0[$1.id] = $1.counts }), incomplete, reportedError)
         } else {

@@ -33,13 +33,16 @@ enum CompanionRaster {
         let key = Key(sprite: sprite, red: pose.red, green: pose.green, blue: pose.blue, pixelsPerCell: scale, colors: customColors)
         if let image = images[key] { return image }
         let coat = sprite.style.flatMap { coats[$0] }
-        let blend = coat == nil ? 0.20 : 0.68
+        let blend = coat == nil ? 0.20 : 0.88
         let red = pose.red * (1 - blend) + (coat?.0 ?? 1) * blend
         let green = pose.green * (1 - blend) + (coat?.1 ?? 1) * blend
         let blue = pose.blue * (1 - blend) + (coat?.2 ?? 1) * blend
         let palette: [Character: (Double, Double, Double)] = [
             "#": (red, green, blue),
             "L": (pose.red, pose.green, pose.blue),
+            "A": (0.15, 0.10, 0.20), "U": (0.13, 0.19, 0.33),
+            "J": (1.0, 0.51, 0.13), "Y": (1.0, 0.78, 0.28), "R": (0.78, 0.28, 0.14),
+            "Z": (0.71, 0.16, 0.36), "O": (1, 0.38, 0.44), "G": (0.28, 0.84, 0.78),
             "V": (0.09, 0.14, 0.22), "I": (0.39, 0.56, 0.73),
             "H": (red * 0.55 + 0.45, green * 0.55 + 0.45, blue * 0.55 + 0.45),
             "S": (red * 0.55, green * 0.55, blue * 0.55),

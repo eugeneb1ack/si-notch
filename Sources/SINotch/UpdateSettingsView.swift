@@ -25,11 +25,9 @@ struct UpdateSettingsView: View {
     var body: some View {
         GroupBox(L10n.tr("updates.title")) {
             VStack(alignment: .leading, spacing: 11) {
-                Picker(L10n.tr("updates.channel"), selection: $savedChannel) {
-                    Text(L10n.tr("updates.stable")).tag(UpdateChannel.stable.rawValue)
-                    Text(L10n.tr("updates.beta")).tag(UpdateChannel.beta.rawValue)
-                }
-                .pickerStyle(.segmented)
+                NotchSegments(title: L10n.tr("updates.channel"), selection: $savedChannel,
+                    choices: [(UpdateChannel.stable.rawValue, L10n.tr("updates.stable")),
+                              (UpdateChannel.beta.rawValue, L10n.tr("updates.beta"))])
                 .disabled(installing)
                 .onChange(of: savedChannel) { _, _ in
                     generation += 1

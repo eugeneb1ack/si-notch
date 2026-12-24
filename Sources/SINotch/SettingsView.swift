@@ -76,25 +76,31 @@ struct SettingsView: View {
     var body: some View {
         let _ = appLanguage
         HStack(spacing: 0) {
-            sidebar
-            Rectangle().fill(SettingsPalette.border).frame(width: 1)
+            sidebar.padding(.leading, 8).padding(.vertical, 8)
             VStack(spacing: 0) {
-                HStack(spacing: 14) {
-                    SettingsIconTile(symbol: selectedDestination.symbol, color: selectedDestination.color, size: 38)
+                HStack(spacing: 18) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(selectedDestination.title).font(.system(size: 22, weight: .semibold))
-                        Text(selectedDestination.subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(SettingsPalette.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        Text(selectedDestination.title).font(.system(size: 23, weight: .bold))
+                        if tab != 4 {
+                            Text(selectedDestination.subtitle)
+                                .font(.callout)
+                                .foregroundStyle(SettingsPalette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 8)
+                    if tab == 4 {
+                        Toggle(L10n.tr("Спутник в острове"), isOn: $companion)
+                            .toggleStyle(.switch).controlSize(.small)
+                            .accessibilityIdentifier("companion-visible")
+                    }
                     Button(L10n.tr("Готово")) { model.closeSettings?() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(NotchActionButtonStyle(prominent: true, size: .large))
+                        .focusEffectDisabled(!NSApp.isFullKeyboardAccessEnabled)
                         .keyboardShortcut(.cancelAction)
                 }
-                .padding(.horizontal, 28).padding(.vertical, 24)
-                Rectangle().fill(SettingsPalette.border).frame(height: 1)
+                .frame(maxWidth: 760, minHeight: 44)
+                .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 10)
                 if let error = model.settingsError {
                     Label(error.text, systemImage: "exclamationmark.triangle")
                         .font(.system(size: 12)).foregroundStyle(.orange)
@@ -110,7 +116,7 @@ struct SettingsView: View {
                         else if tab == 8 { usage }
                         else if tab == 1 { integrations }
                         else if tab == 3 { SoundSettingsView() }
-                        else if tab == 4 { companionSettings }
+                        else if tab == 4 { CompanionSettingsView() }
                         else if tab == 10 { RemoteSettingsView(manager: model.remoteConnections, localSocketPath: model.socketPath) }
                         else if tab == 11 { HistorySettingsView(history: model.history, defaults: model.defaults) }
                         else if tab == 9 { SettingsAboutView(model: model) }
@@ -118,15 +124,14 @@ struct SettingsView: View {
                     }
                     .frame(maxWidth: 760, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.horizontal, 28).padding(.vertical, 26)
+                    .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 24)
                 }
                 .id(tab)
             }.frame(maxWidth: .infinity)
         }
         .frame(minWidth: 820, minHeight: 660)
         .background(SettingsPalette.background)
-        .preferredColorScheme(.dark)
-        .tint(.accentColor)
+        .buttonStyle(NotchActionButtonStyle())
         .toggleStyle(SettingsSwitchStyle())
         .controlSize(.regular)
         .groupBoxStyle(SettingsCardGroupBoxStyle())
@@ -157,7 +162,9 @@ struct SettingsView: View {
                         searchQuery = ""
                         searchFocused = false
                     }
-                if !searchQuery.isEmpty {
+                if searchQuery.isEmpty && !searchFocused {
+                    Text("⌘F").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
+                } else if !searchQuery.isEmpty {
                     Button { searchQuery = ""; searchFocused = true } label: {
                         Image(systemName: "xmark.circle.fill")
                     }
@@ -167,18 +174,17 @@ struct SettingsView: View {
                 }
             }
             .font(.system(size: 13))
-            .padding(.horizontal, 11).padding(.vertical, 9)
-            .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(searchFocused ? Color.accentColor : SettingsPalette.border, lineWidth: searchFocused ? 2 : 1))
-            .padding(.horizontal, 14).padding(.bottom, 20)
+            .padding(.horizontal, 11).padding(.vertical, 7)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+            .overlay(Capsule().strokeBorder(searchFocused ? Color.accentColor : .clear, lineWidth: 2))
+            .padding(.horizontal, 12).padding(.bottom, 14)
             .background {
                 Button("") { searchFocused = true }
                     .keyboardShortcut("f", modifiers: .command)
                     .hidden().accessibilityHidden(true)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 12) {
                     if matchingDestinations.isEmpty {
                         Text(L10n.tr("settings.noSearchResults"))
                             .font(.system(size: 12))
@@ -189,7 +195,7 @@ struct SettingsView: View {
                     ForEach(0..<3) { group in
                         let items = matchingDestinations.filter { $0.group == group }
                         if !items.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(group == 0 ? L10n.tr("settings.sectionMain") : group == 1 ? L10n.tr("settings.sectionAdvanced") : "si-notch")
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(SettingsPalette.secondary)
@@ -199,9 +205,8 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 10).padding(.bottom, 20)
+                .padding(.horizontal, 10).padding(.bottom, 8)
             }
-            Rectangle().fill(SettingsPalette.border).frame(height: 0.5).padding(.horizontal, 20)
             HStack {
                 Link(destination: URL(string: "https://disroot.website/")!) {
                     HStack(spacing: 5) {
@@ -223,9 +228,9 @@ struct SettingsView: View {
                 .help("disroot.website")
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16).padding(.vertical, 14)
+            .padding(.horizontal, 16).padding(.vertical, 10)
         }
-        .frame(width: 236)
+        .frame(width: 218)
         .background { SettingsSidebarBackground() }
     }
 
@@ -233,18 +238,24 @@ struct SettingsView: View {
         let selected = tab == item.id
         return Button { tab = item.id } label: {
             HStack(spacing: 10) {
-                SettingsIconTile(symbol: item.symbol, color: item.color, size: 26)
+                Image(systemName: item.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(selected ? Color.accentColor : item.color)
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
                 Text(item.title)
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(.white.opacity(selected ? 1 : 0.9))
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(selected ? SettingsPalette.selected : Color.white.opacity(hoveredDestination == item.id ? 0.065 : 0),
+            .foregroundStyle(.primary)
+            .frame(height: 32)
+            .padding(.horizontal, 10)
+            .background(selected ? Color.accentColor.opacity(0.17) : Color.primary.opacity(hoveredDestination == item.id ? 0.065 : 0),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(focusedDestination == item.id ? .white.opacity(0.8) : .clear, lineWidth: 2))
+                .strokeBorder(focusedDestination == item.id ? Color.accentColor : .clear, lineWidth: 2))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -294,11 +305,11 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(L10n.tr("settings.blockedDirectories"))
                     TextEditor(text: $blockedDirectories).font(.system(size: 11, design: .monospaced)).frame(height: 72)
-                        .scrollContentBackground(.hidden).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                        .scrollContentBackground(.hidden).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
                         .accessibilityLabel(L10n.tr("settings.blockedDirectories"))
                     Text(L10n.tr("settings.blockedPromptPrefixes"))
                     TextEditor(text: $blockedPromptPrefixes).font(.system(size: 11)).frame(height: 72)
-                        .scrollContentBackground(.hidden).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                        .scrollContentBackground(.hidden).background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
                         .accessibilityLabel(L10n.tr("settings.blockedPromptPrefixes"))
                     Text(L10n.tr("settings.filterHelp")).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
@@ -418,15 +429,6 @@ struct SettingsView: View {
             }
         }.font(.system(size: 13))
     }
-    var companionSettings: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            GroupBox(L10n.tr("companion.title")) {
-                Toggle(L10n.tr("Спутник в острове"), isOn: $companion)
-            }
-            CompanionSettingsView()
-            Text(L10n.tr("Спутник реагирует на работу, ожидание, завершение и ошибку. Нажмите на него в раскрытой панели, чтобы поздороваться. Системные «Уменьшение движения» и «Уменьшение прозрачности» учитываются автоматически.")).font(.system(size: 11)).foregroundStyle(.secondary)
-        }.font(.system(size: 13))
-    }
     var usage: some View { UsageView(usage: model.usage, quota: model.quota, history: model.history) }
     var integrations: some View {
         VStack(alignment: .leading, spacing: 13) {
@@ -491,7 +493,7 @@ struct SettingsView: View {
                 ScrollView([.horizontal, .vertical]) {
                     Text(snippet).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(13)
-                }.frame(height: 225).background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+                }.frame(height: 225).background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
                 Button(copied ? L10n.tr("Скопировано") : L10n.tr("Скопировать команды")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(snippet, forType: .string)
@@ -547,14 +549,9 @@ private struct SessionLiveSettings: View {
         GroupBox(L10n.tr("live.presentation")) {
             VStack(alignment: .leading, spacing: 10) {
                 if presentation.isSupported {
-                    Picker(L10n.tr("live.presentation"), selection: Binding(get: { presentation.mode }, set: {
-                        model.changeSessionPresentation?($0)
-                    })) {
-                        Text(L10n.tr("live.notchMode")).tag(SessionSurfaceMode.notch)
-                        Text(L10n.tr("live.activityMode")).tag(SessionSurfaceMode.liveActivity)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    NotchSegments(title: L10n.tr("live.presentation"),
+                        selection: Binding(get: { presentation.mode }, set: { model.changeSessionPresentation?($0) }),
+                        choices: [(.notch, L10n.tr("live.notchMode")), (.liveActivity, L10n.tr("live.activityMode"))])
                 } else {
                     Text(L10n.tr("live.notchMode")).font(.headline)
                     Text(L10n.tr("live.requiresSupport")).font(.caption).foregroundStyle(SettingsPalette.secondary)

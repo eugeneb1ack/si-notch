@@ -65,7 +65,11 @@ enum PixelCat {
         }
         sprite.stamp("MMM..\n...MM\nMMM..", x: 2, y: 18 + jump)
         sprite.stamp("..MMM\nMM...\n..MMM", x: 33, y: 18 + jump)
-        sprite.stamp("SS##########SS\n..SSSSMMSSSS..\n.....DFFD.....\n......DD......", x: 13, y: 24 + jump)
+        sprite.stamp("DGLLLLLLLLLLGD\n..SSSAAYYASSS.\n.....AYYJA....\n......AA......", x: 13, y: 24 + jump)
+        sprite.stamp("SSS\n.S..\n..SS", x: 4, y: 13 + jump)
+        sprite.stamp(".SSS\n..S.\nSS..", x: 32, y: 13 + jump)
+        sprite.stamp("TM\nT.", x: 7, y: 10 + jump)
+        sprite.stamp("SMMS\n.SS.", x: 33, y: 28 + jump)
         if status == .waiting { sprite.stamp(".MMM.\n...M.\n..M..\n.....\n..M..", x: 34, y: 2) }
         if status == .failed {
             sprite.stamp("MMMMMMMMMM\nMMMMMMMMMM\nMMMEEEEMMM\nMMEMMMMEMM", x: 15, y: 18 + jump)

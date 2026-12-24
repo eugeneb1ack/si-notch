@@ -4,7 +4,7 @@ import SINotchCore
 
 final class PixelCompanionTests: XCTestCase {
     func testEveryStateAndFrameUsesPaletteAndStaysInsideCanvas() {
-        let palette = Set(".#HSETDMPKWFCBLVI")
+        let palette = Set(".#HSETDMPKWFCBLVIAUJYRZOG")
         for style in CompanionStyle.allCases {
             for status in AgentStatus.allCases {
                 for tick in 0..<40 {
@@ -121,6 +121,21 @@ final class PixelCompanionTests: XCTestCase {
                     XCTAssertLessThanOrEqual(layout.originX + layout.cell * Double(side), size)
                 }
             }
+        }
+    }
+
+    func testOctopusUsesEightSeparateTipsAndPenguinFoldsFlippersToType() {
+        let octopus = PixelCompanion.frame(style: .octopus, status: .idle, time: 0)
+        let tips = [(2, 27), (3, 33), (10, 35), (16, 36)]
+        for (x, y) in tips {
+            XCTAssertNotEqual(octopus[x, y], ".")
+            XCTAssertNotEqual(octopus[39 - x, y], ".")
+        }
+        let idle = PixelCompanion.frame(style: .penguin, status: .idle, time: 0)
+        let typing = PixelCompanion.frame(style: .penguin, status: .working, time: 0)
+        for x in [2, 37] {
+            XCTAssertNotEqual(idle[x, 27], ".")
+            XCTAssertEqual(typing[x, 27], ".")
         }
     }
 

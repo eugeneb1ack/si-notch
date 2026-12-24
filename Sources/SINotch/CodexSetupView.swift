@@ -38,7 +38,7 @@ struct CodexSetupView: View {
                             .textSelection(.enabled)
                             .padding(9)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+                            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
                         Text(preview.explanation)
                             .foregroundStyle(preview.existingNotify ? Color.orange : Color.secondary)
                         HStack {

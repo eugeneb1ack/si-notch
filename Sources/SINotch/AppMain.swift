@@ -2171,11 +2171,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func rebuildMenu() {
         let m = NSMenu()
-        m.addItem(withTitle: L10n.tr("Открыть si-notch"), action: #selector(openIslandFromMenu), keyEquivalent: "")
-        m.addItem(withTitle: L10n.tr("Настройки…"), action: #selector(showSettings), keyEquivalent: ",")
-        m.addItem(withTitle: L10n.tr("settings.usage"), action: #selector(showUsage), keyEquivalent: "")
+        @discardableResult
+        func item(_ title: String, _ symbol: String, _ action: Selector, key: String = "") -> NSMenuItem {
+            let entry = m.addItem(withTitle: title, action: action, keyEquivalent: key)
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            return entry
+        }
+        item(L10n.tr("Открыть si-notch"), "macbook", #selector(openIslandFromMenu))
+        item(L10n.tr("companion.title") + "…", "pawprint.fill", #selector(showCompanions))
+        item(L10n.tr("settings.usage"), "chart.bar", #selector(showUsage))
+        m.addItem(.separator())
+        item(L10n.tr("Настройки…"), "gearshape", #selector(showSettings), key: ",")
         let available = model.defaults.string(forKey: "updateAvailableVersion") ?? ""
-        m.addItem(withTitle: available.isEmpty ? L10n.tr("updates.menuCheck") : L10n.tr("updates.menuAvailable", available), action: #selector(showUpdates), keyEquivalent: "")
+        item(available.isEmpty ? L10n.tr("updates.menuCheck") : L10n.tr("updates.menuAvailable", available),
+                 "arrow.triangle.2.circlepath", #selector(showUpdates))
         let plugins = PluginUpdateCatalog.displayed(
             data: model.defaults.data(forKey: "updatePluginCatalog") ?? Data(), availableVersion: available,
             channel: UpdateChannel(rawValue: model.defaults.string(forKey: "updateChannel") ?? "stable") ?? .stable)
@@ -2191,12 +2200,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.submenu = submenu
         }
         m.addItem(.separator())
-        m.addItem(withTitle: model.paused ? L10n.tr("Возобновить события") : L10n.tr("Приостановить события"), action: #selector(togglePause), keyEquivalent: "")
-        let quiet = m.addItem(withTitle: L10n.tr("Тихий режим"), action: #selector(toggleQuiet), keyEquivalent: "")
-        quiet.state = model.quiet ? .on : .off
-        m.addItem(withTitle: L10n.tr("Убрать завершённые"), action: #selector(clearFinished), keyEquivalent: "")
+        item(model.paused ? L10n.tr("Возобновить события") : L10n.tr("Приостановить события"),
+                 model.paused ? "play" : "pause", #selector(togglePause))
+        item(L10n.tr("Тихий режим"), "moon", #selector(toggleQuiet)).state = model.quiet ? .on : .off
+        item(L10n.tr("Убрать завершённые"), "checkmark.circle", #selector(clearFinished))
         m.addItem(.separator())
-        m.addItem(withTitle: L10n.tr("Выйти из si-notch"), action: #selector(quit), keyEquivalent: "q")
+        item(L10n.tr("Выйти из si-notch"), "power", #selector(quit), key: "q")
         for i in m.items { i.target = self }
         statusItem.menu = m
     }
@@ -2205,9 +2214,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSWorkspace.shared.open(plugin.installURL)
     }
     @objc func showUsage() { model.openUsage?(nil) }
-    @objc func showUpdates() {
+    @objc func showCompanions() { openSettingsSection(4) }
+    @objc func showUpdates() { openSettingsSection(9) }
+
+    private func openSettingsSection(_ tab: Int) {
+        guard settingsWindow?.attachedSheet == nil else {
+            settingsWindow?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let needsChange = settingsWindow?.contentView != nil && settingsTab != tab
+        settingsTab = tab
         showSettings()
-        setSettingsContent(tab: 9)
+        if needsChange { setSettingsContent() }
     }
     @objc func openIslandFromMenu() {
         model.presentationPolicy?.refresh()
@@ -2251,8 +2269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.title = L10n.tr("si-notch · Настройки"); w.isReleasedWhenClosed = false
             w.contentMinSize = NSSize(width: 820, height: 660)
             w.titlebarAppearsTransparent = true
-            w.backgroundColor = NSColor(white: 0.12, alpha: 1)
-            w.appearance = NSAppearance(named: .darkAqua)
+            w.backgroundColor = .windowBackgroundColor
             w.delegate = self
             w.center(); settingsWindow = w
             setSettingsContent()

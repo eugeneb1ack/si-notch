@@ -7,7 +7,8 @@ struct TaskUsageList: View {
     @ObservedObject var history: HistoryController
     @State private var search = ""
     @State private var provider = "all"
-    @State private var sortByCost = false
+    private enum Order { case recent, tokens, cost }
+    @State private var order = Order.recent
     @State private var days = 0
     @State private var selected = Set<String>()
     @State private var selecting = false
@@ -15,32 +16,37 @@ struct TaskUsageList: View {
     var body: some View {
         let cutoff = days == 0 ? Date.distantPast : Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? .distantPast
         let names = Dictionary(grouping: history.records, by: \.sessionKey)
+        let projects = Dictionary(uniqueKeysWithValues: usage.sessions.map { ($0.id, $0.project ?? "") })
         let matches = usage.tasks.filter { task in
             (provider == "all" || task.provider == provider) && task.updatedAt >= cutoff &&
-            (search.isEmpty || taskName(task, history: task.sessionKey.flatMap { names[$0] } ?? []).localizedCaseInsensitiveContains(search))
+            (search.isEmpty || taskName(task, history: task.sessionKey.flatMap { names[$0] } ?? []).localizedCaseInsensitiveContains(search)
+                || task.sessionKey.flatMap { projects[$0] }?.localizedCaseInsensitiveContains(search) == true)
         }
         let totals = usage.taskTotals
-        let rows = sortByCost ? matches.sorted { (totals[$0.id]?.total ?? -1) > (totals[$1.id]?.total ?? -1) } : matches
+        let costs = usage.costs.tasks
+        let rows: [UsageTask]
+        switch order {
+        case .recent: rows = matches
+        case .tokens: rows = matches.sorted { (totals[$0.id]?.total ?? -1) > (totals[$1.id]?.total ?? -1) }
+        case .cost: rows = matches.sorted { (costs[$0.id]?.total ?? -1) > (costs[$1.id]?.total ?? -1) }
+        }
         let visible = rows.compactMap { totals[$0.id] }
         let summary = visible.isEmpty ? nil : visible.reduce(TokenCounts.zero) { $0.adding($1) }
         return VStack(alignment: .leading, spacing: 14) {
-            TokenBreakdown(counts: summary, title: "task.selectionTotal", note: "task.totalHelp")
+            TokenBreakdown(counts: summary, title: "task.selectionTotal", note: "task.totalHelp",
+                           cost: APICost.sum(rows.compactMap { costs[$0.id] }))
             UsageNotices(usage: usage, partial: visible.count != rows.count || rows.contains(where: \.partial))
             HStack(spacing: 8) {
-                TextField(L10n.tr("task.search"), text: $search).textFieldStyle(.roundedBorder)
-                Picker(L10n.tr("tokens.provider"), selection: $provider) {
-                    Text(L10n.tr("Все")).tag("all")
-                    ForEach(Set(usage.tasks.map(\.provider)).sorted(), id: \.self) { Text(SessionCardContent.providerName($0)).tag($0) }
-                }.frame(maxWidth: 108)
-                Picker(L10n.tr("task.period"), selection: $days) {
-                    Text(L10n.tr("task.allTime")).tag(0)
-                    Text(L10n.tr("task.week")).tag(7)
-                    Text(L10n.tr("task.month")).tag(30)
-                }.frame(maxWidth: 162)
-            }.labelsHidden()
+                UsageSearchField(placeholder: L10n.tr("task.search"), text: $search)
+                UsageFilter(title: L10n.tr("tokens.provider"), value: $provider,
+                    choices: [("all", L10n.tr("Все"))] + Set(usage.tasks.map(\.provider)).sorted().map { ($0, SessionCardContent.providerName($0)) })
+                UsageFilter(title: L10n.tr("task.period"), value: $days,
+                    choices: [(0, L10n.tr("task.allTime")), (7, L10n.tr("task.week")), (30, L10n.tr("task.month"))])
+            }
             HStack {
-                Toggle(isOn: $sortByCost) { Label(L10n.tr("task.sortTokens"), systemImage: "arrow.down") }
-                    .toggleStyle(.button).buttonStyle(.borderless).foregroundStyle(sortByCost ? Color.mint : SettingsPalette.secondary)
+                NotchSegments(title: L10n.tr("price.sort"), selection: $order, choices: [
+                    (.recent, L10n.tr("price.recent")), (.tokens, L10n.tr("tokens.title")), (.cost, "USD")
+                ]).frame(maxWidth: 282)
                 Spacer()
                 Button(L10n.tr(selecting ? "task.cancelSelection" : "task.select")) { selecting.toggle(); selected = [] }
                     .buttonStyle(NotchActionButtonStyle())
@@ -65,9 +71,13 @@ struct TaskUsageList: View {
                                     Text(name).font(.system(size: 12, weight: .medium)).lineLimit(2)
                                     Text(task.startedAt, format: .dateTime.day().month().hour().minute()).font(.caption).foregroundStyle(SettingsPalette.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
-                                TokenAmount(counts: totals[task.id], partial: task.partial)
+                                VStack(alignment: .trailing, spacing: 3) {
+                                    TokenAmount(counts: totals[task.id], partial: task.partial)
+                                    Text(costs[task.id]?.label(for: totals[task.id]) ?? "—")
+                                        .font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(.secondary)
+                                }
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(SettingsPalette.secondary)
-                            }.padding(12).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
+                            }.padding(12).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
                 }
@@ -111,7 +121,7 @@ struct TaskUsageDetail: View {
                     Label(status.historyLabel, systemImage: status.historySymbol)
                 }
             }.font(.caption).foregroundStyle(SettingsPalette.secondary)
-            TokenBreakdown(counts: counts, title: "task.includingChildren", note: "task.totalHelp")
+            TokenBreakdown(counts: counts, title: "task.includingChildren", note: "task.totalHelp", cost: usage.costs.tasks[task.id])
             UsageActivityView(usage: usage, scope: ActivityScope(task: task)).id(task.id)
             if task.partial { Label(L10n.tr("tokens.partial"), systemImage: "info.circle").font(.caption).foregroundStyle(.orange) }
             if let session = task.sessionKey {
@@ -138,7 +148,7 @@ struct TaskUsageDetail: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(requests) { item in
                     DisclosureGroup {
-                        TokenBreakdown(counts: item.counts).padding(.vertical, 8)
+                        TokenBreakdown(counts: item.counts, cost: usage.costs.estimate(item)).padding(.vertical, 8)
                     } label: {
                         HStack {
                             VStack(alignment: .leading) {
@@ -181,13 +191,18 @@ struct TaskUsageDetail: View {
         let groups = Dictionary(grouping: task.items) { byModel ? ($0.model ?? L10n.tr("usage.unknown")) : $0.sessionKey }
         let totals = groups.map { ($0.key, $0.value.reduce(TokenCounts.zero) { $0.adding($1.counts) }.total) }.sorted { $0.1 > $1.1 }
         return VStack(spacing: 12) {
-            Picker(L10n.tr("task.breakdown"), selection: $byModel) {
-                Text(L10n.tr("task.byAgents")).tag(false); Text(L10n.tr("task.byModels")).tag(true)
-            }.pickerStyle(.segmented).labelsHidden()
+            NotchSegments(title: L10n.tr("task.breakdown"), selection: $byModel,
+                          choices: [(false, L10n.tr("task.byAgents")), (true, L10n.tr("task.byModels"))])
             ForEach(totals, id: \.0) { key, count in
                 let name = byModel ? key : key == task.sessionKey ? L10n.tr("task.mainAgent") : usage.sessions.first(where: { $0.id == key })?.title ?? L10n.tr("usage.unknown")
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack { Text(name).lineLimit(2); Spacer(); Text(TokenFormat.exact(count)).monospacedDigit() }
+                    HStack {
+                        Text(name).lineLimit(2)
+                        Spacer()
+                        Text(TokenFormat.exact(count)).monospacedDigit()
+                        let cost = APICost.sum((groups[key] ?? []).lazy.map(usage.costs.estimate))
+                        Text(cost.label(tokens: count)).monospacedDigit()
+                    }
                     ProgressView(value: Double(count), total: Double(max(1, total))).tint(.mint).accessibilityHidden(true)
                 }.font(.caption)
             }

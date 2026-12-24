@@ -10,6 +10,54 @@ final class UsageActivityTests: XCTestCase {
                   startedAt: .distantPast, updatedAt: .distantPast)
     }
 
+    func testInlineMediaPreservesUsageAndCountsTheToolOnce() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let logs = root.appendingPathComponent("logs")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        let file = logs.appendingPathComponent("media.jsonl")
+        let stamp = "2026-12-24T01:00:00Z"
+        let body = String(repeating: "a", count: 4 * 1024 * 1024 + 700)
+        let media = #"{"timestamp":"\#(stamp)","ordinal":17,"type":"event_msg","payload":{"type":"item_completed","thread_id":"test","turn_id":"a:1","item":{"type":"Extension","kind":"image_gen.generation","id":"img","result":"\#(body)"}}}"#
+        let records = [
+            #"{"timestamp":"\#(stamp)","type":"session_meta","payload":{"id":"test"}}"#,
+            media, media,
+            #"{"timestamp":"\#(stamp)","type":"response_item","payload":{"type":"function_call_output","output":"\#(body)"}}"#,
+            #"{"timestamp":"\#(stamp)","type":"token_usage_record","payload":{"thread_id":"test","session_id":"test","turn_id":"a:1","response_id":"r","usage":{"input_tokens":10,"output_tokens":2}}}"#
+        ]
+        try Data((records.joined(separator: "\n") + "\n").utf8).write(to: file)
+        let store = try UsageStore(directory: root.appendingPathComponent("store"), roots: [("codex", logs)])
+        for _ in 0..<16 { store.scan(timeBudget: 5); if !store.incomplete { break } }
+        let row = try XCTUnwrap(store.sessions.first)
+        XCTAssertEqual(row.counts?.total, 12)
+        XCTAssertFalse(row.partial)
+        let scope = ActivityScope(task: task)
+        let path = try XCTUnwrap(store.state.files.keys.first)
+        var old = store.state
+        old.files[path]?.parser.session?.partial = true
+        old.files[path]?.parser.session?.title = "Renamed from the session index"
+        let oldDir = root.appendingPathComponent("old")
+        try FileManager.default.createDirectory(at: oldDir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(old).write(to: oldDir.appendingPathComponent("tokens.json"))
+        let reopened = try UsageStore(directory: oldDir, roots: [("codex", logs)])
+        let sources = reopened.activitySources(for: scope)
+        XCTAssertEqual(sources.count, 1)
+        var reader = ActivityReader(scope: scope)
+        let result = reader.read(sources)
+        XCTAssertEqual(result.tools["image_gen.generation"], 1)
+        XCTAssertFalse(result.partial)
+        XCTAssertEqual(reader.replays[path], store.state.files[path])
+        var stale = reader.replays
+        stale[path]?.offset = 0
+        reopened.acceptReplays(stale)
+        XCTAssertTrue(try XCTUnwrap(reopened.sessions.first).partial)
+        reopened.acceptReplays(reader.replays)
+        XCTAssertFalse(try XCTUnwrap(reopened.sessions.first).partial)
+        XCTAssertEqual(reopened.sessions.first?.title, "Renamed from the session index")
+        XCTAssertEqual(reopened.sessions.first?.counts, row.counts)
+        XCTAssertNil(CodexRecordHeader.parse(Data(#"{"type":"token_usage_record","payload":{"type":"function_call_output"}}"#.utf8)))
+    }
+
     func testTaskAndSessionCountCompletedItemsOnlyAndSkipForeignMirrors() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: dir) }

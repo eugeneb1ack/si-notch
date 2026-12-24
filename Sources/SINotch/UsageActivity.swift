@@ -8,6 +8,7 @@ struct ActivityScope: Equatable, Sendable {
     let members: Set<String>?
 
     init(session: String) { sessions = [session]; members = nil }
+    init(sessions: Set<String>) { self.sessions = sessions; members = nil }
     init(task: UsageTask) {
         members = task.memberIDs
         sessions = Set(task.memberIDs.compactMap { id -> String? in
@@ -130,6 +131,8 @@ struct ActivitySource: Sendable {
     let inode: UInt64
     let offset: UInt64
     let messageTurns: [String: String]?
+    var recheck = false
+    var checkpointPath: String?
 }
 
 extension UsageStore {
@@ -143,7 +146,8 @@ extension UsageStore {
                   SessionFileMetadata(raw)?.isRegularFile == true else { return nil }
             return ActivitySource(url: url, key: row.id, sessionID: row.sessionID,
                                   provider: row.provider, inode: cursor.inode, offset: cursor.offset,
-                                  messageTurns: cursor.parser.messageTurns)
+                                  messageTurns: cursor.parser.messageTurns,
+                                  recheck: row.partial && row.provider == "codex" && !cursor.discarding, checkpointPath: path)
         }
     }
 }
@@ -155,6 +159,8 @@ struct ActivityReader {
     var result = UsageActivity()
     private var seen = Set<String>()
     private var remaining = 128 * 1024 * 1024
+    private var mediaAllowance = 384 * 1024 * 1024
+    private(set) var replays: [String: UsageStore.Cursor] = [:]
 
     init(scope: ActivityScope, live: UsageActivity = UsageActivity()) {
         self.scope = scope
@@ -187,6 +193,8 @@ struct ActivityReader {
         var left = source.offset
         var pending = Data()
         var skipping = false
+        var media: CodexRecordHeader?
+        var replay: UsageLogParser? = source.recheck ? UsageLogParser() : nil
         var header = false
         while left > 0, remaining > 0 {
             try Task.checkCancellation()
@@ -197,15 +205,38 @@ struct ActivityReader {
             var start = bytes.startIndex
             while start < bytes.endIndex {
                 let end = bytes[start...].firstIndex(of: 10) ?? bytes.endIndex
-                if pending.count + end - start > 2 * 1024 * 1024 { skipping = true; result.partial = true }
-                if !skipping { pending.append(bytes[start..<end]) }
+                if !skipping && media == nil {
+                    pending.append(bytes[start..<end])
+                    if header && source.provider == "codex" && pending.count > 65_536 {
+                        media = CodexRecordHeader.parse(pending)
+                    }
+                    if media == nil && pending.count > 2 * 1024 * 1024 {
+                        skipping = true
+                        result.partial = true
+                        replay = nil
+                    }
+                }
+                if media != nil {
+                    // Inline images may dwarf the metadata. Keep separate, bounded I/O
+                    // and decoding budgets, and never materialize the full attachment.
+                    let refund = min(mediaAllowance, end - start)
+                    mediaAllowance -= refund
+                    remaining += refund
+                }
                 if end < bytes.endIndex {
-                    if !skipping && !pending.isEmpty {
+                    if let media {
+                        if case let .tool(thread, turn, kind, id) = media, thread == source.sessionID,
+                           scope.includes(source.key, turn: turn), seen.insert(source.key + id).inserted {
+                            result.tool(kind)
+                        }
+                    } else if !skipping && !pending.isEmpty {
                         try autoreleasepool {
                             guard let row = try? JSONSerialization.jsonObject(with: pending) as? [String: Any] else {
                                 result.partial = true
+                                replay = nil
                                 return
                             }
+                            replay?.consume(row, provider: source.provider)
                             if !header {
                                 let codex = source.provider == "codex"
                                 let meta = codex ? row["payload"] as? [String: Any] : row
@@ -217,11 +248,15 @@ struct ActivityReader {
                     }
                     pending.removeAll(keepingCapacity: true)
                     skipping = false
+                    media = nil
                 }
                 start = end + 1
             }
         }
         if left > 0 || !header || !pending.isEmpty { result.partial = true }
+        else if let replay, replay.session?.partial == false {
+            replays[source.checkpointPath ?? url.path] = UsageStore.Cursor(inode: source.inode, offset: source.offset, parser: replay)
+        }
     }
 
     private mutating func consume(_ row: [String: Any], _ source: ActivitySource) {
@@ -248,7 +283,7 @@ struct ActivityReader {
               let turn = event["turn_id"] as? String, scope.includes(source.key, turn: turn),
               let item = event["item"] as? [String: Any], let kind = item["type"] as? String else { return }
         guard ["CommandExecution", "McpToolCall", "FileChange", "ImageView", "WebSearch", "AgentMessage",
-               "CollabAgentToolCall", "DynamicToolCall"].contains(kind) else { return }
+               "CollabAgentToolCall", "DynamicToolCall", "Extension"].contains(kind) else { return }
         guard let id = UsageLogParser.identifier(item["id"]) else { result.partial = true; return }
         guard seen.insert(source.key + id).inserted else { return }
         switch kind {
@@ -277,6 +312,7 @@ struct ActivityReader {
             }
         case "McpToolCall":
             result.tool(UsageActivity.label(item["tool"]) ?? "tool", server: UsageActivity.label(item["server"]) ?? "MCP")
+        case "Extension": result.tool(UsageActivity.label(item["kind"]) ?? "Extension")
         case "DynamicToolCall": result.tool(UsageActivity.label(item["tool"]) ?? "tool")
         default: result.tool(kind)
         }

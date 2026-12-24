@@ -141,6 +141,10 @@ enum PixelFriends {
                 sprite.stamp(".HHH.\n.HTL.\n.LLL.\n.LLL.\n.###.", x: x, y: eyeY)
             }
             sprite.stamp("H....H\n.HHHH.", x: 17, y: mouthY)
+            sprite.stamp("TTTTTTT\nTTT..TT", x: 10, y: 9 + jump)
+            sprite.stamp("II.II\nII.II", x: 25, y: 9 + jump)
+            sprite.stamp("G..\nGG.\n.GG", x: 7, y: 14 + jump)
+            sprite.stamp(".TT.\nTLLT\n.LL.", x: 18 + lean, y: 2 + jump)
             sprite.stamp("""
             ....DDDDDDDDDDDDDDDD....
             ..DDTTTTTTTTTTTTTTTTDD..
@@ -160,7 +164,10 @@ enum PixelFriends {
             sprite.stamp(sprout, x: 0, y: jump)
             sprite.stamp("..DD..\n.DHHD.\nDH###D\n.D##D.\n..DD..", x: 17, y: 6 + jump - sway)
             sprite.stamp("MMFF\nFFFF", x: 8, y: 20 + jump)
-            sprite.stamp(".TT.\nTLLT\n.TT.", x: 18, y: 7 + jump - sway)
+            sprite.stamp(".TT.\nTH..", x: 7, y: 6 + jump + sway)
+            sprite.stamp("..YY..\n.YTTY.\nYTOOTY\nYTOOTY\n.YTTY.\n..YY..", x: 17, y: 5 + jump - sway)
+            sprite.stamp("TTT..T", x: 9, y: 20 + jump)
+            sprite.stamp("LL\nLL", x: 19, y: 7 + jump - sway)
             eyeY = 24 + jump; background = "F"; ink = "E"; mouthY = 30 + jump
         case .ghost:
             let y = jump - (working && motion.wave ? 1 : 0)
@@ -171,6 +178,8 @@ enum PixelFriends {
             sprite.stamp("DD..\nCCD.\nCCCD\n.CD.", x: 32, y: 24 + y + drift)
             sprite.stamp(".TT.\nTT..\nT...", x: 10, y: 9 + y)
             sprite.stamp(working && phase >= 4 ? "CC..CC\nDD..DD" : ".CC.CC\n.DD.DD", x: 17, y: 31 + y)
+            sprite.stamp(".YY.\nY...\nY...\n.YYY", x: 26, y: 10 + y)
+            sprite.stamp("..A..\n.AGA.\nAGLGA\n.AGA.\n..A..", x: 18, y: 25 + y)
             eyeX = 11; eyeY = 15 + y; eyeDistance = 13
             background = "C"; ink = "E"; mouthY = 22 + y
         case .cat:

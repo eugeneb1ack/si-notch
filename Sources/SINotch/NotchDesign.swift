@@ -24,21 +24,26 @@ struct BrandMark: View {
 struct NotchActionButtonStyle: ButtonStyle {
     var prominent = false
     var size: ControlSize = .regular
+    @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let large = size == .large
+        let large = size == .large || controlSize == .large
+        let ink = scheme == .dark ? Color.white : .black
+        let surface = scheme == .dark ? Color.black : .white
+        let foreground = configuration.role == .destructive ? Color.red : ink
         let secondary = contrast == .increased ? 0.27 : hovering && enabled ? 0.19 : 0.115
         return configuration.label
             .font(.system(size: large ? 12.5 : 12, weight: prominent ? .semibold : .medium))
             .padding(.horizontal, large ? 14 : 11)
             .frame(minHeight: large ? 30 : 25)
-            .foregroundStyle(prominent && enabled ? Color.black : Color.white.opacity(enabled ? 0.94 : 0.4))
+            .foregroundStyle(prominent && enabled ? surface : foreground.opacity(enabled ? 0.94 : 0.4))
             .background {
-                Capsule().fill(prominent && enabled ? Color(white: hovering ? 1 : 0.93) : .white.opacity(secondary))
+                Capsule().fill(prominent && enabled ? ink.opacity(hovering ? 1 : 0.93) : ink.opacity(secondary))
             }
             .contentShape(Capsule())
             .onHover { hovering = $0 }
@@ -50,23 +55,48 @@ struct NotchActionButtonStyle: ButtonStyle {
 struct NotchSegmentStyle: ButtonStyle {
     let selected: Bool
     var navigation = false
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(selected || hovering ? .white : NotchDesign.secondary)
+        let ink = scheme == .dark ? Color.white : .black
+        return configuration.label
+            .foregroundStyle(ink.opacity(selected || hovering ? 1 : 0.72))
             .background {
                 if selected {
-                    Capsule().fill(.white.opacity(contrast == .increased ? 0.32 : navigation ? 0.15 : 0.115))
+                    Capsule().fill(ink.opacity(contrast == .increased ? 0.32 : navigation ? 0.15 : 0.115))
                 } else if hovering {
-                    Capsule().fill(.white.opacity(0.07))
+                    Capsule().fill(ink.opacity(0.07))
                 }
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .opacity(configuration.isPressed ? 0.72 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// Settings use the same selectable pills as the island navigation.
+struct NotchSegments<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let choices: [(Value, String)]
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(choices, id: \.0) { value, label in
+                Button { selection = value } label: {
+                    Text(label).font(.system(size: 12, weight: selection == value ? .semibold : .medium))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 28)
+                }
+                .buttonStyle(NotchSegmentStyle(selected: selection == value, navigation: true))
+                .accessibilityAddTraits(selection == value ? .isSelected : [])
+            }
+        }
+        .padding(3).background(Color.primary.opacity(0.05), in: Capsule())
+        .accessibilityElement(children: .contain).accessibilityLabel(title)
     }
 }

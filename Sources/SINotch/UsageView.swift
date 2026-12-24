@@ -5,8 +5,8 @@ struct UsageView: View {
     @ObservedObject var usage: UsageController
     @ObservedObject var quota: CodexQuotaController
     @ObservedObject var history: HistoryController
-    private enum Section { case tasks, sessions, limits }
-    @State private var section = Section.tasks
+    private enum Section { case summary, tasks, sessions, limits }
+    @State private var section = Section.summary
     private var selection: Binding<Section> {
         Binding(get: { section }, set: {
             if $0 != section { usage.selectedID = nil; section = $0 }
@@ -19,17 +19,28 @@ struct UsageView: View {
     @State private var provider = "all"
     @State private var search = ""
     @State private var visibleCount = 30
+    @State private var project: UsageProject?
+    private func openProject(_ value: UsageProject) {
+        project = value
+        search = ""
+        provider = "all"
+        visibleCount = 30
+        showActivity = false
+        usage.selectedID = nil
+        section = .sessions
+    }
+    @State private var showActivity = false
     private var rows: [UsageSession] {
-        usage.sessions.filter { (provider == "all" || $0.provider == provider) &&
+        usage.sessions.filter { (project == nil || ($0.project == project?.path && $0.connectionID == project?.connection)) &&
+            (provider == "all" || $0.provider == provider) &&
             (search.isEmpty || "\($0.title) \($0.project ?? "") \($0.connectionName ?? "") \($0.sessionID)".localizedCaseInsensitiveContains(search)) }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Picker(L10n.tr("settings.usage"), selection: selection) {
-                Text(L10n.tr("task.title")).tag(Section.tasks)
-                Text(L10n.tr("tokens.sessions")).tag(Section.sessions)
-                Text(L10n.tr("usage.title")).tag(Section.limits)
-            }.pickerStyle(.segmented).labelsHidden()
+            NotchSegments(title: L10n.tr("settings.usage"), selection: selection, choices: [
+                (.summary, L10n.tr("price.summary")), (.tasks, L10n.tr("task.title")),
+                (.sessions, L10n.tr("price.sessions")), (.limits, L10n.tr("price.limits"))
+            ])
             if section == .limits { CodexUsageView(controller: quota) }
             else if !usage.projectionReady {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 18)
@@ -43,9 +54,11 @@ struct UsageView: View {
                 Button(L10n.tr("tokens.allSessions")) { usage.selectedID = nil }.buttonStyle(.plain)
                 Label(L10n.tr("tokens.missingSession"), systemImage: "info.circle")
                     .font(.system(size: 12)).foregroundStyle(SettingsPalette.secondary)
-            } else {
-                if section == .sessions { overview } else { TaskUsageList(usage: usage, history: history) }
-            }
+            } else if section == .summary {
+                UsageDashboard(usage: usage, openProject: openProject)
+            } else if section == .sessions {
+                overview
+            } else { TaskUsageList(usage: usage, history: history) }
         }
         .usagePresentation(usage, active: section != .limits)
         .onAppear { followSelection(); quota.refreshIfNeeded(); usage.refresh() }
@@ -59,17 +72,32 @@ struct UsageView: View {
         let providers = Array(Set(usage.sessions.map(\.provider))).sorted()
         let totals = Dictionary(grouping: rows, by: \.provider)
         return VStack(alignment: .leading, spacing: 14) {
-            TokenBreakdown(counts: usage.total(rows), title: "tokens.recorded", note: "tokens.scope")
+            if let project {
+                HStack {
+                    Label(URL(fileURLWithPath: project.path).lastPathComponent + " · " + L10n.tr("task.allTime"), systemImage: "folder.fill")
+                        .font(.headline).lineLimit(1).help(project.path)
+                    Spacer()
+                    Button(L10n.tr("price.allProjects")) { self.project = nil; showActivity = false }
+                }
+            }
+            TokenBreakdown(counts: usage.total(rows), title: "tokens.recorded", note: "tokens.scope",
+                           cost: APICost.sum(rows.compactMap { usage.costs.sessions[$0.id] }))
             UsageNotices(usage: usage, partial: rows.contains { $0.partial || usage.sessionTotals[$0.id] == nil })
             HStack {
-                TextField(L10n.tr("tokens.search"), text: $search).textFieldStyle(.roundedBorder)
-                Picker(L10n.tr("tokens.provider"), selection: $provider) {
-                    Text(L10n.tr("Все")).tag("all")
-                    ForEach(providers, id: \.self) { Text(SessionCardContent.providerName($0)).tag($0) }
-                }.labelsHidden().frame(width: 120)
+                UsageSearchField(placeholder: L10n.tr("tokens.search"), text: $search)
+                UsageFilter(title: L10n.tr("tokens.provider"), value: $provider,
+                            choices: [("all", L10n.tr("Все"))] + providers.map { ($0, SessionCardContent.providerName($0)) })
                 Button { usage.refresh() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(NotchActionButtonStyle()).help(L10n.tr("usage.refresh"))
                     .accessibilityLabel(L10n.tr("usage.refresh"))
+            }
+            if project != nil && !rows.isEmpty {
+                DisclosureGroup(L10n.tr("price.projectActivity"), isExpanded: $showActivity) {
+                    if showActivity {
+                        let keys = Set(rows.map(\.id))
+                        UsageActivityView(usage: usage, scope: ActivityScope(sessions: keys)).id(keys).padding(.top, 8)
+                    }
+                }
             }
             if totals.count > 1 {
                 DisclosureGroup(L10n.tr("task.byAgents")) {
@@ -112,11 +140,15 @@ struct UsageView: View {
                     .font(.system(size: 10)).foregroundStyle(SettingsPalette.secondary).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 4) {
-                TokenAmount(counts: usage.sessionTotals[row.id], partial: row.partial)
+                HStack(spacing: 8) {
+                    TokenAmount(counts: usage.sessionTotals[row.id], partial: row.partial)
+                    Text(usage.costs.sessions[row.id]?.label(for: usage.sessionTotals[row.id]) ?? "—")
+                        .font(.callout.weight(.medium)).monospacedDigit()
+                }
                 Text(row.updatedAt, format: .dateTime.day().month().hour().minute()).font(.system(size: 9)).foregroundStyle(SettingsPalette.secondary)
             }
             Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(SettingsPalette.secondary)
-        }.padding(11).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+        }.padding(11).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())
     }
     private func detail(_ row: UsageSession) -> some View {
@@ -130,7 +162,14 @@ struct UsageView: View {
                 Button { usage.selectedID = parent } label: { Label(parentRow.title, systemImage: "arrow.turn.up.left") }
                     .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(NotchDesign.accent)
             }
-            TokenBreakdown(counts: usage.sessionTotals[row.id], title: "tokens.session", note: "tokens.ownHelp")
+            if let value = UsageProject(row) {
+                Button { openProject(value) } label: {
+                    Label(L10n.tr("price.project", URL(fileURLWithPath: value.path).lastPathComponent), systemImage: "folder")
+                        .lineLimit(1).truncationMode(.middle)
+                }.help(value.path)
+            }
+            TokenBreakdown(counts: usage.sessionTotals[row.id], title: "tokens.session", note: "tokens.ownHelp",
+                           cost: usage.costs.sessions[row.id] ?? APICost())
             UsageActivityView(usage: usage, scope: ActivityScope(session: row.id)).id(row.id)
             if row.partial { Label(L10n.tr("tokens.partial"), systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.orange) }
             let family = usage.family(row.id)
@@ -138,8 +177,14 @@ struct UsageView: View {
             if !children.isEmpty {
                 GroupBox(L10n.tr("tokens.withChildren")) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(usage.total(family).map { TokenFormat.exact($0.total) } ?? "—").font(.system(size: 24, weight: .semibold)).monospacedDigit()
-                        if family.contains(where: { usage.sessionTotals[$0.id] == nil || $0.partial }) {
+                        let counts = usage.total(family)
+                        let estimate = APICost.sum(family.compactMap { usage.costs.sessions[$0.id] })
+                        HStack {
+                            Text(counts.map { TokenFormat.exact($0.total) } ?? "—")
+                            Spacer()
+                            Text(estimate.label(for: counts)).help(L10n.tr("price.help"))
+                        }.font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit()
+                        if !row.partial && children.contains(where: { usage.sessionTotals[$0.id] == nil || $0.partial }) {
                             Text(L10n.tr("tokens.partial")).font(.system(size: 11)).foregroundStyle(.orange)
                         }
                         Text(L10n.tr("tokens.childrenHelp")).font(.system(size: 10)).foregroundStyle(SettingsPalette.secondary)
@@ -208,5 +253,47 @@ private struct UsagePresentationDemandModifier: ViewModifier {
 extension View {
     func usagePresentation(_ usage: UsageController, active: Bool = true) -> some View {
         modifier(UsagePresentationDemandModifier(usage: usage, active: active))
+    }
+}
+
+struct UsageSearchField: View {
+    let placeholder: String
+    @Binding var text: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(placeholder, text: $text).textFieldStyle(.plain)
+                .focused($focused).focusEffectDisabled()
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.tr("settings.clearSearch"))
+            }
+        }
+        .padding(.horizontal, 11).frame(height: 30)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+        .overlay(Capsule().strokeBorder(focused ? Color.accentColor : .clear, lineWidth: 2))
+    }
+}
+
+struct UsageFilter<Value: Hashable>: View {
+    let title: String
+    @Binding var value: Value
+    let choices: [(Value, String)]
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $value) {
+                ForEach(choices, id: \.0) { item, label in Text(label).tag(item) }
+            }.pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 6) {
+                Text(choices.first { $0.0 == value }?.1 ?? title).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.bold())
+            }
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(NotchActionButtonStyle(size: .large))
+        .fixedSize().accessibilityLabel(title).accessibilityValue(choices.first { $0.0 == value }?.1 ?? "")
     }
 }

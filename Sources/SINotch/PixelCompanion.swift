@@ -41,14 +41,9 @@ struct PixelCompanion: Hashable {
         cells = Array(repeating: Character("."), count: dimension * dimension)
     }
 
-    subscript(x: Int, y: Int) -> Character { cells[y * dimension + x] }
-
-    mutating func block(_ pixel: Character, x: Int, y: Int, scale: Int) {
-        for row in y..<(y + scale) where (0..<dimension).contains(row) {
-            for column in x..<(x + scale) where (0..<dimension).contains(column) {
-                cells[row * dimension + column] = pixel
-            }
-        }
+    subscript(x: Int, y: Int) -> Character {
+        get { cells[y * dimension + x] }
+        set { cells[y * dimension + x] = newValue }
     }
 
     mutating func stamp(_ art: String, x: Int, y: Int) {
@@ -78,11 +73,11 @@ struct PixelCompanion: Hashable {
         case .robot: hand = ".DDD.....\nDTTCD....\nDTC#SDD..\n.SDDTTTD.\n..DTCC#SD\n..DH#S#SD\n...DDDDD."
         case .sprout: hand = ".DD......\n.DHD.....\n.DH#D....\n..DH#D...\n..DHS#D..\n...D#S#D.\n....DDDD."
         case .ghost: hand = ".........\n..DD.....\n.DCCD....\nDCMMCD...\nDCCCCCD..\n.DCCCCCD.\n..DDDDD.."
-        case .fox: hand = ".BBB.....\nBMFFB....\nBFFFFB...\n.BFFFBBD.\n.BBBMMMDB\n..BTMMMBB\n...BBBBB."
+        case .fox: hand = ".AAA.....\nAYJJA....\nAJJJJA...\n.ARJJAAA.\n.AAABBBBA\n..ABTMTMA\n...AAAAA."
         case .frog: hand = ".........\n..DD.....\n.DH#D....\n.DH##D...\n.D####DD.\nD##D##D#D\n.D..D..D."
-        case .penguin: hand = "DD.......\nDHD......\nDH#DD....\n.DH##DD..\n..D###SD.\n...DSSSSD\n....DDDD."
+        case .penguin: hand = "AA.......\nAIA......\nAI#AA....\n.AI##AA..\n..A###UA.\n...AUUUUA\n....AAAA."
         case .owl: hand = ".BBB.....\n.BMFB....\nBFFFFB...\n.BMFFFB..\n.BFFMFFB.\n..BFBFBFB\n...B.B.B."
-        case .octopus: hand = "....DD...\n...DH#D..\n..DH##D..\n.DH##D...\nDH##DD.D.\nD##PP##D.\n.DDDDDD.."
+        case .octopus: hand = "..AAA....\n.AHH#A...\nAH###A...\nA###AA...\nAO###AAA.\n.AOO#PP#A\n..AAAAAA."
         case .dragon: hand = "..DDD....\n.DH##D...\n.DH###D..\n.D#####D.\nD#######D\nD#MT#MTSD\n.DM.DM.D."
         }
         let right = hand.split(separator: "\n").map { String($0.reversed()) }.joined(separator: "\n")

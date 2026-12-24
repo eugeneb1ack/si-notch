@@ -264,6 +264,7 @@ final class UsageStore {
                 for index in data.indices where data[index] == 10 {
                     let line = data.subdata(in: consumed..<index)
                     if !cursor.discarding, !line.isEmpty,
+                       !(provider == "codex" && line.count > 65_536 && CodexRecordHeader.parse(line) != nil),
                        let row = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                         cursor.parser.consume(row, provider: provider)
                     }
@@ -271,8 +272,10 @@ final class UsageStore {
                     consumed = index + 1
                 }
                 if consumed == 0, data.count == maxLine {
+                    if !cursor.discarding && (provider != "codex" || CodexRecordHeader.parse(data) == nil) {
+                        cursor.parser.session?.partial = true
+                    }
                     cursor.discarding = true; consumed = data.count
-                    cursor.parser.session?.partial = true
                 }
                 cursor.offset += UInt64(consumed)
                 if let legacy = state.legacyFiles?[url.path], cursor.inode == legacy.inode, cursor.offset >= legacy.offset {
@@ -300,6 +303,22 @@ final class UsageStore {
         incomplete = !pending.isEmpty || sourceUnavailable
         return changed
     }
+    /// Only retire an old warning if a complete replay reproduces the parser state of
+    /// the same checkpoint. A concurrently advanced cursor must be checked again.
+    func acceptReplays(_ replays: [String: Cursor]) {
+        for (path, verified) in replays {
+            guard verified.parser.session?.partial == false, var current = state.files[path],
+                  current.parser.session?.partial == true else { continue }
+            current.parser.session?.partial = false
+            // The separate session index can rename a conversation after its log was written.
+            var replay = verified
+            if let title = current.parser.session?.title { replay.parser.session?.title = title }
+            guard current == replay else { continue }
+            state.files[path] = current
+            dirty = true
+        }
+    }
+
     private func refreshTitles() {
         for (provider, root) in roots where provider == "codex" && root.lastPathComponent == "sessions" {
             let index = root.deletingLastPathComponent().appendingPathComponent("session_index.jsonl")
