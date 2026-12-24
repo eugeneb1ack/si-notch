@@ -1,5 +1,5 @@
-import { schedules } from './schedules.js?v=6';
-import { mountCompanion } from './assets/companions/companions.js?v=5';
+import { schedules } from './schedules.js?v=20';
+import { mountCompanion } from './assets/companions/companions.js?v=20';
 
 // A local, deliberately fictional preview of IslandView / SessionCard / HistoryView.
 // Provider colors match ProviderStyle.swift. This module never contacts an agent.
@@ -21,7 +21,7 @@ const COPY = {
     today: 'Today, 10:42', yesterday: 'Yesterday, 16:20', usageTitle: 'Usage overview',
     usageSubtitle: 'Token usage across your tasks.', input: 'Input tokens',
     output: 'Output tokens', total: 'Total tokens', usageNote: 'Available usage details depend on the connected agent.',
-    details: 'Show task details', closeDetails: 'Hide task details', greeting: 'Say hello to Cat',
+    details: 'Show task details', closeDetails: 'Hide task details', greeting: 'Greet your companion',
     now: 'now', minute: '1m ago', minutes: '3m ago', taskComplete: 'Completed', taskPending: 'In progress',
     remoteDescription: 'Remote availability is separate from task status.',
   },
@@ -42,7 +42,7 @@ const COPY = {
     today: 'Сегодня, 10:42', yesterday: 'Вчера, 16:20', usageTitle: 'Обзор использования',
     usageSubtitle: 'Расход токенов по задачам.', input: 'Входящие токены',
     output: 'Исходящие токены', total: 'Всего токенов', usageNote: 'Доступная статистика зависит от подключённого агента.',
-    details: 'Раскрыть подробности', closeDetails: 'Скрыть подробности', greeting: 'Поздороваться с котом',
+    details: 'Раскрыть подробности', closeDetails: 'Скрыть подробности', greeting: 'Поздороваться со спутником',
     now: 'сейчас', minute: '1 мин', minutes: '3 мин', taskComplete: 'Готово', taskPending: 'В работе',
     remoteDescription: 'Доступность подключения и состояние задачи показаны отдельно.',
   },
@@ -80,7 +80,7 @@ Object.assign(COPY.ru, {
   contextUsage: 'Токены показывают объём выполненной работы. Лимиты аккаунта — сколько ресурса ещё осталось.',
   contextScopedUsage: 'Расход только выбранной задачи или диалога.', backToTask: 'Назад к задаче', backToConversation: 'Назад к диалогу',
   contextSettings: 'Настройте оформление и поведение панели.',
-  settingsTitle: 'Настройки', appearance: 'Оформление', showCompanion: 'Показывать питомца',
+  settingsTitle: 'Настройки', appearance: 'Оформление', showCompanion: 'Показывать спутника',
   showCompanionHelp: 'Маленький друг в свёрнутой чёлке и заголовке панели.',
   notifications: 'Внимание', attentionReveal: 'Раскрывать, когда задача требует внимания',
   attentionHelp: 'Выберите, должна ли панель открываться при новом вопросе агента.',
@@ -156,7 +156,7 @@ export function mountNotchDemo(container, options = {}) {
   const searches = { sessions: '', history: '' };
   const t = key => COPY[language][key] || key;
   container.classList.add('snd-mount');
-  container.innerHTML = `<div class="snd-shell"><button type="button" class="snd-trigger" aria-expanded="false" aria-controls="${prefix}-panel"><canvas class="snd-compact-pet" width="40" height="40" aria-hidden="true"></canvas><span class="snd-camera" aria-hidden="true"></span><span class="snd-count" aria-hidden="true">4</span></button><section id="${prefix}-panel" class="snd-panel" hidden inert><header class="snd-header"><button type="button" class="snd-header-pet"><canvas width="40" height="40" aria-hidden="true"></canvas></button><span class="snd-header-label"></span><div class="snd-tools"><button type="button" data-command="usage" aria-pressed="false">${icon('chart')}</button><button type="button" data-command="settings">${icon('gear')}</button><button type="button" data-command="collapse">${icon('up')}</button></div></header><div class="snd-navigation" role="tablist"><button type="button" role="tab" data-tab="sessions" id="${prefix}-sessions" aria-controls="${prefix}-content">${icon('list')}<span></span></button><button type="button" role="tab" data-tab="crons" id="${prefix}-crons" aria-controls="${prefix}-content">${icon('clock')}<span></span></button><button type="button" role="tab" data-tab="agents" id="${prefix}-agents" aria-controls="${prefix}-content">${icon('terminal')}<span></span><small></small></button></div><div class="snd-search">${icon('search')}<input type="search" autocomplete="off" spellcheck="false"></div><div class="snd-filters" role="group">${['all', 'working', 'attention', 'done', 'history'].map(key => `<button type="button" data-filter="${key}" aria-pressed="false"></button>`).join('')}</div><div class="snd-body" id="${prefix}-content" role="tabpanel" tabindex="0"></div><footer class="snd-footer"><span class="snd-footer-extra"></span></footer><span class="snd-announcement" role="status" aria-live="polite"></span></section></div>`;
+  container.innerHTML = `<div class="snd-shell"><button type="button" class="snd-trigger" aria-expanded="false" aria-controls="${prefix}-panel"><canvas class="snd-compact-pet" width="40" height="40" aria-hidden="true"></canvas><span class="snd-camera" aria-hidden="true"></span><span class="snd-count" aria-hidden="true"><b>2</b><b>1</b><b>1</b></span></button><section id="${prefix}-panel" class="snd-panel" hidden inert><header class="snd-header"><button type="button" class="snd-header-pet"><canvas width="40" height="40" aria-hidden="true"></canvas></button><span class="snd-header-label"></span><div class="snd-tools"><button type="button" data-command="usage" aria-pressed="false">${icon('chart')}</button><button type="button" data-command="settings">${icon('gear')}</button><button type="button" data-command="collapse">${icon('up')}</button></div></header><div class="snd-navigation" role="tablist"><button type="button" role="tab" data-tab="sessions" id="${prefix}-sessions" aria-controls="${prefix}-content">${icon('list')}<span></span></button><button type="button" role="tab" data-tab="crons" id="${prefix}-crons" aria-controls="${prefix}-content">${icon('clock')}<span></span></button><button type="button" role="tab" data-tab="agents" id="${prefix}-agents" aria-controls="${prefix}-content">${icon('terminal')}<span></span><small></small></button></div><div class="snd-search">${icon('search')}<input type="search" autocomplete="off" spellcheck="false"></div><div class="snd-filters" role="group">${['all', 'working', 'attention', 'done', 'history'].map(key => `<button type="button" data-filter="${key}" aria-pressed="false"></button>`).join('')}</div><div class="snd-body" id="${prefix}-content" role="tabpanel" tabindex="0"></div><footer class="snd-footer"><span class="snd-footer-extra"></span></footer><span class="snd-announcement" role="status" aria-live="polite"></span></section></div>`;
   const shell = container.querySelector('.snd-shell');
   const trigger = container.querySelector('.snd-trigger');
   const panel = container.querySelector('.snd-panel');
@@ -168,8 +168,8 @@ export function mountNotchDemo(container, options = {}) {
   const compactStatus = document.createElement('span'); compactStatus.className = 'snd-compact-status';
   compactStatus.setAttribute('aria-hidden', 'true'); compactStatus.innerHTML = icon('question'); compactStatus.hidden = true;
   trigger.querySelector('canvas').after(compactStatus);
-  const companions = [mountCompanion(trigger.querySelector('canvas'), { style: 'cat', status: 'waiting' }),
-    mountCompanion(headerPet.querySelector('canvas'), { button: headerPet, style: 'cat', status: 'waiting' })];
+  const companions = [mountCompanion(trigger.querySelector('canvas'), { style: 'fox', status: 'waiting' }),
+    mountCompanion(headerPet.querySelector('canvas'), { button: headerPet, style: 'fox', status: 'waiting' })];
 
   const preview = document.createElement('button');
   preview.type = 'button';
@@ -197,9 +197,14 @@ export function mountNotchDemo(container, options = {}) {
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   let phase = 0;
   let activityTimer;
+  let nearScreen = true;
+  const visibilityObserver = new IntersectionObserver(([entry]) => {
+    nearScreen = entry.isIntersecting; compactActivity();
+  });
+  visibilityObserver.observe(container);
   function compactActivity() {
     clearTimeout(activityTimer);
-    if (destroyed || expanded || document.hidden) return;
+    if (destroyed || expanded || document.hidden || !nearScreen) return;
     const states = ['working', 'waiting', 'completed'];
     const index = motion.matches ? 0 : phase++ % states.length;
     const state = states[index];
@@ -342,7 +347,7 @@ export function mountNotchDemo(container, options = {}) {
   function click(event) {
     const button = event.target.closest('button');
     if (!button || !container.contains(button)) return;
-    if (button === trigger) { keyboardFocus = event.detail === 0; touchPinned = pointerType === 'touch' || pointerType === 'pen'; setExpanded(true, keyboardFocus); return; }
+    if (button === trigger) { keyboardFocus = event.detail === 0; touchPinned = pointerType === 'touch' || pointerType === 'pen'; setExpanded(true, true); return; }
     if (button.dataset.tab) { tab = button.dataset.tab; usageShown = false; settingsShown = false; noticeKey = ''; render(); body.scrollTop = 0; return; }
     if (button.dataset.filter) { filter = button.dataset.filter; historySelected = null; noticeKey = ''; render(); body.scrollTop = 0; return; }
     const action = button.dataset.command || button.dataset.action;
@@ -425,6 +430,10 @@ export function mountNotchDemo(container, options = {}) {
     }
   }
   function search() { searches[filter === 'history' ? 'history' : 'sessions'] = input.value; renderBody(); body.scrollTop = 0; }
+  function escapePreview(event) {
+    if (expanded && event.key === 'Escape' && !document.querySelector('dialog[open]')) setExpanded(false, true);
+  }
+  document.addEventListener('keydown', escapePreview);
   function outside(event) { if (expanded && !container.contains(event.target)) setExpanded(false); }
   function visibility() { compactActivity(); if (document.hidden) { clearTimeout(enterTimer); clearTimeout(leaveTimer); } }
   function focusIn() { clearTimeout(leaveTimer); }
@@ -436,9 +445,14 @@ export function mountNotchDemo(container, options = {}) {
   document.addEventListener('visibilitychange', visibility);
   render();
   return {
+    choose(style) { companions.forEach(pet => pet.setStyle(style)); },
+    open() { tab='sessions'; filter='all'; settingsShown=false; usageShown=false; selected=null;
+      searches.sessions=''; touchPinned=true; keyboardFocus=true; render(); setExpanded(true,true); },
     setLanguage(value) { if (!destroyed) { language = value === 'ru' ? 'ru' : 'en'; announce(''); render(); } },
     destroy() {
       if (destroyed) return; destroyed = true;
+      document.removeEventListener('keydown', escapePreview);
+      visibilityObserver.disconnect();
       clearTimeout(activityTimer); motion.removeEventListener('change', compactActivity);
       clearTimeout(enterTimer); clearTimeout(leaveTimer); companions.forEach(companion => companion.destroy());
       preview.remove(); container.removeEventListener('focusin', focusIn);

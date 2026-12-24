@@ -96,13 +96,29 @@ export function mountUsageDemo(container, options = {}) {
     const denominator = total(counts);
     return `<div class="sud-composition" aria-hidden="true"><span class="sud-fresh" style="width:${(counts.input - counts.cached) / denominator * 100}%"></span><span class="sud-cached" style="width:${counts.cached / denominator * 100}%"></span><span class="sud-output" style="width:${counts.output / denominator * 100}%"></span></div>`;
   }
+  // Standard text rates for this illustrative short-context example, in USD per million.
+  const usd = row => '$'+(((row.input-row.cached)*8+row.cached*.4+row.output*40)/1e6).toFixed(2);
   function summary() {
-    return `<div class="sud-summary"><div class="sud-summary-total"><span>${t('selectedTotal')}</span><strong>${count(total(sum))}</strong></div><div class="sud-summary-breakdown"><div class="sud-summary-values"><span><small>${t('input')}</small>${count(sum.input)}</span><span><small>${t('output')}</small>${count(sum.output)}</span><span class="sud-cache-value"><small>${t('cached')}</small>${count(sum.cached)}</span></div>${composition(sum)}<p>${t('cacheNote')}</p></div></div>`;
+    return `<div class="estimate"><span>${language==='ru'?'Оценка по API':'Estimated API cost'}</span><strong>${usd(sum)}</strong></div><div class="sud-summary"><div class="sud-summary-total"><span>${t('selectedTotal')}</span><strong>${count(total(sum))}</strong></div><div class="sud-summary-breakdown"><div class="sud-summary-values"><span><small>${t('input')}</small>${count(sum.input)}</span><span><small>${t('output')}</small>${count(sum.output)}</span><span class="sud-cache-value"><small>${t('cached')}</small>${count(sum.cached)}</span></div>${composition(sum)}<p>${t('cacheNote')}</p></div></div>`;
+  }
+  function taskActivity(task) {
+    // Sample readings are shared account percentages, independent of the token price.
+    const [tools, tests, short, weekly] = {
+      settings:[18,3,[34,39],[12,13]], notes:[3,0,[39,40],[13,13]], checks:[8,1,[40,42],[13,14]]
+    }[task.id];
+    const ru=language==='ru';
+    const reading=([a,b])=>a+'% → '+b+'% · +'+(b-a)+(ru?' п. п.':' pp');
+    return `<div class="sud-account">
+      <strong>${ru?'Использование лимитов во время задачи':'Account usage during this task'}</strong>
+      <div><span>${ru?'5 часов':'5 hours'}</span><span>${reading(short)}</span></div>
+      <div><span>${ru?'Неделя':'Week'}</span><span>${reading(weekly)}</span></div>
+      <small>${ru?'Изменение по всему аккаунту, включая параллельные задачи.':'Includes concurrent activity on the same account.'}</small>
+    </div><p>${ru?'Вызовы инструментов':'Tool calls'} · ${tools} &nbsp; ${ru?'Запуски тестов':'Test runs'} · ${tests}</p>`;
   }
   function tasksContent() {
     return `${summary()}<div class="sud-task-list">${TASKS.map(task => {
       const expanded = expandedTask === task.id;
-      return `<article class="sud-task ${expanded ? 'sud-task-open' : ''}"><button type="button" class="sud-task-toggle" data-task="${task.id}" data-key="task-${task.id}" aria-expanded="${expanded}" aria-controls="${id}-task-${task.id}"><span class="sud-task-icon">${icon('task')}</span><span class="sud-task-title"><strong>${t(task.label)}</strong><small>${t('provider')} · ${t(task.sessions.length > 1 ? 'includes' : 'single')}</small></span>${count(total(task))}<span class="sud-chevron">${icon(expanded ? 'down' : 'right')}</span></button><div class="sud-task-detail" id="${id}-task-${task.id}" ${expanded ? '' : 'hidden'}><p>${t(task.detail)}</p><div class="sud-detail-numbers"><span>${t('input')} ${count(task.input)}</span><span>${t('output')} ${count(task.output)}</span><span>${t('cached')} ${count(task.cached)}</span></div><div class="sud-contributions">${task.sessions.map(session => `<span>${t(session.label)} ${count(total(session))}</span>`).join('')}</div>${task.sessions.length > 1 ? `<button type="button" class="sud-text-action" data-action="sessions" data-key="to-sessions">${t('viewSessions')} ${icon('right')}</button>` : ''}</div></article>`;
+      return `<article class="sud-task ${expanded ? 'sud-task-open' : ''}"><button type="button" class="sud-task-toggle" data-task="${task.id}" data-key="task-${task.id}" aria-expanded="${expanded}" aria-controls="${id}-task-${task.id}"><span class="sud-task-icon">${icon('task')}</span><span class="sud-task-title"><strong>${t(task.label)}</strong><small>${t('provider')} · ${t(task.sessions.length > 1 ? 'includes' : 'single')}</small></span><span class="task-cost">${count(total(task))}<small>${usd(task)}</small></span><span class="sud-chevron">${icon(expanded ? 'down' : 'right')}</span></button><div class="sud-task-detail" id="${id}-task-${task.id}" ${expanded ? '' : 'hidden'}><p>${t(task.detail)}</p>${taskActivity(task)}<div class="sud-detail-numbers"><span>${t('input')} ${count(task.input)}</span><span>${t('output')} ${count(task.output)}</span><span>${t('cached')} ${count(task.cached)}</span></div><div class="sud-contributions">${task.sessions.map(session => `<span>${t(session.label)} ${count(total(session))}</span>`).join('')}</div>${task.sessions.length > 1 ? `<button type="button" class="sud-text-action" data-action="sessions" data-key="to-sessions">${t('viewSessions')} ${icon('right')}</button>` : ''}</div></article>`;
     }).join('')}</div>`;
   }
   function sessionsContent() {

@@ -1,7 +1,5 @@
 // Decorative desktop framing, informed by Apple's Mac User Guide:
 // https://support.apple.com/guide/mac-help/desktop-menu-bar-and-dock-mchlws12345m2/27/mac/27
-// Dock image: user-supplied reference, extracted to transparency with ImageGen.
-// The menu and Dock are scenery: no launch actions, focus targets, sounds, or timers.
 const COPY = {
   en: { finder: 'Finder', file: 'File', edit: 'Edit', view: 'View', go: 'Go', window: 'Window', help: 'Help', date: 'Fri 23 Oct', time: '9:41' },
   ru: { finder: 'Finder', file: 'Файл', edit: 'Правка', view: 'Вид', go: 'Переход', window: 'Окно', help: 'Справка', date: 'Пт, 23 окт.', time: '9:41' },
@@ -19,7 +17,7 @@ export function mountMacDesktop(scene, options = {}) {
   chrome.className = 'md-desktop-chrome';
   chrome.setAttribute('aria-hidden', 'true');
   chrome.inert = true;
-  chrome.innerHTML = `<div class="md-menubar"><div class="md-menu-left">${apple}<strong data-label="finder" class="md-active-app"></strong>${['file', 'edit', 'view', 'go', 'window', 'help'].map(key => `<span class="md-menu-word md-menu-${key}" data-label="${key}"></span>`).join('')}</div><div class="md-menu-camera-gap"></div><div class="md-menu-right"><span class="md-status-wifi">${wifi}</span><span class="md-status-battery">${battery}</span><span class="md-status-controls">${controls}</span><span class="md-menu-date" data-label="date"></span><span class="md-menu-time" data-label="time"></span></div></div><div class="md-dock"><img src="${new URL('./assets/mac-dock-reference.png', import.meta.url).href}" width="1942" height="809" alt="" draggable="false" decoding="async"></div>`;
+  chrome.innerHTML = `<div class="md-menubar"><div class="md-menu-left">${apple}<strong data-label="finder" class="md-active-app"></strong>${['file', 'edit', 'view', 'go', 'window', 'help'].map(key => `<span class="md-menu-word md-menu-${key}" data-label="${key}"></span>`).join('')}</div><div class="md-menu-camera-gap"></div><div class="md-menu-right"><span class="md-status-wifi">${wifi}</span><span class="md-status-battery">${battery}</span><span class="md-status-controls">${controls}</span><span class="md-menu-date" data-label="date"></span><span class="md-menu-time" data-label="time"></span></div></div>`;
   scene.append(chrome);
   function render() {
     if (destroyed) return;
