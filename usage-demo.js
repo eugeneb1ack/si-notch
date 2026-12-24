@@ -3,7 +3,7 @@
 const TEXT = {
   en: {
     title: 'Usage', navigation: 'Explore usage', tasks: 'Tasks', sessions: 'Sessions & subagents', limits: 'Account limits',
-    tasksHelp: 'See the cost of each task. Open one to see who contributed.',
+    tasksHelp: 'One session, three steps. Open a step to see its cost and the agents involved.',
     sessionsHelp: 'See each session’s own usage and its subagents’ contributions. The total counts each session once.',
     limitsHelp: 'Check your remaining Codex allowance and when each window resets.',
     selectedTotal: 'Across 3 tasks', total: 'Total tokens', input: 'Input', output: 'Output', cached: 'Cached input',
@@ -15,7 +15,7 @@ const TEXT = {
     main: 'Main session', research: 'Research', review: 'Review', own: 'Own contribution',
     contributors: 'Contributions', includes: 'Includes 2 subagents', single: 'One session', groupedTotal: 'Task total',
     sessionLabel: 'Session', taskLabel: 'Task', viewSessions: 'All sessions & subagents',
-    sessionsTotal: 'Across 3 sessions', sessionFamily: 'Main session with subagents',
+    sessionsTotal: 'Across 3 sessions', sessionFamily: 'Release si-notch 2.0',
     once: 'The group total includes these rows. It is not added again.',
     quotaTitle: 'Codex account limits',
     fiveHours: '5-hour window', week: 'Weekly window', remaining: 'remaining', resets: 'Resets in',
@@ -25,7 +25,7 @@ const TEXT = {
   },
   ru: {
     title: 'Использование', navigation: 'Статистика использования', tasks: 'Задачи', sessions: 'Сессии и подагенты', limits: 'Лимиты аккаунта',
-    tasksHelp: 'Посмотрите расход по каждой задаче. Раскройте её, чтобы увидеть вклад участников.',
+    tasksHelp: 'В сессии три шага. Откройте любой, чтобы увидеть стоимость и вклад каждого агента.',
     sessionsHelp: 'Собственный расход каждой сессии и вклад подагентов. Общая сумма без повторного учёта.',
     limitsHelp: 'Проверьте остаток лимитов Codex и время сброса каждого окна.',
     selectedTotal: 'По 3 задачам', total: 'Всего токенов', input: 'Вход', output: 'Выход', cached: 'Кэш входа',
@@ -37,7 +37,7 @@ const TEXT = {
     main: 'Основная сессия', research: 'Исследование', review: 'Проверка', own: 'Собственный вклад',
     contributors: 'Вклад участников', includes: 'Включая 2 подагентов', single: 'Одна сессия', groupedTotal: 'Итого по задаче',
     sessionLabel: 'Сессия', taskLabel: 'Задача', viewSessions: 'Все сессии и подагенты',
-    sessionsTotal: 'По 3 сессиям', sessionFamily: 'Основная сессия с подагентами',
+    sessionsTotal: 'По 3 сессиям', sessionFamily: 'Выпустить si-notch 2.0',
     once: 'Итог группы включает эти строки. Повторно он не прибавляется.',
     quotaTitle: 'Лимиты аккаунта Codex',
     fiveHours: 'Окно 5 часов', week: 'Недельное окно', remaining: 'осталось', resets: 'Сброс через',
@@ -119,9 +119,9 @@ export function mountUsageDemo(container, options = {}) {
     </div><p>${ru?'Вызовы инструментов':'Tool calls'} · ${tools} &nbsp; ${ru?'Запуски тестов':'Test runs'} · ${tests}</p>`;
   }
   function tasksContent() {
-    return `${summary()}<div class="sud-task-list">${TASKS.map(task => {
+    return `${summary()}<div class="sud-session-heading"><strong>${t('sessionFamily')}</strong><small>${t('provider')} · si-notch</small></div><div class="sud-task-list">${TASKS.map(task => {
       const expanded = expandedTask === task.id;
-      return `<article class="sud-task ${expanded ? 'sud-task-open' : ''}"><button type="button" class="sud-task-toggle" data-task="${task.id}" data-key="task-${task.id}" aria-expanded="${expanded}" aria-controls="${id}-task-${task.id}"><span class="sud-task-icon">${icon('task')}</span><span class="sud-task-title"><strong>${t(task.label)}</strong><small>${t('provider')} · ${t(task.sessions.length > 1 ? 'includes' : 'single')}</small></span><span class="task-cost">${count(total(task))}<small>${usd(task)}</small></span><span class="sud-chevron">${icon(expanded ? 'down' : 'right')}</span></button><div class="sud-task-detail" id="${id}-task-${task.id}" ${expanded ? '' : 'hidden'}><p>${t(task.detail)}</p>${taskActivity(task)}<div class="sud-detail-numbers"><span>${t('input')} ${count(task.input)}</span><span>${t('output')} ${count(task.output)}</span><span>${t('cached')} ${count(task.cached)}</span></div><div class="sud-contributions">${task.sessions.map(session => `<span>${t(session.label)} ${count(total(session))}</span>`).join('')}</div>${task.sessions.length > 1 ? `<button type="button" class="sud-text-action" data-action="sessions" data-key="to-sessions">${t('viewSessions')} ${icon('right')}</button>` : ''}</div></article>`;
+      return `<article class="sud-task ${expanded ? 'sud-task-open' : ''}"><button type="button" class="sud-task-toggle" data-task="${task.id}" data-key="task-${task.id}" aria-expanded="${expanded}" aria-controls="${id}-task-${task.id}"><span class="sud-task-icon">${icon('task')}</span><span class="sud-task-title"><strong><span aria-hidden="true">↳ </span>${t(task.label)}</strong><small>${t(task.sessions.length > 1 ? 'includes' : 'single')}</small></span><span class="task-cost">${count(total(task))}<small>${usd(task)}</small></span><span class="sud-chevron">${icon(expanded ? 'down' : 'right')}</span></button><div class="sud-task-detail" id="${id}-task-${task.id}" ${expanded ? '' : 'hidden'}><p>${t(task.detail)}</p>${taskActivity(task)}<div class="sud-detail-numbers"><span>${t('input')} ${count(task.input)}</span><span>${t('output')} ${count(task.output)}</span><span>${t('cached')} ${count(task.cached)}</span></div><div class="sud-contributions">${task.sessions.map(session => `<span>${t(session.label)} ${count(total(session))}</span>`).join('')}</div>${task.sessions.length > 1 ? `<button type="button" class="sud-text-action" data-action="sessions" data-key="to-sessions">${t('viewSessions')} ${icon('right')}</button>` : ''}</div></article>`;
     }).join('')}</div>`;
   }
   function sessionsContent() {

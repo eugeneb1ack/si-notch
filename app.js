@@ -1,7 +1,7 @@
 import { mountLake } from './lake.js?v=20';
 import { styles, mountCompanion } from './assets/companions/companions.js?v=20';
 import { mountNotchDemo } from './notch-demo.js?v=20';
-import { mountUsageDemo } from './usage-demo.js?v=20';
+import { mountUsageDemo } from './usage-demo.js?v=200';
 import { mountMacDesktop } from './mac-desktop.js?v=20';
 
 const lake = mountLake(document.querySelector('#lake'));
@@ -55,8 +55,8 @@ const features = {
   },
   report: {
     image:'report', number:'04',
-    en:{title:'One task,<br>down to the tools.',text:'Inspect API estimates, test runs, skills and MCP calls. Compare account readings for the five-hour and weekly windows when available. Concurrent tasks can affect both.',tags:['USD','Tokens','MCP'],alt:'A task report with estimated costs and account limit readings'},
-    ru:{title:'Задача<br>в деталях',text:'Проверьте оценку стоимости, запуски тестов, навыки и вызовы MCP. Для лимитов на пять часов и неделю видны изменения по аккаунту, включая параллельную работу, если есть замеры.',tags:['USD','Токены','MCP'],alt:'Отчёт о стоимости задачи и изменении лимитов аккаунта'}
+    en:{title:'One task,<br>down to the tools.',text:'See each step under its session title, with estimated API costs, tests, skills and MCP calls. Five-hour and weekly percentages include concurrent activity on the account.',tags:['USD','Tokens','MCP'],alt:'A task report with estimated costs and account limit readings'},
+    ru:{title:'Задача<br>в деталях',text:'Под названием сессии виден конкретный шаг. В отчёте собраны оценка стоимости, тесты, навыки и вызовы MCP. Проценты за пять часов и неделю учитывают параллельную работу в аккаунте.',tags:['USD','Токены','MCP'],alt:'Отчёт о стоимости задачи и изменении лимитов аккаунта'}
   },
   companions: {
     image:'settings-companions',number:'05',
@@ -157,7 +157,7 @@ function showFeature(key) {
   document.querySelector('#feature-tags').replaceChildren(...translated.tags.map(text => {
     const span = document.createElement('span'); span.textContent = text; return span;
   }));
-  featureImage.src = `assets/showcase-${feature.image}-${language}.png?v=20`;
+  featureImage.src = `assets/showcase-${feature.image}-${language}.png?v=200`;
   featureImage.alt = translated.alt;
   featureImage.width = key === 'sessions' ? 680 : 920;
   featureImage.height = key === 'sessions' ? 470 : 748;
