@@ -6,7 +6,7 @@ https://github.com/user-attachments/assets/9cf4d09d-76f1-4195-9552-4372971dfd0f
 
 # si-notch
 
-AI agent tasks in your Mac’s notch.
+AI agent tasks in your Mac’s notch. [Explore si-notch 2.0](https://eugeneb1ack.github.io/si-notch/).
 
 ## Features
 
@@ -14,7 +14,7 @@ AI agent tasks in your Mac’s notch.
 - Live status, messages, tools and subagents, with distinct agent colors.
 - Ten animated companions, [custom pixel characters](docs/examples/companions/README.md), and optional notification sounds.
 - Codex, Pi, Claude Code, OpenCode, Hermes, Gemini CLI, Copilot CLI, Cursor Agent and custom agents.
-- Token usage by task and session, with subagent attribution and cache breakdown.
+- Token usage, estimated API costs and recorded tools by project, task and session, with subagent attribution and cache breakdown.
 - Local text history, JSON API and SSH connections.
 
 ## Install

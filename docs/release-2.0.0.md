@@ -1,0 +1,5 @@
+- See active sessions, errors, and pending questions together in the notch.
+- Paste and edit multiline replies, customize suggestions, and send with Command-Return. Outdated questions clear automatically.
+- Compare token usage and estimated API costs by project, task, and session. Explore 30-day trends, tool calls, and test runs.
+- Choose from ten animated pixel companions or import your own. Preview their reactions in redesigned settings and try seven new retro sounds.
+- Improved SSH recovery after sleep, reduced CPU use for large histories, and fixed false warnings about incomplete usage data.

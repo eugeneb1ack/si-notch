@@ -6,15 +6,15 @@ https://github.com/user-attachments/assets/9cf4d09d-76f1-4195-9552-4372971dfd0f
 
 # si-notch
 
-在 Mac 刘海中查看 AI 智能体任务。
+在 Mac 刘海中查看 AI 智能体任务。[探索 si-notch 2.0](https://eugeneb1ack.github.io/si-notch/)。
 
 ## 功能
 
 - 分别显示会话和智能体连接状态。
 - 实时状态、消息、工具和子智能体，每个智能体有独立配色。
-- 动画伙伴和可选的声音通知。
+- 十个像素动画伙伴、[自定义角色导入](docs/examples/companions/README.md)和七种复古音效。
 - 支持 Codex、Pi、Claude Code、OpenCode、Hermes、Gemini CLI、Copilot CLI、Cursor Agent 和自定义智能体。
-- 按任务和会话统计令牌用量，包含子智能体归属和缓存明细。
+- 按项目、任务和会话查看令牌用量、预估 API 费用与工具调用，包括子智能体和缓存明细。
 - 本地文本历史、JSON API 和 SSH 连接。
 
 ## 安装
