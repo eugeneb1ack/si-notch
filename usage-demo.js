@@ -107,12 +107,15 @@ export function mountUsageDemo(container, options = {}) {
       settings:[18,3,[34,39],[12,13]], notes:[3,0,[39,40],[13,13]], checks:[8,1,[40,42],[13,14]]
     }[task.id];
     const ru=language==='ru';
-    const reading=([a,b])=>a+'% → '+b+'% · +'+(b-a)+(ru?' п. п.':' pp');
+    const column=(title,[a,b])=>`<div><span>${title}</span><b>${b-a}%</b>
+      <i style="--share:${b-a}%" aria-hidden="true"></i></div>`;
     return `<div class="sud-account">
-      <strong>${ru?'Использование лимитов во время задачи':'Account usage during this task'}</strong>
-      <div><span>${ru?'5 часов':'5 hours'}</span><span>${reading(short)}</span></div>
-      <div><span>${ru?'Неделя':'Week'}</span><span>${reading(weekly)}</span></div>
-      <small>${ru?'Изменение по всему аккаунту, включая параллельные задачи.':'Includes concurrent activity on the same account.'}</small>
+      <strong>${ru?'Расход лимитов за время задачи':'Account limits used during this task'}</strong>
+      <div class="sud-shares">${column(ru?'5 часов':'5 hours',short)}${column(ru?'Неделя':'Week',weekly)}</div>
+      <small>${ru?'Доля полного лимита аккаунта, включая параллельную работу.':'Share of the full account limit, including other tasks running at the same time.'}</small>
+      <details><summary>${ru?'Как посчитано':'How it’s calculated'}</summary>
+        ${[short,weekly].map(([a,b],i)=>`<div><span>${i?(ru?'Неделя':'Week'):(ru?'5 часов':'5 hours')}</span><span>${b}% − ${a}% = ${b-a}%</span></div>`).join('')}
+      </details>
     </div><p>${ru?'Вызовы инструментов':'Tool calls'} · ${tools} &nbsp; ${ru?'Запуски тестов':'Test runs'} · ${tests}</p>`;
   }
   function tasksContent() {
