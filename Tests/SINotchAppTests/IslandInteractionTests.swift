@@ -4,6 +4,17 @@ import XCTest
 import SINotchCore
 @testable import SINotch
 
+@MainActor
+func waitForHoverExit(_ model: AppModel, file: StaticString = #filePath, line: UInt = #line) async throws {
+    // Check the scheduled delay separately from delivery on a busy main run loop.
+    let timer = try XCTUnwrap(model.expansionTimer, file: file, line: line)
+    XCTAssertLessThanOrEqual(timer.fireDate.timeIntervalSinceNow, 0.35, file: file, line: line)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while model.expanded && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
 final class IslandInteractionTests: XCTestCase {
     @MainActor
     func testMissionControlHidesCompactAndExpandedPanelAndRespectsFullScreenOnExit() throws {
@@ -81,7 +92,7 @@ final class IslandInteractionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(350))
             XCTAssertTrue(fixture.model.expanded)
             try fixture.move(to: CGPoint(x: oldFrame.midX, y: oldFrame.minY - 20))
-            try await Task.sleep(for: .milliseconds(350))
+            try await waitForHoverExit(fixture.model)
             XCTAssertFalse(fixture.model.expanded, "Leaving the previous occupied area still closes normally")
             XCTAssertEqual(fixture.delegate.panel.isVisible, !sessionsOnly)
         }
@@ -100,7 +111,7 @@ final class IslandInteractionTests: XCTestCase {
         XCTAssertTrue(fixture.model.pointerInside)
         try fixture.move(to: footer)
         XCTAssertFalse(fixture.model.pointerInside, "The old area is only a bridge back into the panel")
-        try await Task.sleep(for: .milliseconds(350))
+        try await waitForHoverExit(fixture.model)
         XCTAssertFalse(fixture.model.expanded)
         try fixture.move(to: footer)
         XCTAssertFalse(fixture.model.pointerInside, "A collapsed island never inherits the expanded hover area")
