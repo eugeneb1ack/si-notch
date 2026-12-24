@@ -1,6 +1,32 @@
 import Foundation
 import SINotchCore
 
+/// Paws cycle twice per tail sweep. A greeting lifts the whole silhouette once
+/// and settles on its own clock, independent of the current typing pose.
+struct PixelMotion {
+    static let settleAfter = 0.36
+    let phase: Int
+    let greeting: Bool
+    let sparkle: Bool
+    let jump: Int
+    let blink: Bool
+    var wave: Bool { (2...5).contains(phase) }
+    var sway: Int { [0, 0, 1, 1, 0, 0, -1, -1][phase] }
+
+    init(status: AgentStatus, time: TimeInterval, stateAge: TimeInterval,
+         greetingAge: TimeInterval?, reduceMotion: Bool) {
+        let time = time.isFinite ? max(0, time) : 0
+        phase = reduceMotion ? 0 : Int(time.truncatingRemainder(dividingBy: 8.0 / 6) * 6) % 8
+        greeting = greetingAge.map { (0..<0.8).contains($0) } ?? false
+        let celebrating = status == .completed && (0..<0.7).contains(stateAge)
+        sparkle = !reduceMotion && (greeting || celebrating)
+        let lifting = greetingAge.map { (0..<Self.settleAfter).contains($0) } ?? false
+        jump = !reduceMotion && (lifting || (celebrating && stateAge < Self.settleAfter)) ? -1 : 0
+        blink = !reduceMotion && CompanionTimelineSchedule.blinks(status)
+            && time.truncatingRemainder(dividingBy: 5.6) > 5.43
+    }
+}
+
 /// ASCII-authored sprites. Each character is one pixel; animation changes cells
 /// without scaling or rotating the artwork.
 struct PixelCompanion: Hashable {
@@ -60,33 +86,28 @@ struct PixelCompanion: Hashable {
         case .dragon: hand = "..DDD....\n.DH##D...\n.DH###D..\n.D#####D.\nD#######D\nD#MT#MTSD\n.DM.DM.D."
         }
         let right = hand.split(separator: "\n").map { String($0.reversed()) }.joined(separator: "\n")
-        let offsets = [(0, 1), (1, 0), (1, 2), (0, 0)]
+        let offsets = [(0, 1), (1, 0), (1, -1), (0, 0)]
         let left = offsets[phase % 4], other = offsets[(phase + 2) % 4]
-        let base = style == .sprout ? 28 : 27
-        stamp(hand, x: 7 + left.0, y: base + jump + min(28 - base, left.1 - 1))
-        stamp(right, x: 24 - other.0, y: base + jump + min(28 - base, other.1 - 1))
+        let base = 27 + jump
+        stamp(hand, x: 7 + left.0, y: base + left.1)
+        stamp(right, x: 24 - other.0, y: base + other.1)
     }
 
     static func frame(style: CompanionStyle, status: AgentStatus, time: TimeInterval,
                       stateAge: TimeInterval = 1, greetingAge: TimeInterval? = nil,
                       reduceMotion: Bool = false, detailed: Bool = true) -> PixelCompanion {
-        if detailed {
-            return PixelFriends.frame(style: style, status: status, time: time, stateAge: stateAge,
-                                      greetingAge: greetingAge, reduceMotion: reduceMotion)
-        }
-        let time = time.isFinite ? max(0, time) : 0
-        let phase = reduceMotion ? 0 : Int((time.truncatingRemainder(dividingBy: 2.0 / 3) * 6).rounded(.down)) % 4
-        let working = status == .working
-        let greeting = greetingAge.map { $0 >= 0 && $0 < 0.8 } ?? false
-        let celebrating = status == .completed && stateAge >= 0 && stateAge < 0.7
-        let jump = !reduceMotion && (greeting || celebrating) && phase % 2 == 1 ? -1 : 0
-        let blink = !reduceMotion && CompanionTimelineSchedule.blinks(status) && time.truncatingRemainder(dividingBy: 5.6) > 5.43
+        let motion = PixelMotion(status: status, time: time, stateAge: stateAge,
+                                 greetingAge: greetingAge, reduceMotion: reduceMotion)
+        if detailed { return PixelFriends.frame(style: style, status: status, motion: motion) }
+
+        let phase = motion.phase, jump = motion.jump, blink = motion.blink
+        let working = status == .working, greeting = motion.greeting
+        let leftDown = phase % 4 < 2
         var sprite = PixelCompanion(style: style)
         var eyeX = 6, eyeY = 8 + jump, eyeDistance = 6
         switch style {
         case .fox, .frog, .penguin, .owl, .octopus, .dragon:
-            return PixelPets.frame(style: style, status: status, phase: phase, jump: jump, blink: blink,
-                happy: status == .completed || greeting, sparkle: !reduceMotion && (greeting || celebrating), detailed: false)
+            return PixelPets.frame(style: style, status: status, motion: motion, detailed: false)
         case .cat:
             sprite.stamp("""
             ##..........##
@@ -105,17 +126,17 @@ struct PixelCompanion: Hashable {
             """, x: 3, y: 3 + jump)
             let tails = [".##\n..#\n..#\n.##\n##.", "..#\n..#\n.##\n##.\n#..",
                          "##.\n.##\n..#\n..#\n###", ".##\n..#\n..#\n.##\n##."]
-            sprite.stamp(tails[working ? phase : 0], x: 16, y: 10 + jump)
+            sprite.stamp(tails[working ? phase / 2 : 0], x: 16, y: 10 + jump)
             if working {
                 sprite.stamp("KKKKKKKKKKKK\nKWWKWWKWWKWK", x: 4, y: 17)
-                sprite.stamp("HHH", x: 6, y: phase % 2 == 0 ? 16 : 15)
-                sprite.stamp("HHH", x: 11, y: phase % 2 == 0 ? 15 : 16)
-                sprite.stamp("H", x: phase % 2 == 0 ? 7 : 12, y: 17)
+                sprite.stamp("HHH", x: 6, y: leftDown ? 16 : 15)
+                sprite.stamp("HHH", x: 11, y: leftDown ? 15 : 16)
+                sprite.stamp("H", x: leftDown ? 7 : 12, y: 17)
             } else {
                 sprite.stamp("HH...HH", x: 5, y: 16 + jump)
             }
         case .robot:
-            sprite.stamp(working && phase >= 2 ? "HH" : "##", x: 9, y: 2 + jump)
+            sprite.stamp(working && motion.wave ? "HH" : "##", x: 9, y: 2 + jump)
             sprite.stamp("SS\nSS", x: 9, y: 3 + jump)
             sprite.stamp("""
             ...TTTTTT...
@@ -135,7 +156,7 @@ struct PixelCompanion: Hashable {
             sprite.stamp("#\nH\nS", x: 3, y: eyeY)
             sprite.stamp("#\nH\nS", x: 16, y: eyeY)
         case .sprout:
-            let sway = working && phase >= 2 ? 1 : 0
+            let sway = working && motion.wave ? 1 : 0
             sprite.stamp("""
             .HHH....HHH.
             H###H..H###H
@@ -156,7 +177,7 @@ struct PixelCompanion: Hashable {
             ...SSSSSSSS...
             """, x: 3, y: 9 + jump)
             eyeX = 7; eyeY = 11 + jump; eyeDistance = 4
-            if working { sprite.stamp("H", x: phase < 2 ? 2 : 17, y: phase % 2 == 0 ? 6 : 5) }
+            if working { sprite.stamp("H", x: motion.wave ? 2 : 17, y: leftDown ? 6 : 5) }
         case .ghost:
             sprite.stamp("""
             ....######....
@@ -171,7 +192,7 @@ struct PixelCompanion: Hashable {
             .############.
             .S##########S.
             """, x: 3, y: 4 + jump)
-            sprite.stamp(working && phase >= 2 ? ".###..###.\n..#....#.." : "###.##.###\n.#......#.", x: 5, y: 15 + jump)
+            sprite.stamp(working && motion.wave ? ".###..###.\n..#....#.." : "###.##.###\n.#......#.", x: 5, y: 15 + jump)
             eyeX = 6; eyeDistance = 6
         }
         // Robot eyes light up in its dark display; the other faces use dark ink.
@@ -208,12 +229,12 @@ struct PixelCompanion: Hashable {
             case .ghost: hand = ".C.\nCCC"
             case .cat, .fox, .frog, .penguin, .owl, .octopus, .dragon: hand = "HHH"
             }
-            sprite.stamp(hand, x: 5, y: 15 + jump - (phase % 2 == 0 ? 1 : 0))
+            sprite.stamp(hand, x: 5, y: 15 + jump - (leftDown ? 1 : 0))
             sprite.stamp(hand.split(separator: "\n").map { String($0.reversed()) }.joined(separator: "\n"),
-                         x: 12, y: 15 + jump - (phase % 2 == 1 ? 1 : 0))
+                         x: 12, y: 15 + jump - (!leftDown ? 1 : 0))
         }
-        if (greeting || celebrating) && !reduceMotion {
-            sprite.stamp(phase < 2 ? ".H.\nHHH\n.H." : "H.H\n.H.\nH.H", x: 16, y: 1)
+        if motion.sparkle {
+            sprite.stamp(jump < 0 ? ".H.\nHHH\n.H." : "H.H\n.H.\nH.H", x: 16, y: 1)
         }
         if status == .approval { sprite.stamp("H\nH\n.\nH", x: 18, y: 2) }
         return sprite

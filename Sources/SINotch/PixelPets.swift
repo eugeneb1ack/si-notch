@@ -43,23 +43,20 @@ enum PixelPets {
         ]
     ]
 
-    static func frame(style: CompanionStyle, status: AgentStatus, phase: Int, jump: Int,
-                      blink: Bool, happy: Bool, sparkle: Bool, detailed: Bool) -> PixelCompanion {
+    static func frame(style: CompanionStyle, status: AgentStatus, motion: PixelMotion, detailed: Bool) -> PixelCompanion {
+        let phase = motion.phase, jump = motion.jump, blink = motion.blink
+        let happy = status == .completed || motion.greeting
         let scale = detailed ? 2 : 1
         var sprite = PixelCompanion(dimension: 20 * scale, style: style)
-        let active = status == .working || sparkle
-        let wave = (active && phase >= 2) || blink
+        let wave = status == .working && motion.wave
         let lift = jump * (style == .frog ? scale : 1)
         for (i, row) in (portraits[style] ?? []).enumerated() {
             for (j, pixel) in row.enumerated() where pixel != "." {
                 for x in [j + 1, 18 - j] {
                     let moves: Bool
                     switch style {
-                    case .fox: moves = i < 4 && x > 10
-                    case .frog: moves = i <= 3
-                    case .penguin, .dragon: moves = i >= 11 && (x < 4 || x > 15)
+                    case .penguin, .owl, .dragon: moves = i >= 11 && (x < 4 || x > 15)
                     case .octopus: moves = i >= 12 && (x < 5 || x > 14)
-                    case .owl: moves = i < 3 && x < 6
                     default: moves = false
                     }
                     let y = (i + 1) * scale + lift + (moves && wave ? 1 : 0)
@@ -103,11 +100,11 @@ enum PixelPets {
                 sprite.stamp("HHH....HHH\n..HH..HH..", x: 15, y: 10 + lift)
                 sprite.stamp("FFF\n.F.", x: 18, y: 21 + lift)
             case .frog:
-                sprite.stamp("..DD..\n.DH#D.\nDHH##D\n.DS#D.\n..DD..", x: 25, y: 3 + lift + (wave ? 1 : 0))
+                sprite.stamp("..DD..\n.DH#D.\nDHH##D\n.DS#D.\n..DD..", x: 25, y: 3 + lift)
                 sprite.stamp("D..D", x: 18, y: 16 + lift)
                 sprite.stamp("HHH..HH\n.H.....", x: 9, y: 7 + lift)
             case .octopus:
-                sprite.stamp(".DDD...DDD.\nDHH#DDD##HD\nD##SLLLS##D\n.DDSDDDSDD.", x: 21, y: 6 + lift + (wave ? 1 : 0))
+                sprite.stamp(".DDD...DDD.\nDHH#DDD##HD\nD##SLLLS##D\n.DDSDDDSDD.", x: 21, y: 6 + lift)
                 sprite.stamp("T..TTT\n..TT..", x: 11, y: 9 + lift)
                 sprite.stamp("PP..PP", x: 17, y: 27 + lift)
             case .dragon:
@@ -133,12 +130,12 @@ enum PixelPets {
                 sprite.stampTypingHands(style: style, phase: phase, jump: 0)
             } else {
                 sprite.stamp("KKKKKKKKKKKK\nKWWKWWKWWKWK", x: 4, y: 17)
-                sprite.stamp("HHH\n###", x: 5, y: 14 + phase % 2)
-                sprite.stamp("HHH\n###", x: 12, y: 15 - phase % 2)
+                sprite.stamp("HHH\n###", x: 5, y: phase % 4 < 2 ? 15 : 14)
+                sprite.stamp("HHH\n###", x: 12, y: phase % 4 < 2 ? 14 : 15)
             }
         }
-        if sparkle {
-            sprite.stamp(wave ? "H.H\n.H.\nH.H" : ".T.\nTTT\n.T.", x: 20 * scale - 4, y: 1)
+        if motion.sparkle {
+            sprite.stamp(jump < 0 ? "H.H\n.H.\nH.H" : ".T.\nTTT\n.T.", x: 20 * scale - 4, y: 1)
         }
         if status == .waiting || status == .approval {
             sprite.stamp(status == .approval ? ".P.\n.P.\n.P.\n...\n.P." : "MMM\n..M\n.M.\n...\n.M.",

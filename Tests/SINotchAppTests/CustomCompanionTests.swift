@@ -64,12 +64,14 @@ final class CustomCompanionTests: XCTestCase {
         let luna = try CustomCompanion.read(root.appendingPathComponent("docs/examples/companions/luna.json"))
         XCTAssertEqual(luna.frames.count, AgentStatus.allCases.count)
         XCTAssertEqual(luna.frames["working"]?.count, 4)
+        let poses = try XCTUnwrap(luna.frames["working"])
+        for pose in poses { XCTAssertEqual(pose.prefix(7), poses[0].prefix(7)) }
         XCTAssertEqual(try CustomCompanion.parse(luna.exported()), luna)
         // Optional contact sheets use the same backing pixels as the installed companion.
         guard let path = ProcessInfo.processInfo.environment["SI_NOTCH_SPRITE_EXPORT"] else { return }
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        for step in 0...3 {
+        for step in 0..<8 {
             let time = (Double(step) + 0.1) / 6
             for style in CompanionStyle.allCases.map(Optional.some) + [nil] {
                 let sprite = style.map { PixelCompanion.frame(style: $0, status: .working, time: time) }

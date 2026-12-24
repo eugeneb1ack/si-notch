@@ -80,7 +80,8 @@ struct CustomCompanion: Codable, Equatable {
         Include idle (2 frames: relaxed and blinking), working (4 seamless typing poses at 6 fps),
         waiting, approval, completed, failed and ended (1 frame each). Use a readable silhouette,
         one transparent cell of margin, expressive eyes, highlights, distinct paws, and a clear
-        gesture per state against black. Keep the desk fixed. Stagger paws and ear or tail movement.
+        gesture per state against black. Keep the desk, head and ears anchored. Alternate paws
+        on small arcs, one cell per step. Ease tail tips and check the wrap to the first frame.
         Validate row lengths, palette and frame counts programmatically, inspect a nearest-neighbor
         preview at actual size, and fix clipping before delivery. No scripts or external assets in JSON.
         """

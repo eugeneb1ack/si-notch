@@ -31,10 +31,31 @@ final class PixelCompanionTests: XCTestCase {
         for style in CompanionStyle.allCases {
             let frames = (0..<4).map { PixelCompanion.frame(style: style, status: .working, time: Double($0) / 6 + 0.01) }
             XCTAssertEqual(Set(frames.map(\.cells)).count, 4, style.rawValue)
-            XCTAssertEqual(frames[0], PixelCompanion.frame(style: style, status: .working, time: 4.0 / 6 + 0.01))
+            XCTAssertEqual(frames[0], PixelCompanion.frame(style: style, status: .working, time: 8.0 / 6 + 0.01))
             firstFrames.insert(frames[0].cells)
         }
         XCTAssertEqual(firstFrames.count, CompanionStyle.allCases.count)
+    }
+
+    func testTypingAndBlinkingNeverDisplaceAnEarOrHeadAccessory() {
+        for detailed in [false, true] {
+            for style in [CompanionStyle.cat, .fox, .owl, .frog, .dragon, .penguin, .octopus, .robot] {
+                func crown(_ time: Double) -> [Character] {
+                    let frame = PixelCompanion.frame(style: style, status: .working, time: time, detailed: detailed)
+                    let scale = detailed ? 2 : 1
+                    if style == .robot {
+                        // The beacon can pan. Both side panels stay anchored to the visor.
+                        return (6 * scale..<11 * scale).flatMap { y in
+                            (0..<5 * scale).flatMap { x in [frame[x, y], frame[frame.dimension - 1 - x, y]] }
+                        }
+                    }
+                    return Array(frame.cells.prefix(frame.dimension * 5 * scale))
+                }
+                let initial = crown(0)
+                let times = (0...8).map { Double($0) / 6 + 0.01 } + [5.5, 5.61]
+                XCTAssertTrue(times.allSatisfy { crown($0) == initial }, "\(style), detailed=\(detailed)")
+            }
+        }
     }
 
     func testReduceMotionFreezesAnimationButRetainsStateExpression() {

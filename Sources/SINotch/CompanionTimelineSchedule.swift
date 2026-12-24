@@ -36,7 +36,13 @@ struct CompanionTimelineSchedule: TimelineSchedule {
         let celebrating = status == .completed && time < celebrationEnd
         let greeting = greetingStart.map { time >= $0 && time < $0 + 0.8 } ?? false
         if let greetingStart, time < greetingStart { next = min(next, greetingStart) }
-        if status == .working || celebrating || greeting {
+        if celebrating && time < motion.startedAt + PixelMotion.settleAfter {
+            next = min(next, motion.startedAt + PixelMotion.settleAfter + 0.001)
+        }
+        if greeting, let greetingStart, time < greetingStart + PixelMotion.settleAfter {
+            next = min(next, greetingStart + PixelMotion.settleAfter + 0.001)
+        }
+        if status == .working {
             // Step just beyond a boundary so floating point rounding cannot
             // select the preceding sprite phase or a still-closed eye.
             next = min(next, (floor(time * 6) + 1) / 6 + 0.001)
