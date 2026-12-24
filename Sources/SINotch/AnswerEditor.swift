@@ -28,7 +28,9 @@ struct AnswerEditor: NSViewRepresentable {
     @Environment(\.isEnabled) private var enabled
 
     final class Input: NSTextView {
-        private let history = UndoManager()
+        // NSTextView.init(frame:) can re-enter the subclass initializer. Eager
+        // allocation leaves the first undo manager behind on that path.
+        private lazy var history = UndoManager()
         override var undoManager: UndoManager? { history }
         @objc func undo(_ sender: Any?) { history.undo() }
         @objc func redo(_ sender: Any?) { history.redo() }

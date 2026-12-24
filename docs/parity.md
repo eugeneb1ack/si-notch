@@ -2,6 +2,10 @@
 
 # Feature status
 
+## 2.0.0 beta 2
+
+Editable replies now create one undo manager on demand. A standalone AppKit check reproduced duplicate initialization and verified balanced allocation and release across 100 editors. This check does not cover long-running sessions.
+
 ## 2.0.0 beta 1
 
 The compact panel displays independent counts for work, pending replies and approvals, failures and completed sessions. An active companion continues typing while a separate alert marks an error. Six new companions join the four original styles.

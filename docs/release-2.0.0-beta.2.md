@@ -1,0 +1,1 @@
+- Fixed a small memory leak when opening questions with editable replies.

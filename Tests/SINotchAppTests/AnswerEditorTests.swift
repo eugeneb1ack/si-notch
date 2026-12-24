@@ -18,17 +18,22 @@ final class AnswerEditorTests: XCTestCase {
     @MainActor
     func testEditorsReleaseTheirUndoHistory() async throws {
         weak var released: AnswerEditor.Input?
+        weak var history: UndoManager?
         autoreleasepool {
             let input = AnswerEditor.Input(frame: .zero)
             input.allowsUndo = true
             input.insertText("draft", replacementRange: NSRange(location: 0, length: 0))
-            input.undoManager?.removeAllActions()
+            history = input.undoManager
+            XCTAssertNotNil(history)
+            XCTAssertTrue(history === input.undoManager)
+            history?.removeAllActions()
             released = input
         }
         // AppKit can hold even a detached NSTextView during deferred text processing.
-        for _ in 0..<40 where released != nil {
+        for _ in 0..<40 where released != nil || history != nil {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertNil(released)
+        XCTAssertNil(history)
     }
 }
