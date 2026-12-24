@@ -42,7 +42,10 @@ final class RequestDisclosureTests: XCTestCase {
             }
             let renderer = ImageRenderer(content: row.frame(width: wide ? 640 : 280)
                 .environment(\.locale, Locale(identifier: "ru")))
-            return try XCTUnwrap(renderer.cgImage).height
+            // Measure SwiftUI layout without instantiating a Metal-backed bitmap on headless Macs.
+            var height: CGFloat?
+            renderer.render { size, _ in height = size.height }
+            return Int(try XCTUnwrap(height).rounded(.up))
         }
 
         let regular = try height(expanded: false, wide: true, continuation: false)
