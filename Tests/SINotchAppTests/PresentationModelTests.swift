@@ -282,8 +282,14 @@ final class PresentationModelTests: XCTestCase {
         let model = makeModel()
         defer { model.shutdown() }
         model.hover(true)
+        let sampler = try XCTUnwrap(model.expansionTimer)
         model.defaults.set(false, forKey: "hoverExpand")
-        try await Task.sleep(for: .milliseconds(100))
+        // The timer and its MainActor callback can run after a sleeping test resumes.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while sampler.isValid && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(sampler.isValid)
         XCTAssertFalse(model.expanded)
         XCTAssertNil(model.expansionTimer)
         model.defaults.set(true, forKey: "hoverExpand")
