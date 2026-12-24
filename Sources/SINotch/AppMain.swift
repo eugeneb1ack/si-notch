@@ -286,7 +286,7 @@ final class AppModel: ObservableObject {
             case .approval, .waiting:
                 guard session.needsAttention else { continue }
                 summary.hasApproval = summary.hasApproval || session.status == .approval
-                summary.waiting += max(1, interactions(for: session.id).count + expiredQuestions(for: session).count)
+                summary.waiting += max(1, interactions(for: session.id).count)
             case .failed: summary.failed += 1
             case .completed: summary.completed += 1
             case .idle, .ended: summary.idle += 1
@@ -413,7 +413,7 @@ final class AppModel: ObservableObject {
     func attentionCount(in visible: [AgentSession]) -> Int {
         visible.reduce(0) { total, session in
             guard session.needsAttention else { return total }
-            return total + max(1, interactions(for: session.id).count + expiredQuestions(for: session).count)
+            return total + max(1, interactions(for: session.id).count)
         }
     }
     var workingCount: Int { sessions.filter { $0.status == .working }.count }
@@ -459,6 +459,11 @@ final class AppModel: ObservableObject {
         history.start(codexSessionsRoot: defaults.bool(forKey: "codexAutoDetect") ?
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions", isDirectory: true) : nil)
         detectedHarnesses = HarnessDiscoveryService().scan().detected
+        presenceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.remoteConnections.resumePendingRetries() }
+        })
         refreshAgentPresence()
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             presenceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -886,14 +891,51 @@ final class AppModel: ObservableObject {
             changed = true
         }
         for (id, requests) in codexInteractions where requests.contains(where: { $0.expiresAt <= monotonicNow }) {
-            receiveCodexInteractions(id, requests: requests.filter { $0.expiresAt > monotonicNow })
+            let remaining = requests.filter { $0.expiresAt > monotonicNow }
+            if requests.contains(where: \.local), let snapshot = localCodex[id] {
+                localCodex[id] = snapshot.excludingAnswered(answeredLocalRequests, at: monotonicNow)
+            }
+            receiveCodexInteractions(id, requests: remaining)
+            // Only retire the wait owned by this request and turn. A newer
+            // question, a separate permission hook or a failure must survive.
+            if remaining.isEmpty, pending[id] == nil, let session = store.sessions[id],
+               let owner = observedAttention[id]?.id,
+               requests.contains(where: { $0.id == owner && $0.turnID == session.turnID }),
+               session.status == .waiting || session.status == .approval {
+                if let thread = configuredThread(session) {
+                    let event = AgentEvent(sessionID: id, provider: "codex", kind: thread.attention ?? .working,
+                        id: "local-state:" + UUID().uuidString, turnID: thread.turn, attentionRequestID: thread.attentionID)
+                    if let data = try? JSONEncoder().encode(event) {
+                        receive(data, suppressPresentation: true, reply: { _ in })
+                    }
+                } else {
+                    observedAttention[id] = nil
+                    store.expireInteraction(sessionID: id)
+                    reminders.cancel(id)
+                    closeEmptyAttention()
+                }
+            }
             changed = true
+        }
+        // A passive question can outlive its observer. A confirmed thread,
+        // pending hook or independent reply channel always takes precedence.
+        for session in ordered where session.status == .waiting && session.needsAttention {
+            let id = session.id
+            guard store.sessions[id]?.status == .waiting, pending[id] == nil, codexInteractions[id] == nil,
+                  configuredThread(session)?.attention == nil else { continue }
+            let stale = observedAttention[id].map { monotonicNow - $0.seenAt >= 45 }
+                ?? (now.timeIntervalSince(session.updatedAt) >= 300)
+            if stale {
+                store.expireInteraction(sessionID: id)
+                reminders.cancel(id)
+                changed = true
+            }
         }
         // Retain identity after its freshness lease so a delayed heartbeat of
         // the same unresolved question cannot become a new reveal. Eligibility
         // still expires after 45 s; terminal events and removal clear identity.
         observedAttention = observedAttention.filter { store.sessions[$0.key] != nil }
-        if changed { resumeAutoDismiss() }
+        if changed { closeEmptyAttention(); resumeAutoDismiss() }
         let timeout = defaults.integer(forKey: "idleMinutes")
         // A mutating call on @Published sends objectWillChange even if the
         // reducer leaves every session untouched. Publish actual changes only.
@@ -907,7 +949,7 @@ final class AppModel: ObservableObject {
             for id in pruned { forgetCard(id) }
             closeEmptyAttention()
         }
-        let after = changedStore ? sessions : before
+        let after = changedStore || changed ? sessions : before
         if let selectedID, !after.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
             requestBrowseSessionID = nil
@@ -963,7 +1005,7 @@ final class AppModel: ObservableObject {
               let request = codexInteractions[id]?.first(where: {
                   $0.turnID == session.turnID && $0.method == "thread-follower-steer-turn" &&
                       $0.expiresAt > ProcessInfo.processInfo.systemUptime
-              }) ?? configuredThread(session)?.requests.first else { return false }
+              }) ?? configuredThread(session)?.requests.first(where: { $0.expiresAt > ProcessInfo.processInfo.systemUptime }) else { return false }
         let event = AgentEvent(sessionID: id, provider: "codex", kind: .waiting,
             turnID: request.turnID, attentionRequestID: request.id)
         guard let data = try? JSONEncoder().encode(event) else { return false }
@@ -1061,8 +1103,7 @@ final class AppModel: ObservableObject {
                     projectPath: current.path, targetURL: "codex://threads/\(id)", modelName: current.model,
                     turnID: current.turn, attentionRequestID: current.attentionID)
                 if let data = try? JSONEncoder().encode(event) {
-                    let expired = actionable.isEmpty && !current.requests.isEmpty
-                    receive(data, suppressPresentation: bootstrap || expired || current.attention == nil, reply: { _ in })
+                    receive(data, suppressPresentation: bootstrap || current.attention == nil, reply: { _ in })
                 }
             }
             if !actionable.isEmpty, store.sessions[id]?.status.isActive == true {
@@ -1074,11 +1115,21 @@ final class AppModel: ObservableObject {
 
     func receiveCodexInteractions(_ id: String, requests: [CodexInteraction], restoring: Bool = false) {
         guard defaults.bool(forKey: "codexAutoDetect") else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let requests = requests.filter { $0.expiresAt > now && $0.sessionID == id }
         let previous = codexInteractions[id] ?? []
         guard previous != requests else { return }
         codexInteractions[id] = requests.isEmpty ? nil : requests
         let active = Set(codexInteractions.values.flatMap { $0.map(\.id) })
         interactionErrors.formIntersection(active)
+        if requests.isEmpty, pending[id] == nil, let session = store.sessions[id], session.status == .waiting,
+           configuredThread(session)?.attention == nil, let owner = observedAttention[id]?.id,
+           previous.contains(where: { !$0.local && $0.id == owner && $0.turnID == session.turnID }) {
+            store.expireInteraction(sessionID: id)
+            reminders.cancel(id)
+            observedAttention[id] = nil
+            closeEmptyAttention()
+        }
         if let request = requests.first, pending[id] == nil, let session = store.sessions[id],
            session.provider == "codex", !sessionFilter.hides(path: session.projectPath, firstPrompt: session.firstPrompt) {
             let event = AgentEvent(sessionID: id, provider: "codex",
@@ -1440,6 +1491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var utilityStatusItemObservation: AnyCancellable?
     private var reconciliationDemandObservation: AnyCancellable?
     private(set) var statusIconStyle: CompanionStyle?
+    private var statusCustomPet: CustomCompanion?
     var settingsWindow: NSWindow?
     private var allowLegacyOverlay = true
     private var transientCloseWatchdog: Task<Void, Never>?
@@ -2097,10 +2149,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func screenID(_ s: NSScreen) -> String { String(describing: s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "main") }
     func refreshStatusIcon() {
         guard let button = statusItem?.button else { return }
-        let style = CompanionStyle(rawValue: model.defaults.string(forKey: "companionStyle") ?? "") ?? .robot
-        guard statusIconStyle != style else { return }
-        button.image = StatusBarIcon.make(style: style)
+        let selection = model.defaults.string(forKey: "companionStyle") ?? ""
+        let style = CompanionStyle(rawValue: selection) ?? .robot
+        let pet = selection.hasPrefix("custom:") ? CustomCompanionLibrary.shared.selected(selection)?.pet : nil
+        guard statusIconStyle != style || pet != statusCustomPet else { return }
+        if let pet, let image = CompanionRaster.image(sprite: pet.sprite(status: .idle, time: 0, greeting: false, reduceMotion: true),
+                                                      pose: .target(.idle), customColors: pet.colors) {
+            button.image = NSImage(cgImage: image, size: NSSize(width: 18, height: 18))
+        } else {
+            button.image = StatusBarIcon.make(style: style)
+        }
         statusIconStyle = style
+        statusCustomPet = pet
     }
 
     func windowDidMove(_ notification: Notification) {

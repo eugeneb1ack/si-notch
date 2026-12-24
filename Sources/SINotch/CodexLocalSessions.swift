@@ -118,11 +118,10 @@ struct CodexLocalSession: Equatable {
 
     // IDs are fingerprints of the thread, turn, message and pending questions.
     // A delayed read can still contain a reply the daemon just confirmed.
-    func excludingAnswered(_ ids: Set<String>) -> Self {
-        guard !ids.isEmpty else { return self }
-        let remaining = requests.filter { !ids.contains($0.id) }
+    func excludingAnswered(_ ids: Set<String>, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Self {
+        let remaining = requests.filter { !ids.contains($0.id) && $0.expiresAt > now }
         guard remaining.count != requests.count || attentionID.map(ids.contains) == true else { return self }
-        let next = remaining.first { $0.expiresAt > ProcessInfo.processInfo.systemUptime } ?? remaining.first
+        let next = remaining.first
         let approval = attention == .approvalRequested
         return Self(id: id, turn: turn, model: model, effort: effort, title: title, path: path, requests: remaining,
             attention: approval ? .approvalRequested : next == nil ? nil : .waiting,
@@ -231,10 +230,11 @@ enum CodexLocalSessions {
             for var request in state.requests(sessionID: id, knownAnswers: hint.partialAnswers) where !request.isApproval {
                 guard let call = request.asyncCallID, let stamp = hint.questions[call],
                       now.timeIntervalSince(stamp) >= -1 else { continue }
-                // The five-minute deadline disables replies, not visibility.
-                // Keep the original deadline even across monitor refreshes.
-                request.expiresAt = previous?.requests.first(where: { $0.id == request.id })?.expiresAt ??
-                    (uptime + 300 - max(0, now.timeIntervalSince(stamp)))
+                // Uptime pauses during sleep. Honor the earlier wall-clock limit on wake
+                // without changing request identity for minor clock drift.
+                let deadline = uptime + 300 - max(0, now.timeIntervalSince(stamp))
+                let original = previous?.requests.first(where: { $0.id == request.id })?.expiresAt ?? deadline
+                request.expiresAt = original - deadline > 1 ? deadline : original
                 request.local = true
                 requests.append(request)
             }

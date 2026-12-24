@@ -19,6 +19,42 @@ final class AttentionQueueTests: XCTestCase {
     }
 
     @MainActor
+    func testDeadlinesPruneOnlyTheirOwnQuestionAndDraftWithoutNeedingNewEvents() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        var first = question("first")
+        first.expiresAt = lifetime - 60
+        let second = question("second")
+        model.receiveLocalSessions(snapshot([first, second]), bootstrap: false)
+        model.rememberDraft(["q": "old"], for: first.presentation)
+        model.rememberDraft(["q": "keep"], for: second.presentation)
+        model.tick(at: first.expiresAt)
+        XCTAssertNil(model.interactionDrafts[first.id])
+        XCTAssertEqual(model.interactionDrafts[second.id]?["q"], "keep")
+        XCTAssertEqual(model.attentionItems.map(\.id.requestID), [second.id])
+        model.tick(at: second.expiresAt)
+        XCTAssertTrue(model.attentionItems.isEmpty)
+        XCTAssertTrue(model.interactionDrafts.isEmpty)
+        XCTAssertEqual(model.workingCount, 1)
+        XCTAssertNil(model.attentionIdentity(id))
+        XCTAssertFalse(model.showingAttention)
+    }
+
+    @MainActor
+    func testSilentObserverLosesAttentionButLiveQuestionKeepsItsOwnDeadline() throws {
+        let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
+        defer { model.shutdown() }
+        let passive = AgentEvent(sessionID: "other", provider: "codex", kind: .waiting, attentionRequestID: "gone")
+        model.receive(try JSONEncoder().encode(passive)) { _ in }
+        model.receiveLocalSessions(snapshot([question("live")]), bootstrap: false)
+        XCTAssertEqual(model.attentionCount, 2)
+        model.tick(at: ProcessInfo.processInfo.systemUptime + 46)
+        XCTAssertEqual(model.attentionItems.map(\.id.sessionID), [id])
+        XCTAssertEqual(model.compactSummary.waiting, 1)
+        XCTAssertEqual(model.store.sessions["other"]?.status, .idle)
+    }
+
+    @MainActor
     func testLiveQuestionSurvivesOtherToolsAndNewRequestsAreAudible() throws {
         let defaults = UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!
         var cues = 0
@@ -217,16 +253,13 @@ final class AttentionQueueTests: XCTestCase {
     }
 
     @MainActor
-    func testReopeningPrioritizesActionableRequestOverExpiredSelectionWithoutStealingDraft() throws {
+    func testStaleSnapshotOnlyShowsLiveQuestionsWithoutStealingDraft() throws {
         let model = AppModel(defaults: UserDefaults(suiteName: "si-notch.tests." + UUID().uuidString)!)
         defer { model.shutdown() }
         var expired = question("old")
         expired.expiresAt = 0
         model.receiveLocalSessions(snapshot([expired]), bootstrap: true)
-        model.activeFilter = "Внимание"
-        model.setExpanded(true)
-        model.selectAttention(try XCTUnwrap(model.attentionItems.first?.id))
-        model.setExpanded(false)
+        XCTAssertTrue(model.attentionItems.isEmpty)
         let fresh = question("new")
         model.receiveLocalSessions(snapshot([expired, fresh]), bootstrap: false)
         XCTAssertTrue(model.expanded)

@@ -6,9 +6,11 @@ import SINotchCore
 struct PixelCompanion: Hashable {
     static let side = 20
     let dimension: Int
+    let style: CompanionStyle?
     private(set) var cells: [Character]
 
-    init(dimension: Int = Self.side) {
+    init(dimension: Int = Self.side, style: CompanionStyle? = nil) {
+        self.style = style
         self.dimension = dimension
         cells = Array(repeating: Character("."), count: dimension * dimension)
     }
@@ -43,30 +45,26 @@ struct PixelCompanion: Hashable {
     }
 
     mutating func stampTypingHands(style: CompanionStyle, phase: Int, jump: Int) {
+        // Shoulders stay attached while the wrists move in an arc over the key bed.
         let hand: String
         switch style {
-        case .fox: hand = "..DDD...\n.DFFFD..\nDFFFFFD.\nDMMMMMD.\n.DBDBD..\n..DDD..."
-        case .frog: hand = "........\n..D##D..\n.DH###D.\nD######D\nD#D##D#D\n.D.DD.D."
-        case .penguin: hand = "DD......\nD#DD....\nDH##DD..\n.DS###D.\n..DSS##D\n...DDDD."
-        case .owl: hand = ".DD.....\nDFFDD...\nDHHFFD..\nDBF#BFD.\n.DBDDBD.\n..D..D.."
-        case .octopus: hand = "..DDDD..\n.DH###D.\n.D##D#D.\nD##D.D..\nDPPD....\n.DD....."
-        case .dragon: hand = "..DDD...\n.DH##D..\n.D####D.\nD######D\nDMDMDDMD\nM..M..M."
-        case .cat:
-            hand = "..DDDD..\n.DHH##D.\nDH#####D\nD##S#S#D\n.D#####D\n..DDDDD."
-        case .robot:
-            // Flat wrist, metal palm, and two square jointed fingers.
-            hand = ".DDDDDD.\n.DHHHHD.\n.DKKKKD.\n.DHKHKD.\n.D#K#KD.\n.DDDDDD."
-        case .sprout:
-            // A pointed leaf with one diagonal vein.
-            hand = ".D......\n.DHD....\n..DSHD..\n..DHSHD.\n...DHSD.\n....DD.."
-        case .ghost:
-            // Smooth sheet-like flippers: no digits or paw markings.
-            hand = "..DD....\n.DCCD...\nDCMMCD..\nDCCCCCD.\n.DCCCCD.\n..DDDD.."
+        case .cat: hand = "..DDD....\n.DHH#D...\nDH###SD..\nDH##MMMD.\nD##MTMMMD\n.SDMMFMMD\n..DDDDDD."
+        case .robot: hand = ".DDD.....\nDTTCD....\nDTC#SDD..\n.SDDTTTD.\n..DTCC#SD\n..DH#S#SD\n...DDDDD."
+        case .sprout: hand = ".DD......\n.DHD.....\n.DH#D....\n..DH#D...\n..DHS#D..\n...D#S#D.\n....DDDD."
+        case .ghost: hand = ".........\n..DD.....\n.DCCD....\nDCMMCD...\nDCCCCCD..\n.DCCCCCD.\n..DDDDD.."
+        case .fox: hand = ".BBB.....\nBMFFB....\nBFFFFB...\n.BFFFBBD.\n.BBBMMMDB\n..BTMMMBB\n...BBBBB."
+        case .frog: hand = ".........\n..DD.....\n.DH#D....\n.DH##D...\n.D####DD.\nD##D##D#D\n.D..D..D."
+        case .penguin: hand = "DD.......\nDHD......\nDH#DD....\n.DH##DD..\n..D###SD.\n...DSSSSD\n....DDDD."
+        case .owl: hand = ".BBB.....\n.BMFB....\nBFFFFB...\n.BMFFFB..\n.BFFMFFB.\n..BFBFBFB\n...B.B.B."
+        case .octopus: hand = "....DD...\n...DH#D..\n..DH##D..\n.DH##D...\nDH##DD.D.\nD##PP##D.\n.DDDDDD.."
+        case .dragon: hand = "..DDD....\n.DH##D...\n.DH###D..\n.D#####D.\nD#######D\nD#MT#MTSD\n.DM.DM.D."
         }
-        let right = style == .cat ? hand : hand.split(separator: "\n")
-            .map { String($0.reversed()) }.joined(separator: "\n")
-        stamp(hand, x: 9, y: 28 + jump + (phase % 2 == 0 ? 0 : 1))
-        stamp(right, x: 23, y: 28 + jump + (phase % 2 == 1 ? 0 : 1))
+        let right = hand.split(separator: "\n").map { String($0.reversed()) }.joined(separator: "\n")
+        let offsets = [(0, 1), (1, 0), (1, 2), (0, 0)]
+        let left = offsets[phase % 4], other = offsets[(phase + 2) % 4]
+        let base = style == .sprout ? 28 : 27
+        stamp(hand, x: 7 + left.0, y: base + jump + min(28 - base, left.1 - 1))
+        stamp(right, x: 24 - other.0, y: base + jump + min(28 - base, other.1 - 1))
     }
 
     static func frame(style: CompanionStyle, status: AgentStatus, time: TimeInterval,
@@ -83,7 +81,7 @@ struct PixelCompanion: Hashable {
         let celebrating = status == .completed && stateAge >= 0 && stateAge < 0.7
         let jump = !reduceMotion && (greeting || celebrating) && phase % 2 == 1 ? -1 : 0
         let blink = !reduceMotion && time.truncatingRemainder(dividingBy: 5.6) > 5.43
-        var sprite = PixelCompanion()
+        var sprite = PixelCompanion(style: style)
         var eyeX = 6, eyeY = 8 + jump, eyeDistance = 6
         switch style {
         case .fox, .frog, .penguin, .owl, .octopus, .dragon:
@@ -120,20 +118,22 @@ struct PixelCompanion: Hashable {
             sprite.stamp(working && phase >= 2 ? "HH" : "##", x: 9, y: 2 + jump)
             sprite.stamp("SS\nSS", x: 9, y: 3 + jump)
             sprite.stamp("""
-            .##########.
-            #HH#########
-            #EEEEEEEEEE#
-            #EEEEEEEEEE#
-            #EEEEEEEEEE#
-            #EEEEEEEEEE#
-            .##########.
-            ..SSSSSSSS..
-            ..########..
-            ..###HH###..
-            ..SSSSSSSS..
+            ...TTTTTT...
+            .TTTTTTTTTC.
+            TTEEEEEEEEC#
+            TEEEEEEEEEEC
+            TEEEEEEEEEEC
+            CEEEEEEEEEEC
+            .CEEEEEEEEC.
+            ..CCCCCCCC..
+            ...D####D...
+            ..TC#TT#CT..
+            ..CC####CC..
             """, x: 4, y: 5 + jump)
             if !working { sprite.stamp("HHH..HHH", x: 6, y: 16 + jump) }
             eyeX = 7; eyeDistance = 4
+            sprite.stamp("#\nH\nS", x: 3, y: eyeY)
+            sprite.stamp("#\nH\nS", x: 16, y: eyeY)
         case .sprout:
             let sway = working && phase >= 2 ? 1 : 0
             sprite.stamp("""

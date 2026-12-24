@@ -56,13 +56,19 @@ enum PixelCat {
         let celebrating = status == .completed && stateAge >= 0 && stateAge < 0.7
         let jump = !reduceMotion && (greeting || celebrating) && phase % 2 == 1 ? -1 : 0
         let blink = !reduceMotion && time.truncatingRemainder(dividingBy: 5.6) > 5.43
-        var sprite = PixelCompanion(dimension: 40)
+        var sprite = PixelCompanion(dimension: 40, style: .cat)
         let tails = [
             "..DDD..\n.DHHHD.\nDH###D.\nDH###D.\n.D###D.\n..D##D.\n..D##D.\n.D##D..\nD###D..\n###D...\nDDD....",
             "...DDD.\n..DHHHD\n.DH###D\n.DH###D\n..D###D\n..D##D.\n..D##D.\n.D##D..\nD###D..\n###D...\nDDD...."
         ]
         sprite.stamp(tails[working && phase >= 2 ? 1 : 0], x: 31, y: 22 + jump)
         sprite.stamp(portrait, x: 0, y: jump)
+        if !reduceMotion && (blink || (working && phase == 2) || (greeting && phase == 1)) {
+            for y in 2...7 {
+                for x in 5...13 { sprite.block(".", x: x, y: y + jump, scale: 1) }
+            }
+            sprite.stamp(".DDDD......\n.DHH#DD....\n..DHPPHD...\n..DHPPPHDD.\n..DHPPPP##D", x: 3, y: 3 + jump)
+        }
         if status == .completed || greeting || blink || status == .ended {
             let eyes = status == .completed || greeting
                 ? "####\n#EE#\nE##E\n####\n####"
@@ -80,7 +86,7 @@ enum PixelCat {
             sprite.stampKeyboard()
             sprite.stampTypingHands(style: .cat, phase: phase, jump: jump)
         } else {
-            sprite.stamp("DHHHHHD....DHHHHHD\nD#####D....D#####D\n.DDDDD......DDDDD.", x: 11, y: 33 + jump)
+            sprite.stamp(".DDDDD....DDDDD.\nDHHMMMD..DMMMHHD\nDMMFMMD..DMMFMMD\n.DDDDD....DDDDD.", x: 12, y: 32 + jump)
         }
         if (greeting || celebrating) && !reduceMotion {
             sprite.stamp(phase < 2 ? "..H..\n..H..\nHHHHH\n..H..\n..H.." : "H...H\n.H.H.\n..H..\n.H.H.\nH...H", x: 34, y: 2)

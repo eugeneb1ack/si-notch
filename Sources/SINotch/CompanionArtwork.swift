@@ -15,13 +15,14 @@ struct CompanionArtwork: NSViewRepresentable {
         var reduceMotion: Bool
         var previewTime: TimeInterval?
         var displayScale: Double
+        var custom: CustomCompanion? = nil
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.status == rhs.status && lhs.style == rhs.style &&
             lhs.motion.source == rhs.motion.source && lhs.motion.target == rhs.motion.target &&
             lhs.motion.startedAt == rhs.motion.startedAt && lhs.greetingStartedAt == rhs.greetingStartedAt &&
             lhs.reduceMotion == rhs.reduceMotion && lhs.previewTime == rhs.previewTime &&
-            lhs.displayScale == rhs.displayScale
+            lhs.displayScale == rhs.displayScale && lhs.custom == rhs.custom
         }
     }
 
@@ -94,9 +95,12 @@ struct CompanionArtwork: NSViewRepresentable {
             let time = config.previewTime ?? date.timeIntervalSinceReferenceDate
             let pose = config.previewTime == nil
                 ? config.motion.value(at: time, reduceMotion: config.reduceMotion) : CompanionPose.target(config.status)
-            let sprite = PixelCompanion.frame(style: config.style, status: config.status, time: time,
+            let greetingAge = config.greetingStartedAt.map { max(0, date.timeIntervalSince($0)) }
+            let sprite = config.custom?.sprite(status: config.status, time: time,
+                greeting: (greetingAge ?? 1) < 0.8, reduceMotion: config.reduceMotion)
+                ?? PixelCompanion.frame(style: config.style, status: config.status, time: time,
                 stateAge: config.previewTime ?? max(0, time - config.motion.startedAt),
-                greetingAge: config.greetingStartedAt.map { max(0, date.timeIntervalSince($0)) },
+                greetingAge: greetingAge,
                 reduceMotion: config.reduceMotion,
                 detailed: min(bounds.width, bounds.height) * config.displayScale >= 40)
             let grid = PixelCompanionLayout(width: bounds.width, height: bounds.height,
@@ -107,7 +111,7 @@ struct CompanionArtwork: NSViewRepresentable {
                 width: Double(sprite.dimension) * grid.cell, height: Double(sprite.dimension) * grid.cell)
             spriteLayer.contentsScale = config.displayScale
             spriteLayer.contents = CompanionRaster.image(sprite: sprite, pose: pose,
-                pixelsPerCell: Int((grid.cell * config.displayScale).rounded()))
+                pixelsPerCell: Int((grid.cell * config.displayScale).rounded()), customColors: config.custom?.colors)
             spriteLayer.opacity = Float(pose.opacity)
             CATransaction.commit()
 

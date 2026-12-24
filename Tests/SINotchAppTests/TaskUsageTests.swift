@@ -4,6 +4,15 @@ import SINotchCore
 @testable import SINotch
 
 final class TaskUsageTests: XCTestCase {
+    func testCompositionDoesNotCountCacheOrReasoningTwice() {
+        let first = TokenCounts(input: 80, output: 20, cached: 60, cacheWrite: 10, reasoning: 11)
+        XCTAssertEqual(TokenComposition(first).parts.map(\.value), [20, 60, 20])
+        let mixed = first.adding(TokenCounts(input: 10, output: 2))
+        XCTAssertEqual(TokenComposition(mixed).parts.map(\.value), [90, 22])
+        XCTAssertEqual(TokenComposition(.zero).parts.map(\.value), [0, 0, 0])
+        XCTAssertEqual(TokenComposition(TokenCounts(input: 1, output: 7, cached: 3)).parts.map(\.value), [1, 7])
+    }
+
     private let date = Date(timeIntervalSince1970: 1_792_641_600)
     private func temporary() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("task-usage-" + UUID().uuidString)
@@ -247,6 +256,8 @@ final class TaskUsageTests: XCTestCase {
         controller.setPresentationVisible(false, client: settings)
         XCTAssertFalse(controller.projectionReady)
         XCTAssertTrue(controller.tasks.isEmpty)
+        XCTAssertTrue(controller.sessionTotals.isEmpty)
+        XCTAssertTrue(controller.taskTotals.isEmpty)
         let backgroundCommit = await commit(event("root", "t", "during", 50, 5))
         XCTAssertTrue(backgroundCommit)
         XCTAssertTrue(controller.sessions.isEmpty)
@@ -259,6 +270,9 @@ final class TaskUsageTests: XCTestCase {
         controller.setPresentationVisible(true, client: settings)
         try await waitUntil { controller.projectionReady }
         XCTAssertEqual(controller.task(session: key("root"), turn: "t")?.counts?.total, 165)
+        XCTAssertEqual(controller.taskTotals[UsageTask.key(session: key("root"), turn: "t")]?.total, 165)
+        XCTAssertEqual(controller.sessionTotals[key("root")]?.total, 165)
+        XCTAssertEqual(controller.total(controller.sessions)?.total, 165)
         controller.setPresentationVisible(false, client: settings)
         XCTAssertTrue(controller.tasks.isEmpty)
     }

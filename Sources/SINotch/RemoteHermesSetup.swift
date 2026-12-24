@@ -105,8 +105,16 @@ struct RemoteHermesSetupClient {
         let arguments = try Self.arguments(host: command.host, pythonPath: pythonPath, source: source)
         let input = try JSONSerialization.data(withJSONObject: ["socket_path": command.remoteSocketPath])
         let output = try await execute(arguments: arguments, input: input, deadline: min(timeout, 15))
+        try Self.validateSocketRecovery(output)
+    }
+
+    static func validateSocketRecovery(_ output: Data) throws {
         guard let response = try? JSONSerialization.jsonObject(with: output) as? [String: Any],
-              response["ok"] as? Bool == true else { throw RemoteSetupError.invalidResponse }
+              let ok = response["ok"] as? Bool else { throw RemoteSetupError.invalidResponse }
+        if !ok {
+            guard let reason = response["error"] as? String else { throw RemoteSetupError.invalidResponse }
+            throw RemoteSetupError.remote(reason)
+        }
     }
 
     /// Snapshot scheduling metadata only. Never call a scheduler or launch a job.

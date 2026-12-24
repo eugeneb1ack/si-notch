@@ -46,19 +46,20 @@ enum PixelPets {
     static func frame(style: CompanionStyle, status: AgentStatus, phase: Int, jump: Int,
                       blink: Bool, happy: Bool, sparkle: Bool, detailed: Bool) -> PixelCompanion {
         let scale = detailed ? 2 : 1
-        var sprite = PixelCompanion(dimension: 20 * scale)
+        var sprite = PixelCompanion(dimension: 20 * scale, style: style)
         let active = status == .working || sparkle
-        let wave = active && phase >= 2
+        let wave = (active && phase >= 2) || blink
         let lift = jump * (style == .frog ? scale : 1)
         for (i, row) in (portraits[style] ?? []).enumerated() {
             for (j, pixel) in row.enumerated() where pixel != "." {
                 for x in [j + 1, 18 - j] {
                     let moves: Bool
                     switch style {
-                    case .fox: moves = i < 3 && x > 10
+                    case .fox: moves = i < 4 && x > 10
+                    case .frog: moves = i <= 3
                     case .penguin, .dragon: moves = i >= 11 && (x < 4 || x > 15)
                     case .octopus: moves = i >= 12 && (x < 5 || x > 14)
-                    case .owl: moves = i < 4
+                    case .owl: moves = i < 3 && x < 6
                     default: moves = false
                     }
                     let y = (i + 1) * scale + lift + (moves && wave ? 1 : 0)
@@ -86,21 +87,32 @@ enum PixelPets {
         if detailed {
             switch style {
             case .fox:
+                sprite.stamp("FFF\n.FF\n..F", x: 6, y: 10 + lift)
+                sprite.stamp("FFF\nFF.\nF..", x: 31, y: 10 + lift)
+                sprite.stamp("LLLSSLLLLSSLLL\nSLLLLLLSSLLLLS\n..SSSSSSSSSS..", x: 13, y: 24 + lift)
                 sprite.stamp("HHHH..HHHH\n.HH....HH.", x: 15, y: 10 + lift)
                 sprite.stamp("EE..EE\n.EEEE.", x: 17, y: 18 + lift)
             case .penguin:
+                sprite.stamp("LLS\nLLS\nHHS\nLLS\nSSS", x: 25 + (wave ? 1 : 0), y: 26 + lift)
                 sprite.stamp("...HHH\n..HHHH\nHHHH..", x: 16, y: 3 + lift)
-                sprite.stamp("##SS##SS##SS##SS##\nSS##SS##SS##SS##SS", x: 11, y: 24 + lift)
+                sprite.stamp("LLSSLLSSLLSSLLSSLL\nSSLLSSLLSSLLSSLLSS", x: 11, y: 24 + lift)
             case .owl:
+                for x in [9, 21] {
+                    sprite.stamp("..BBBBBB..\n.BTTTTTTB.\nBT......TB\nB........B\nB........B\nB........B\nB........B\nBT......TB\n.BMMMMMMB.\n..BBBBBB..", x: x, y: 11 + lift)
+                }
                 sprite.stamp("HHH....HHH\n..HH..HH..", x: 15, y: 10 + lift)
                 sprite.stamp("FFF\n.F.", x: 18, y: 21 + lift)
             case .frog:
+                sprite.stamp("..DD..\n.DH#D.\nDHH##D\n.DS#D.\n..DD..", x: 25, y: 3 + lift + (wave ? 1 : 0))
                 sprite.stamp("D..D", x: 18, y: 16 + lift)
                 sprite.stamp("HHH..HH\n.H.....", x: 9, y: 7 + lift)
             case .octopus:
+                sprite.stamp(".DDD...DDD.\nDHH#DDD##HD\nD##SLLLS##D\n.DDSDDDSDD.", x: 21, y: 6 + lift + (wave ? 1 : 0))
                 sprite.stamp("T..TTT\n..TT..", x: 11, y: 9 + lift)
                 sprite.stamp("PP..PP", x: 17, y: 27 + lift)
             case .dragon:
+                sprite.stamp("F..F\n.FF.", x: 18, y: 8 + lift)
+                sprite.stamp("FF..FF\n.FFFF.", x: 17, y: 27 + lift)
                 sprite.stamp(".MM..MM..MM.\n..M..MM..M..", x: 14, y: 5 + lift)
                 if happy { sprite.stamp(".M.\nMFM\n.F.", x: 32, y: 18 + lift) }
             default: break

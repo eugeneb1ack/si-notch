@@ -3,6 +3,19 @@ import SINotchCore
 @testable import SINotch
 
 final class CompactIndicatorTests: XCTestCase {
+    func testCommonCombinationsLeaveAGapBeforeMenuExtras() {
+        var summary = CompactSummary(working: 5)
+        XCTAssertEqual(summary.width, 19)
+        summary.waiting = 2
+        XCTAssertEqual(summary.width, 19)
+        summary.failed = 1
+        XCTAssertEqual(summary.width, 19)
+        summary.completed = 9
+        XCTAssertEqual(summary.width, 19)
+        summary.waiting = 10
+        XCTAssertEqual(summary.width, 24)
+    }
+
     func testOnlyNonzeroCategoriesAppearInStableOrder() {
         var summary = CompactSummary()
         XCTAssertTrue(summary.indicators.isEmpty)

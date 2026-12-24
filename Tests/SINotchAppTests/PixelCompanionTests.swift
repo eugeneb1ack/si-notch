@@ -4,7 +4,7 @@ import SINotchCore
 
 final class PixelCompanionTests: XCTestCase {
     func testEveryStateAndFrameUsesPaletteAndStaysInsideCanvas() {
-        let palette = Set(".#HSETDMPKWFCB")
+        let palette = Set(".#HSETDMPKWFCBLVI")
         for style in CompanionStyle.allCases {
             for status in AgentStatus.allCases {
                 for tick in 0..<40 {
@@ -30,7 +30,7 @@ final class PixelCompanionTests: XCTestCase {
         var firstFrames = Set<[Character]>()
         for style in CompanionStyle.allCases {
             let frames = (0..<4).map { PixelCompanion.frame(style: style, status: .working, time: Double($0) / 6 + 0.01) }
-            XCTAssertGreaterThan(Set(frames.map(\.cells)).count, 1, style.rawValue)
+            XCTAssertEqual(Set(frames.map(\.cells)).count, 4, style.rawValue)
             XCTAssertEqual(frames[0], PixelCompanion.frame(style: style, status: .working, time: 4.0 / 6 + 0.01))
             firstFrames.insert(frames[0].cells)
         }

@@ -3,6 +3,51 @@ import XCTest
 @testable import SINotch
 
 final class RemoteConnectionTests: XCTestCase {
+    func testSocketRecoveryKeepsBusyListenerDistinctFromUnsafePath() throws {
+        for (reason, retry) in [("Socket is active; disconnect its existing connection first", true),
+                                ("Unsafe socket directory ancestor", false)] {
+            let data = try JSONSerialization.data(withJSONObject: ["ok": false, "error": reason])
+            XCTAssertThrowsError(try RemoteHermesSetupClient.validateSocketRecovery(data)) { error in
+                guard case RemoteSetupError.remote(let detail) = error else { return XCTFail("Missing socket diagnostic") }
+                XCTAssertEqual(RemoteSSHForwardConfirmation.isTransientFailure(detail), retry)
+            }
+        }
+    }
+
+    @MainActor
+    func testWakeSkipsBackoffWithoutReconnectingHealthyOrManuallyStoppedTunnels() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ssh = dir.appendingPathComponent("ssh"), marker = dir.appendingPathComponent("attempt")
+        try """
+        #!/bin/sh
+        echo start >> '\(marker.path)'
+        [ "$(wc -l < '\(marker.path)')" -ge 2 ] || exit 255
+        echo 'debug1: remote forward success for: listen /remote/e.sock:-2, connect /local/e.sock:-2' >&2
+        exec cat >/dev/null
+        """.write(to: ssh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
+        let controller = RemoteConnectionController(defaults: nil, sshExecutable: ssh,
+            retryDelays: [30], socketAvailable: { _ in true })
+        defer { controller.disconnect() }
+        controller.host = "fixture"
+        controller.remoteSocketPath = "/remote/e.sock"
+        controller.connect(localSocketPath: "/local/e.sock")
+        for _ in 0..<200 where controller.state != .retrying { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(controller.state, .retrying)
+        controller.resumePendingRetry()
+        controller.resumePendingRetry()
+        for _ in 0..<200 where controller.state != .connected { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(controller.state, .connected)
+        controller.resumePendingRetry()
+        XCTAssertEqual(controller.state, .connected)
+        controller.disconnect()
+        controller.resumePendingRetry()
+        XCTAssertEqual(controller.state, .disconnected)
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "start\nstart\n")
+    }
+
     func testSSHArgumentsUsePrivateReverseUnixSocketAndKnownHost() throws {
         let command = try RemoteSSHCommand(host: "alice@build-box",
                                            remoteSocketPath: "/home/alice/.si-notch/run/events.sock",
@@ -184,7 +229,8 @@ final class RemoteConnectionTests: XCTestCase {
 
     @MainActor
     func testSocketRecoveryRetriesAfterTransientSSHFailures() async throws {
-        for failure in [RemoteSetupError.timedOut, .remote("ssh: connect to host fixture: Operation timed out")] {
+        for failure in [RemoteSetupError.timedOut, .remote("ssh: connect to host fixture: Operation timed out"),
+                        .remote("Socket is active; disconnect its existing connection first")] {
             try await assertForwardRecovery(recoveryFails: false, transientRecoveryFailure: failure)
         }
     }

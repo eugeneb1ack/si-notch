@@ -5,6 +5,7 @@ struct CompanionSettingsView: View {
     @AppStorage("appLanguage") private var appLanguage = "auto"
     @AppStorage("companionStyle") private var savedStyle = CompanionStyle.robot.rawValue
     @AppStorage("showCompanion") private var showCompanion = true
+    @ObservedObject private var library = CustomCompanionLibrary.shared
     @State private var previewStatus: AgentStatus = .working
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -13,17 +14,18 @@ struct CompanionSettingsView: View {
 
     var body: some View {
         let _ = appLanguage
+        let custom = library.selected(savedStyle)?.pet
         VStack(alignment: .leading, spacing: 16) {
             Text(L10n.tr("companion.description"))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 
             HStack(spacing: 20) {
-                CompanionView(status: previewStatus, size: 94, style: selectedStyle)
-                    .id(selectedStyle)
+                CompanionView(status: previewStatus, size: 94, style: selectedStyle, custom: custom)
+                    .id(savedStyle)
                     .transition(.opacity)
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(L10n.tr(selectedStyle.displayNameKey))
+                    Text(custom?.name ?? L10n.tr(selectedStyle.displayNameKey))
                         .font(.system(size: 17, weight: .medium))
                     Picker(L10n.tr("companion.previewStatus"), selection: $previewStatus) {
                         ForEach(AgentStatus.allCases, id: \.rawValue) { status in
@@ -34,9 +36,11 @@ struct CompanionSettingsView: View {
                 Spacer(minLength: 0)
             }.padding(.vertical, 8)
 
+            CustomCompanionSettings(library: library, selection: $savedStyle, visible: $showCompanion)
+
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(CompanionStyle.allCases) { style in
-                    let selected = selectedStyle == style
+                    let selected = custom == nil && selectedStyle == style
                     Button {
                         savedStyle = style.rawValue
                         showCompanion = true

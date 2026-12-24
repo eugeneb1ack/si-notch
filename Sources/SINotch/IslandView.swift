@@ -638,16 +638,29 @@ private struct SessionUsageButton: View {
         let _ = appLanguage
         let key = UsageSession.key(provider: session.provider, connection: session.connectionID, session: session.id)
         let tokenRow = usage.task(session: key, turn: session.turnID)
-        Button { openUsage(tokenRow?.id ?? key) } label: {
-            HStack {
-                Label(L10n.tr("task.tokens"), systemImage: "chart.bar")
-                Spacer()
-                Text(tokenRow?.counts.map { TokenFormat.compact($0.total) } ?? "—").monospacedDigit()
-                if tokenRow?.partial == true { Image(systemName: "info.circle").help(L10n.tr("tokens.partial")) }
-                Image(systemName: "chevron.right")
+        let sessionRow = usage.session(session)
+        HStack(spacing: 8) {
+            if let tokenRow {
+                link("task.tokens", id: tokenRow.id, icon: "chart.bar", counts: usage.taskTotals[tokenRow.id], partial: tokenRow.partial)
+                    .accessibilityIdentifier("session-usage-" + session.id)
+            }
+            link("tokens.session", id: key, icon: "bubble.left", counts: usage.sessionTotals[key], partial: sessionRow?.partial == true)
+                .accessibilityIdentifier("session-total-" + session.id)
+        }.usagePresentation(usage, active: presentationVisible)
+    }
+
+    private func link(_ title: String, id: String, icon: String, counts: TokenCounts?, partial: Bool) -> some View {
+        Button { openUsage(id) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                Text(L10n.tr(title)).lineLimit(2)
+                Spacer(minLength: 0)
+                Text(counts.map { TokenFormat.compact($0.total) } ?? "—").monospacedDigit().layoutPriority(1)
+                    .foregroundStyle(.white)
+                if partial { Image(systemName: "info.circle").help(L10n.tr("tokens.partial")) }
+                Image(systemName: "chevron.right").font(.system(size: 8))
             }.font(.system(size: 11)).foregroundStyle(NotchDesign.secondary)
-                .padding(9).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-        }.buttonStyle(.plain).accessibilityIdentifier("session-usage-" + session.id)
-            .usagePresentation(usage, active: presentationVisible)
+                .padding(9).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        }.buttonStyle(.plain)
     }
 }

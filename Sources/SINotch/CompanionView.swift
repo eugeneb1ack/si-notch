@@ -18,6 +18,8 @@ struct CompanionView: View {
     var interactive = true
     var style: CompanionStyle? = nil
     var animated = true
+    var custom: CustomCompanion?
+    @ObservedObject private var library = CustomCompanionLibrary.shared
     /// A fixed clock for deterministic previews and animation contact sheets.
     var previewTime: TimeInterval? = nil
     @Environment(\.displayScale) private var displayScale
@@ -27,12 +29,13 @@ struct CompanionView: View {
     @State private var motion: CompanionPoseTransition
 
     init(status: AgentStatus, size: CGFloat = 32, interactive: Bool = true,
-         style: CompanionStyle? = nil, animated: Bool = true, previewTime: TimeInterval? = nil) {
+         style: CompanionStyle? = nil, animated: Bool = true, previewTime: TimeInterval? = nil, custom: CustomCompanion? = nil) {
         self.status = status
         self.size = size
         self.interactive = interactive
         self.style = style
         self.animated = animated
+        self.custom = custom
         self.previewTime = previewTime
         _motion = State(initialValue: CompanionPoseTransition(status: status, at: Date().timeIntervalSinceReferenceDate))
     }
@@ -42,7 +45,8 @@ struct CompanionView: View {
         let selectedStyle = style ?? CompanionStyle(rawValue: storedStyle) ?? .robot
         let artwork = CompanionArtwork(configuration: .init(status: status, style: selectedStyle, motion: motion,
             greetingStartedAt: greetingStartedAt, reduceMotion: reduceMotion,
-            previewTime: previewTime, displayScale: displayScale))
+            previewTime: previewTime, displayScale: displayScale,
+            custom: custom ?? (style == nil ? library.selected(storedStyle)?.pet : nil)))
         Group {
             if interactive {
                 Button(action: greet) { artwork.frame(width: size, height: size).contentShape(Rectangle()) }

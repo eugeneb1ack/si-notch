@@ -189,7 +189,10 @@ enum QAExporter {
             for language in ["en", "ru", "zh-Hans"] {
                 overrides["appLanguage"] = language; applyOverrides(); model.usage.selectedID = nil
                 try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-usage-\(language)", language: language, size: NSSize(width: 820, height: 660))
-                model.usage.selectedID = UsageTask.key(session: UsageSession.key(provider: "hermes", connection: "qa-host", session: "qa-hermes"), turn: "qa-parent-turn")
+                let sessionKey = UsageSession.key(provider: "hermes", connection: "qa-host", session: "qa-hermes")
+                model.usage.selectedID = sessionKey
+                try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-session-detail-\(language)", language: language, size: NSSize(width: 820, height: 660))
+                model.usage.selectedID = UsageTask.key(session: sessionKey, turn: "qa-parent-turn")
                 try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-usage-detail-\(language)", language: language, size: NSSize(width: 820, height: 660))
                 if let task = model.usage.tasks.first(where: { $0.id == model.usage.selectedID }) {
                     try await captureHosted(TaskUsageDetail(task: task, usage: model.usage, history: model.history).padding(24)
@@ -1638,6 +1641,11 @@ enum QAExporter {
 
         func captureHosted<Content: View>(_ content: Content, name: String, language: String, size: NSSize,
                                         screen: NSScreen? = nil) async throws {
+            if #available(macOS 14.4, *), CommandLine.arguments.contains("--qa-native-controls"),
+               name.hasPrefix("settings-usage-") || name.hasPrefix("settings-session-detail-") {
+                try await captureShowcaseWindow(content, name: name, language: language, size: size)
+                return
+            }
             let host = NSHostingView(rootView: content.environment(\.locale, Locale(identifier: language)))
             host.sizingOptions = []
             let window = NSWindow(contentRect: NSRect(origin: screen?.visibleFrame.origin ?? .zero, size: size), styleMask: [.borderless],

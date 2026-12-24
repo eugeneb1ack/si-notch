@@ -13,21 +13,34 @@ enum CompanionRaster {
         let green: Double
         let blue: Double
         let pixelsPerCell: Int
+        let colors: [String: String]?
     }
     private static var images: [Key: CGImage] = [:]
     private static var imageBytes = 0
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    static func image(sprite: PixelCompanion, pose: CompanionPose, pixelsPerCell: Int = 1) -> CGImage? {
+    // A stable base coat keeps each pet recognizable as the status light changes.
+    private static let coats: [CompanionStyle: (Double, Double, Double)] = [
+        .robot: (0.20, 0.78, 0.94), .cat: (0.79, 0.67, 0.58), .sprout: (0.38, 0.78, 0.34),
+        .ghost: (0.58, 0.46, 0.95), .fox: (0.97, 0.47, 0.24), .frog: (0.53, 0.80, 0.29),
+        .penguin: (0.18, 0.34, 0.57), .owl: (0.63, 0.36, 0.26),
+        .octopus: (1, 0.44, 0.56), .dragon: (0.33, 0.63, 0.93)
+    ]
+
+    static func image(sprite: PixelCompanion, pose: CompanionPose, pixelsPerCell: Int = 1,
+                      customColors: [String: String]? = nil) -> CGImage? {
         let scale = max(1, pixelsPerCell)
-        let key = Key(sprite: sprite, red: pose.red, green: pose.green, blue: pose.blue, pixelsPerCell: scale)
+        let key = Key(sprite: sprite, red: pose.red, green: pose.green, blue: pose.blue, pixelsPerCell: scale, colors: customColors)
         if let image = images[key] { return image }
-        let soft = 0.20
-        let red = pose.red * (1 - soft) + soft
-        let green = pose.green * (1 - soft) + soft
-        let blue = pose.blue * (1 - soft) + soft
+        let coat = sprite.style.flatMap { coats[$0] }
+        let blend = coat == nil ? 0.20 : 0.68
+        let red = pose.red * (1 - blend) + (coat?.0 ?? 1) * blend
+        let green = pose.green * (1 - blend) + (coat?.1 ?? 1) * blend
+        let blue = pose.blue * (1 - blend) + (coat?.2 ?? 1) * blend
         let palette: [Character: (Double, Double, Double)] = [
             "#": (red, green, blue),
+            "L": (pose.red, pose.green, pose.blue),
+            "V": (0.09, 0.14, 0.22), "I": (0.39, 0.56, 0.73),
             "H": (red * 0.55 + 0.45, green * 0.55 + 0.45, blue * 0.55 + 0.45),
             "S": (red * 0.55, green * 0.55, blue * 0.55),
             "D": (red * 0.28, green * 0.28, blue * 0.28),
@@ -38,7 +51,14 @@ enum CompanionRaster {
             "K": (0.16, 0.19, 0.22), "W": (0.49, 0.55, 0.57)
         ]
         func byte(_ value: Double) -> UInt8 { UInt8((min(1, max(0, value)) * 255).rounded()) }
-        let colors = palette.mapValues { [byte($0.0), byte($0.1), byte($0.2), UInt8(255)] }
+        var colors = palette.mapValues { [byte($0.0), byte($0.1), byte($0.2), UInt8(255)] }
+        if let customColors {
+            colors["*"] = colors["L"]
+            for (symbol, hex) in customColors {
+                guard let key = symbol.first, let rgb = UInt32(hex.dropFirst(), radix: 16) else { continue }
+                colors[key] = [UInt8((rgb >> 16) & 255), UInt8((rgb >> 8) & 255), UInt8(rgb & 255), 255]
+            }
+        }
         var pixels = [UInt8]()
         let side = sprite.dimension * scale
         pixels.reserveCapacity(side * side * 4)

@@ -11,6 +11,9 @@ final class UsageController: ObservableObject {
     @Published private(set) var catchingUp = false
     @Published private(set) var error = false
     @Published var selectedID: String?
+    // Persistent data stays with the worker. These summaries have the same lifetime as the visible rows.
+    private(set) var taskTotals: [String: TokenCounts] = [:]
+    private(set) var sessionTotals: [String: TokenCounts] = [:]
     private let worker = UsageWorker()
     private var started = false
     private var presentationClients: Set<UUID> = []
@@ -21,6 +24,8 @@ final class UsageController: ObservableObject {
                 guard let self else { return }
                 if let projection, projection.generation == self.presentationGeneration,
                    !self.presentationClients.isEmpty {
+                    self.taskTotals = projection.taskTotals
+                    self.sessionTotals = projection.sessionTotals
                     if self.sessions != projection.sessions { self.sessions = projection.sessions }
                     if self.tasks != projection.tasks { self.tasks = projection.tasks }
                     if !self.projectionReady { self.projectionReady = true }
@@ -50,6 +55,8 @@ final class UsageController: ObservableObject {
         guard isVisible != wasVisible else { return }
         presentationGeneration &+= 1
         if !isVisible {
+            taskTotals = [:]
+            sessionTotals = [:]
             if !sessions.isEmpty { sessions = [] }
             if !tasks.isEmpty { tasks = [] }
             if projectionReady { projectionReady = false }
@@ -66,7 +73,6 @@ final class UsageController: ObservableObject {
         let id = UsageTask.key(session: session, turn: turn)
         return tasks.first { $0.memberIDs.contains(id) }
     }
-    func latestTask(session: String) -> UsageTask? { tasks.first { $0.sessionKey == session && !$0.unassigned } }
     func mergeTasks(_ ids: [String]) { worker.changeGroups(ids: ids) }
     func ungroup(_ id: String) { worker.changeGroups(remove: id) }
     func refresh() { if started { worker.refresh() } }
@@ -85,7 +91,7 @@ final class UsageController: ObservableObject {
         return sessions.filter { ids.contains($0.id) }
     }
     func total(_ rows: [UsageSession]) -> TokenCounts? {
-        let counts = rows.compactMap(\.counts)
+        let counts = rows.compactMap { sessionTotals[$0.id] }
         return counts.isEmpty ? nil : counts.reduce(.zero) { $0.adding($1) }
     }
 }
@@ -95,6 +101,8 @@ private final class UsageWorker {
         let generation: UInt64
         let sessions: [UsageSession]
         let tasks: [UsageTask]
+        let taskTotals: [String: TokenCounts]
+        let sessionTotals: [String: TokenCounts]
     }
     var onChange: ((Projection?, Bool, Bool) -> Void)?
     private let queue = DispatchQueue(label: "si-notch.usage", qos: .utility)
@@ -183,7 +191,9 @@ private final class UsageWorker {
             projectedRevision = revision
             let rows = store?.sessions ?? []
             let tasks = TaskUsageIndex(sessions: rows, groups: store?.state.groups ?? [:]).tasks
-            onChange?(Projection(generation: generation, sessions: rows, tasks: tasks), incomplete, reportedError)
+            onChange?(Projection(generation: generation, sessions: rows, tasks: tasks,
+                                 taskTotals: tasks.reduce(into: [:]) { $0[$1.id] = $1.counts },
+                                 sessionTotals: rows.reduce(into: [:]) { $0[$1.id] = $1.counts }), incomplete, reportedError)
         } else {
             onChange?(nil, incomplete, reportedError)
         }

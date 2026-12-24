@@ -12,7 +12,7 @@ AI agent tasks in your Mac’s notch.
 
 - Separate views for sessions and agent availability.
 - Live status, messages, tools and subagents, with distinct agent colors.
-- Animated companions and optional notification sounds.
+- Ten animated companions, [custom pixel characters](docs/examples/companions/README.md), and optional notification sounds.
 - Codex, Pi, Claude Code, OpenCode, Hermes, Gemini CLI, Copilot CLI, Cursor Agent and custom agents.
 - Token usage by task and session, with subagent attribution and cache breakdown.
 - Local text history, JSON API and SSH connections.

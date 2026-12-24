@@ -102,7 +102,10 @@ enum RemoteSSHForwardConfirmation {
     }
 
     static func isTransientFailure(_ diagnostic: String) -> Bool {
-        ["Connection timed out", "Operation timed out", "Connection refused", "Connection reset",
+        // The previous sshd can still be listening after a sleeping Mac loses its TCP session.
+        // Wait for it to release its own socket. Never unlink a live endpoint.
+        if diagnostic == "Socket is active; disconnect its existing connection first" { return true }
+        return ["Connection timed out", "Operation timed out", "Connection refused", "Connection reset",
          "Connection closed", "Broken pipe", "Network is unreachable", "No route to host",
          "Could not resolve hostname", "not responding"].contains { diagnostic.contains($0) }
     }
@@ -203,8 +206,15 @@ final class RemoteConnectionController: ObservableObject {
         state = .disconnected
     }
 
+    func resumePendingRetry() {
+        guard state == .retrying, retryTask != nil, process == nil, command != nil else { return }
+        retryTask?.cancel()
+        launch()
+    }
+
     private func launch() {
         guard let command else { return }
+        retryTask = nil
         generation &+= 1
         let token = generation
         forwardRejected = false
@@ -247,7 +257,12 @@ final class RemoteConnectionController: ObservableObject {
                 try? await Task.sleep(for: .seconds(12))
                 guard let self, !Task.isCancelled, self.generation == token,
                       self.state != .connected, child.isRunning else { return }
-                child.terminate() // No forward confirmation within the bounded handshake window.
+                child.terminate()
+                // A stuck wrapper must not disable recovery for the life of the app.
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled, self.generation == token, child.isRunning {
+                    Darwin.kill(child.processIdentifier, SIGKILL)
+                }
             }
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
