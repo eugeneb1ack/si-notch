@@ -2,7 +2,7 @@
 
 # Sounds
 
-Seven short 8-bit recordings by Juhani Junkala (SubspaceAudio), released under CC0, cover opening, closing, session start, working, completion, attention and failure. Panel cues are brief clicks; session events use distinct tones. Levels and edge fades are prepared in the bundled WAV files.
+Seven original 8-bit effects created with OpenAI Sound mark opening, closing, session start, working, completion, attention and failure.
 
 **Settings → Sound** controls the master switch, volume, per-event switches and preview.
 

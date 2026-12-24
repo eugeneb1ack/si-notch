@@ -50,7 +50,7 @@ Session data is processed locally. History stores requests, replies and availabl
 
 [si-notch Source License 1.0](LICENSE) allows study, installation, building, modification and free redistribution. Selling the app or modified versions is prohibited. This is a custom **source-available** license, not the MIT License or an OSI-approved open-source license. Internal business use is permitted; the full license defines redistribution and no-sale conditions.
 
-Bundled event sounds by Juhani Junkala (SubspaceAudio) are separately released under [CC0](Sources/SINotch/Resources/Sounds/SubspaceAudio-LICENSE.txt).
+The seven built-in retro sound effects were created for si-notch using OpenAI Sound.
 
 Contact: [dis/root](https://disroot.website/).
 

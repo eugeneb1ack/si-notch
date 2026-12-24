@@ -50,7 +50,7 @@ final class EventSoundTests: XCTestCase {
             XCTAssertEqual(read32(wav, 24), 44_100)
             XCTAssertEqual(read16(wav, 34), 16)
             XCTAssertGreaterThan(wav.count, 44 + 2_000)
-            XCTAssertLessThan(wav.count, 44 + Int(Double(44_100 * 2) * 0.4))
+            XCTAssertLessThan(wav.count, 44 + Int(Double(44_100 * 2) * (cue == .completion ? 0.7 : 0.4)))
             XCTAssertNotNil(NSSound(data: wav), cue.rawValue)
             let samples = stride(from: 44, to: wav.count, by: 2).map {
                 Int16(bitPattern: read16(wav, $0))
@@ -74,20 +74,20 @@ final class EventSoundTests: XCTestCase {
             XCTAssertLessThanOrEqual(peak, 0.252, cue.rawValue)
             XCTAssertGreaterThan(rms, 0.02, cue.rawValue)
             XCTAssertLessThan(rms, 0.15, cue.rawValue)
-            XCTAssertLessThan(Double(samples.count) / Double(read32(wav, 24)), 0.4)
+            XCTAssertLessThan(Double(samples.count) / Double(read32(wav, 24)), cue == .completion ? 0.7 : 0.4)
         }
     }
 
     @MainActor
     func testBuiltInCuesMatchApprovedRecordings() throws {
         let approved: [EventSoundPlayer.Cue: String] = [
-            .expand: "2416a078db26e72d031681cf831abbcb05cc7a9305498583f2c6e9b22c73e7d5",
-            .collapse: "6879fab4d5dc16d9b4ebe5bc49de3fee8dd7ab8f06b6b2784e52584d2c1c2d8c",
-            .sessionStart: "0cb3b2468daac058e0150f8652048fd2d5772ca1b7ffb3a95950d7c1c093a96e",
-            .working: "eadd9832f8749f2fbb64e7ae9cd0147f20866c5149d850617bdc5614bd11c40f",
-            .completion: "fa2d0439d2cc543ed167e0e9f0b79576c1169620ad307d8c2422f7d944cf4452",
-            .attention: "6824ee02f0380f0d814580688a886da9fc17bf84adcbbfde01f3d5b83d0b2842",
-            .failure: "5779dfc00632206939c7c526b44de5bc0667b57181621c22e13e3f1fce0f5928"
+            .expand: "ce462eeefe653218b3176ec37bdf23ad51fe2201dc680b663c391aaa32eac076",
+            .collapse: "d6d77a8256d6fe1ffa93692c936ea4838124968768884e502762f4c8bb73fb97",
+            .sessionStart: "ae998adfadb729ba158eb19f264b1efde9928210368e3e3cbf5d6a54c81a7699",
+            .working: "5393291af084c4bcb74bffa882df575f7de148e56c21f78f872c86dce6ea730d",
+            .completion: "37e77001a087e465f661d70ea38aeab89155d41e4d2cc39c8bab0feb2eaf5df1",
+            .attention: "ee760ddca6d3bbd841154cd9e1a35e5bc44ede88b39e7390263a2bfec1cffae5",
+            .failure: "5e9165464b4acd11d652c9e195fd5c6c6f465489deb064d6303d15b51024adc8"
         ]
         XCTAssertEqual(approved.count, EventSoundPlayer.Cue.allCases.count)
         for cue in EventSoundPlayer.Cue.allCases {
@@ -158,7 +158,7 @@ final class EventSoundTests: XCTestCase {
     func testRevealCuesAreVeryShortAndSeparateFromAgentBurstLimit() throws {
         for cue in [EventSoundPlayer.Cue.expand, .collapse] {
             let wav = try XCTUnwrap(EventSoundPlayer.wavData(for: cue))
-            XCTAssertLessThan(Double(read32(wav, 40)) / Double(read32(wav, 24) * 2), 0.06)
+            XCTAssertLessThan(Double(read32(wav, 40)) / Double(read32(wav, 24) * 2), 0.2)
         }
         var limiter = SoundBurstLimiter()
         XCTAssertTrue(limiter.admit(cue: .sessionStart, sessionID: "a", now: 10))
