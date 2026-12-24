@@ -37,7 +37,7 @@ struct CodexInteraction: Identifiable, Equatable {
         }
         guard Set(answers.keys) == Set(questions.map(\.id)), questions.allSatisfy({
             guard let answer = answers[$0.id] else { return false }
-            return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && answer.utf8.count <= 12000
+            return AgentInteraction.validAnswer(answer)
         }) else { return nil }
         if method == "thread-follower-submit-user-input" {
             params["response"] = ["answers": answers.mapValues { ["answers": [$0]] }]

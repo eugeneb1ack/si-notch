@@ -273,16 +273,27 @@ final class AppModel: ObservableObject {
             return matchesFilter && matchesSearch
         }
     }
-    var dominantStatus: AgentStatus { dominantStatus(in: sessions) }
-    func dominantStatus(in visible: [AgentSession]) -> AgentStatus {
-        if serverError != nil { return .failed }
-        for status: AgentStatus in [.approval, .waiting, .failed, .working, .completed] {
-            if visible.contains(where: { $0.status == status }) { return status }
-        }
-        return .idle
-    }
+    var dominantStatus: AgentStatus { compactSummary.companion }
     let compactWingWidth: CGFloat = 26
-    let compactStatusWidth: CGFloat = 18
+    var compactStatusWidth: CGFloat { compactSummary.width }
+
+    var compactSummary: CompactSummary {
+        var summary = CompactSummary(channelError: serverError != nil)
+        let filter = sessionFilter
+        for session in store.sessions.values where Self.isVisibleTask(session, filter: filter) {
+            switch session.status {
+            case .working: summary.working += 1
+            case .approval, .waiting:
+                guard session.needsAttention else { continue }
+                summary.hasApproval = summary.hasApproval || session.status == .approval
+                summary.waiting += max(1, interactions(for: session.id).count + expiredQuestions(for: session).count)
+            case .failed: summary.failed += 1
+            case .completed: summary.completed += 1
+            case .idle, .ended: summary.idle += 1
+            }
+        }
+        return summary
+    }
     var compactShoulderWidth: CGFloat { floatingSurface ? 10 : 3 }
     var compactHeight: CGFloat { floatingSurface ? 30 : max(33, headerHeight) }
     var desiredPanelHeight: CGFloat {
@@ -305,9 +316,8 @@ final class AppModel: ObservableObject {
             let content: CGFloat
             if items.isEmpty { content = 150 }
             else if long || request == nil { content = 450 }
-            else if items.count > 1 { content = 302 }
-            else if request?.isApproval == true { content = 235 }
-            else { content = 302 }
+            else if request?.isApproval == true { content = items.count > 1 ? 302 : 235 }
+            else { content = 386 }
             return headerHeight + agentsSectionHeight + content
         }
         let sessions = self.sessions
@@ -920,7 +930,7 @@ final class AppModel: ObservableObject {
         guard [.approval, .waiting].contains(store.sessions[id]?.status ?? .idle) else { cancelRequest(id); return }
         guard decision == "deny" || (decision == "allow" && !request.question) ||
               (decision == "answer" && request.question && answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false &&
-               (answer?.utf8.count ?? 0) <= 12000) else { return }
+               (answer?.utf8.count ?? 0) <= AgentInteraction.maxAnswerBytes) else { return }
         pending.removeValue(forKey: id)
         var response: [String: Any] = ["ok": true, "decision": decision, "request_id": request.requestID]
         if let answer { response["answer"] = answer }
@@ -1988,7 +1998,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let height = model.expandedPanelHeight
         let menuMode = placement.isFloating
-        let compactFrame = placement.compactFrame(leftWidth: model.compactWingWidth, rightWidth: model.compactStatusWidth)
+        let rightWidth = model.compactStatusWidth
+        let compactFrame = placement.compactFrame(leftWidth: model.compactWingWidth, rightWidth: rightWidth)
         let rect = model.expanded
             ? placement.expandedFrame(width: width, height: height)
             : compactFrame
@@ -1998,12 +2009,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.compactHoverRegion = compactFrame
         if let host = panel.contentView as? TrackingHost<IslandView> {
             host.hiddenInteractionFrame = placement.fullScreenRevealFrame(
-                leftWidth: model.compactWingWidth, rightWidth: model.compactStatusWidth)
+                leftWidth: model.compactWingWidth, rightWidth: rightWidth)
             host.allowsHoverDuringDrag = model.expanded
             host.updateInteraction(frame: rect,
-                shape: IslandSilhouette(shoulder: model.expanded ? 14 : model.compactShoulderWidth,
-                                        bottomRadius: model.expanded ? 24 : (placement.isFloating ? 15 : 13),
-                                        floating: placement.isFloating),
+                shape: .surface(progress: model.expanded ? 1 : 0, shoulder: model.compactShoulderWidth,
+                                floating: placement.isFloating, reduceMotion: true),
                 preservingHover: model.expanded && targetExpanded && targetScreenID == screenID(screen) &&
                     targetBelowMenu == menuMode)
         }
@@ -2242,6 +2252,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         exit.target = self
         appMenuItem.submenu = appMenu
         root.addItem(appMenuItem)
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: L10n.tr("edit.title"))
+        edit.addItem(withTitle: L10n.tr("edit.undo"), action: #selector(AnswerEditor.Input.undo(_:)), keyEquivalent: "z")
+        edit.addItem(withTitle: L10n.tr("edit.redo"), action: #selector(AnswerEditor.Input.redo(_:)), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: L10n.tr("edit.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: L10n.tr("edit.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: L10n.tr("edit.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: L10n.tr("edit.all"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        root.addItem(editItem)
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: L10n.tr("Окно"))
         windowMenu.addItem(withTitle: L10n.tr("Закрыть окно"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -2278,6 +2299,18 @@ private protocol MotionTrackingSurface: AnyObject {
 final class IslandPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let editor = firstResponder as? NSTextView {
+            if let action = Self.editAction(for: event) {
+                if action == #selector(AnswerEditor.Input.undo(_:)) { editor.undoManager?.undo(); return true }
+                if action == #selector(AnswerEditor.Input.redo(_:)) { editor.undoManager?.redo(); return true }
+                return editor.tryToPerform(action, with: self)
+            }
+            if let input = editor as? AnswerEditor.Input, input.performKeyEquivalent(with: event) { return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
     // AppKit can leave the hosting view attached when its panel is ordered
     // out. Notify it at our ordering boundary rather than waiting for detach.
     private func refreshMotionMonitorDemand() {

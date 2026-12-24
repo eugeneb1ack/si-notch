@@ -80,7 +80,7 @@ struct SettingsCardGroupBoxStyle: GroupBoxStyle {
                 .padding(17)
                 .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(.white.opacity(contrast == .increased ? 0.35 : 0.045), lineWidth: 1))
+                    .strokeBorder(.white.opacity(contrast == .increased ? 0.35 : 0), lineWidth: 1))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

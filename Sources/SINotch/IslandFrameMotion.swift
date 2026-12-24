@@ -9,8 +9,8 @@ struct IslandFrameMotion {
 
         var duration: TimeInterval {
             switch self {
-            case .expand: return 0.30
-            case .collapse: return 0.26
+            case .expand: return 0.33
+            case .collapse: return 0.255
             case .resize: return 0.28
             }
         }
@@ -24,37 +24,32 @@ struct IslandFrameMotion {
     let origin: CGRect
     let destination: CGRect
     let initialVelocity: Velocity
-    private let widthSpring: Spring
-    private let heightSpring: Spring
-    private let centerSpring: Spring
+    private let spring: Spring
 
     init(origin: CGRect, destination: CGRect, transition: Transition, initialVelocity: Velocity = .init()) {
         self.origin = origin
         self.destination = destination
         self.initialVelocity = initialVelocity
-        let response = Spring(duration: transition.duration, bounce: 0)
-        widthSpring = response
-        heightSpring = response
-        centerSpring = response
+        spring = Spring(duration: transition.duration, bounce: 0)
     }
 
     func frame(at time: TimeInterval) -> CGRect {
-        let width = max(1, origin.width + widthSpring.value(target: destination.width - origin.width,
+        let width = max(1, origin.width + spring.value(target: destination.width - origin.width,
                                                          initialVelocity: initialVelocity.width, time: max(0, time)))
-        let height = max(1, origin.height + heightSpring.value(target: destination.height - origin.height,
+        let height = max(1, origin.height + spring.value(target: destination.height - origin.height,
                                                              initialVelocity: initialVelocity.height, time: max(0, time)))
-        let center = origin.midX + centerSpring.value(target: destination.midX - origin.midX,
+        let center = origin.midX + spring.value(target: destination.midX - origin.midX,
                                                      initialVelocity: initialVelocity.center, time: max(0, time))
         // The top stays attached to the camera even during the downward bounce.
         return CGRect(x: center - width / 2, y: destination.maxY - height, width: width, height: height)
     }
 
     func velocity(at time: TimeInterval) -> Velocity {
-        Velocity(center: centerSpring.velocity(target: destination.midX - origin.midX,
+        Velocity(center: spring.velocity(target: destination.midX - origin.midX,
                                                initialVelocity: initialVelocity.center, time: max(0, time)),
-                 width: widthSpring.velocity(target: destination.width - origin.width,
+                 width: spring.velocity(target: destination.width - origin.width,
                                              initialVelocity: initialVelocity.width, time: max(0, time)),
-                 height: heightSpring.velocity(target: destination.height - origin.height,
+                 height: spring.velocity(target: destination.height - origin.height,
                                                initialVelocity: initialVelocity.height, time: max(0, time)))
     }
 

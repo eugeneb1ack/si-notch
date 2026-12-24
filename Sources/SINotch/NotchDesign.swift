@@ -5,8 +5,8 @@ typealias NotchDesign = NotchPalette
 
 extension NotchPalette {
     // Keep the camera black. Only controls and content get raised surfaces.
-    static let card = Color(red: 0.080, green: 0.080, blue: 0.088)
-    static let surface = Color(red: 0.115, green: 0.115, blue: 0.125)
+    static let card = Color(red: 0.078, green: 0.081, blue: 0.094)
+    static let surface = Color(red: 0.116, green: 0.122, blue: 0.142)
     static let divider = Color.white.opacity(0.105)
     static let selected = Color.white.opacity(0.13)
     static let control = Color(nsColor: .controlAccentColor)
@@ -21,34 +21,32 @@ struct BrandMark: View {
     }
 }
 
-struct NotchActionButtonStyle: PrimitiveButtonStyle {
+struct NotchActionButtonStyle: ButtonStyle {
     var prominent = false
-    var destructive = false
     var size: ControlSize = .regular
-    func makeBody(configuration: Configuration) -> some View {
-        Button(configuration)
-            .font(.system(size: 12, weight: .medium))
-            .controlSize(size)
-            .buttonStyle(IslandGlassButtonStyle(prominent: prominent, destructive: destructive))
-            .buttonBorderShape(.capsule)
-    }
-}
-
-struct NotchControlSurface: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.colorSchemeContrast) private var contrast
-    var body: some View {
-        if #available(macOS 26.0, *), !reduceTransparency, contrast != .increased {
-            Capsule().fill(.white.opacity(0.08)).glassEffect(.regular, in: Capsule())
-        } else {
-            Capsule().fill(contrast == .increased ? Color(white: 0.34) : Color(white: 0.20))
-                .overlay(Capsule().strokeBorder(.white.opacity(contrast == .increased ? 0.55 : 0.16), lineWidth: 0.5))
-        }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let large = size == .large
+        let secondary = contrast == .increased ? 0.27 : hovering && enabled ? 0.19 : 0.115
+        return configuration.label
+            .font(.system(size: large ? 12.5 : 12, weight: prominent ? .semibold : .medium))
+            .padding(.horizontal, large ? 14 : 11)
+            .frame(minHeight: large ? 30 : 25)
+            .foregroundStyle(prominent && enabled ? Color.black : Color.white.opacity(enabled ? 0.94 : 0.4))
+            .background {
+                Capsule().fill(prominent && enabled ? Color(white: hovering ? 1 : 0.93) : .white.opacity(secondary))
+            }
+            .contentShape(Capsule())
+            .onHover { hovering = $0 }
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
     }
 }
 
-/// The active segment and the filter share one shape and highlight. Only
-/// the top-level navigation uses glass, keeping the content beneath it quiet.
 struct NotchSegmentStyle: ButtonStyle {
     let selected: Bool
     var navigation = false
@@ -61,12 +59,7 @@ struct NotchSegmentStyle: ButtonStyle {
             .foregroundStyle(selected || hovering ? .white : NotchDesign.secondary)
             .background {
                 if selected {
-                    if navigation {
-                        NotchControlSurface()
-                    } else {
-                        Capsule().fill(contrast == .increased ? .white.opacity(0.26) : NotchDesign.selected)
-                            .overlay(Capsule().strokeBorder(.white.opacity(contrast == .increased ? 0.55 : 0.09), lineWidth: 0.5))
-                    }
+                    Capsule().fill(.white.opacity(contrast == .increased ? 0.32 : navigation ? 0.15 : 0.115))
                 } else if hovering {
                     Capsule().fill(.white.opacity(0.07))
                 }

@@ -61,7 +61,7 @@ extension AgentSession {
         guard interactions(for: request.sessionID).contains(request),
               request.expiresAt > ProcessInfo.processInfo.systemUptime else { return }
         let keys = Set(request.questions.filter { !$0.secret }.map(\.id))
-        let values = answers.filter { keys.contains($0.key) && !$0.value.isEmpty && $0.value.utf8.count <= 12000 }
+        let values = answers.filter { keys.contains($0.key) && !$0.value.isEmpty && $0.value.utf8.count <= AgentInteraction.maxAnswerBytes }
         interactionDrafts[request.id] = values.isEmpty ? nil : values
     }
 

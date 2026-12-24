@@ -6,6 +6,11 @@ struct AgentInteraction: Identifiable, Equatable {
     // Reserve the remaining server connections for live updates and status.
     static let maximumPending = 16
 
+    static let maxAnswerBytes = 12_000
+    static func validAnswer(_ text: String) -> Bool {
+        text.utf8.count <= maxAnswerBytes && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     struct Question: Identifiable, Equatable {
         let id: String
         let title: String
@@ -29,7 +34,7 @@ struct AgentInteraction: Identifiable, Equatable {
     func accepts(answers: [String: String]) -> Bool {
         !questions.isEmpty && Set(answers.keys) == Set(questions.map(\.id)) && questions.allSatisfy {
             guard let answer = answers[$0.id] else { return false }
-            return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && answer.utf8.count <= 12000
+            return AgentInteraction.validAnswer(answer)
         }
     }
 }

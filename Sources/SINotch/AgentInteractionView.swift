@@ -8,7 +8,7 @@ struct AgentInteractionView: View {
     let openAgent: () -> Void
     @State private var answers: [String: String] = [:]
     @State private var ready = false
-    @FocusState private var focusedAnswer: String?
+    @State private var focusedAnswer: String?
     private var sending: Bool { model.interactionSubmitting.contains(request.id) }
     private var failed: Bool { model.interactionErrors.contains(request.id) }
     private var blocked: Bool {
@@ -22,6 +22,11 @@ struct AgentInteractionView: View {
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(NotchDesign.attention)
                 Text(L10n.tr(request.isApproval ? "interaction.approvalTitle" : "interaction.questionTitle"))
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(NotchDesign.secondary)
+                if request.questions.count > 1 {
+                    let count = request.questions.filter { AgentInteraction.validAnswer(answers[$0.id] ?? "") }.count
+                    Text("\(count)/\(request.questions.count)").monospacedDigit().font(.caption)
+                        .foregroundStyle(count == request.questions.count ? NotchDesign.secondary : NotchDesign.attention)
+                }
                 Spacer(minLength: 0)
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     let seconds = max(0, Int(ceil(request.expiresAt - ProcessInfo.processInfo.systemUptime)))
@@ -56,24 +61,25 @@ struct AgentInteractionView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(minHeight: 38, maxHeight: model.showingAttention ? .infinity : request.isApproval ? 160 : 240)
-            .disabled(blocked)
+            .disabled(sending)
             if failed {
                 Text(L10n.tr("interaction.failed", providerName)).font(.system(size: 11)).foregroundStyle(.red)
             } else if sending {
                 Label(L10n.tr("interaction.sending", providerName), systemImage: "hourglass").font(.system(size: 11)).foregroundStyle(NotchDesign.secondary)
             }
-            HStack(alignment: .center, spacing: 8) {
-                if request.questions.count == 1, let question = request.questions.first {
-                    answerField(question).disabled(blocked)
-                } else {
-                    Spacer(minLength: 0)
+            if request.questions.count == 1, let question = request.questions.first {
+                answerField(question)
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                if !request.isApproval && !blocked && request.questions.contains(where: { !$0.secret }) {
+                    Text("⌘↩").font(.system(size: 11, weight: .medium)).foregroundStyle(NotchDesign.muted)
                 }
                 actions.layoutPriority(1).disabled(blocked || !ready)
             }
         }
         .padding(12)
         .background(NotchDesign.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(NotchDesign.divider, lineWidth: 0.5) }
         .task(id: request.id) {
             ready = false
             answers = model.interactionDrafts[request.id] ?? [:]
@@ -89,12 +95,9 @@ struct AgentInteractionView: View {
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !question.options.isEmpty {
-                VStack(spacing: 0) {
+                VStack(spacing: 3) {
                     ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
                         let selected = answers[question.id] == option
-                        if index > 0 {
-                            Rectangle().fill(NotchDesign.divider).frame(height: 0.5).padding(.leading, 32)
-                        }
                         Button { setAnswer(option, for: question.id) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 if selected {
@@ -113,38 +116,63 @@ struct AgentInteractionView: View {
                                 Spacer(minLength: 0)
                             }.font(.system(size: 12)).padding(.horizontal, 10).padding(.vertical, 8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(selected ? NotchDesign.control.opacity(0.15) : .clear)
+                                .background(selected ? NotchDesign.attention.opacity(0.14) : .white.opacity(0.045),
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                        }.buttonStyle(.plain).disabled(blocked).accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier("interaction-option-\(request.id)-\(question.id)-\(index)")
                     }
                 }
-                .background(.white.opacity(0.045))
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+
             }
             if request.questions.count > 1 { answerField(question) }
         }
     }
 
     private func answerField(_ question: AgentInteraction.Question) -> some View {
-        Group {
-            if question.secret {
-                SecureField(L10n.tr("Ваш ответ"), text: answer(question.id))
-            } else {
-                TextField(L10n.tr("Ваш ответ"), text: answer(question.id), axis: .vertical)
-                    .lineLimit(1...4)
-                    .accessibilityIdentifier("interaction-answer-" + question.id)
+        let value = answers[question.id] ?? ""
+        let tooLong = value.utf8.count > AgentInteraction.maxAnswerBytes
+        let missing = request.questions.count > 1 && !AgentInteraction.validAnswer(value)
+        return VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if question.secret {
+                    SecureField(L10n.tr("Ваш ответ"), text: answer(question.id))
+                        .textFieldStyle(.plain).disabled(blocked)
+                } else {
+                    AnswerEditor(text: answer(question.id), id: question.id,
+                                 maxLines: model.expandedPanelHeight < 410 ? 3 : 8, onFocus: { focused in
+                        if focused { focusedAnswer = question.id }
+                        else if focusedAnswer == question.id { focusedAnswer = nil }
+                    }, submit: submit)
+                    .disabled(blocked)
+                    .overlay(alignment: .topLeading) {
+                        if value.isEmpty {
+                            Text(L10n.tr("Ваш ответ")).foregroundStyle(NotchDesign.muted)
+                                .padding(.top, 2).allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                }
             }
-        }.textFieldStyle(.plain).font(.system(size: 12))
-            .focused($focusedAnswer, equals: question.id)
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .font(.system(size: 13))
+            .padding(.horizontal, 11).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .background(.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(
-                    focusedAnswer == question.id ? NotchDesign.control : NotchDesign.divider, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(tooLong ? NotchDesign.attention :
+                        focusedAnswer == question.id ? NotchDesign.attention.opacity(0.7) : .clear, lineWidth: 1)
                     .allowsHitTesting(false)
             }
+            if tooLong || missing {
+                Text(tooLong ? L10n.tr("answer.limit", AgentInteraction.maxAnswerBytes) : L10n.tr("answer.required"))
+                    .font(.caption).foregroundStyle(NotchDesign.attention)
+            }
+        }
+    }
+
+    private func submit() {
+        guard ready, !blocked, request.accepts(answers: answers) else { return }
+        model.respondToInteraction(request, answers: answers)
     }
 
     private var actions: some View {
@@ -174,7 +202,7 @@ struct AgentInteractionView: View {
                 .accessibilityIdentifier("interaction-action-" + request.id + "-" + action.id)
         }
         if !request.isApproval {
-            Button(L10n.tr("Ответить")) { model.respondToInteraction(request, answers: answers) }
+            Button(L10n.tr("Ответить"), action: submit)
                 .buttonStyle(NotchActionButtonStyle(prominent: true, size: .large))
                 .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 .disabled(!request.accepts(answers: answers))
