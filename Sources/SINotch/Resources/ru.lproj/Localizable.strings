@@ -850,3 +850,19 @@
 "companion.style.owl" = "Совёнок";
 "companion.style.octopus" = "Осьминог";
 "companion.style.dragon" = "Дракончик";
+
+"activity.heading" = "Действия агента";
+"activity.messages" = "Ответы";
+"activity.tools" = "Вызовы";
+"activity.runs" = "Запуски тестов";
+"activity.skills" = "Навыки";
+"activity.mcp" = "Вызовы MCP";
+"activity.breakdown" = "Инструменты, тесты и навыки";
+"activity.live" = "Для подключённых агентов учтены только недавние вызовы, полученные с запуска приложения.";
+"activity.partial" = "Часть журнала недоступна. Фактических действий может быть больше.";
+"activity.help" = "MCP входит в число вызовов. Тесты считаются по командам запуска, навыки — по чтению SKILL.md. Прочерк означает, что записей нет.";
+"activity.unavailable" = "В источнике нет записей о действиях для этой выборки.";
+"activity.files" = "Операции с файлами";
+"activity.add" = "Создание";
+"activity.update" = "Изменение";
+"activity.delete" = "Удаление";

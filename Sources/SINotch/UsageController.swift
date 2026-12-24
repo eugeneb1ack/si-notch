@@ -73,6 +73,17 @@ final class UsageController: ObservableObject {
         let id = UsageTask.key(session: session, turn: turn)
         return tasks.first { $0.memberIDs.contains(id) }
     }
+    func activity(_ scope: ActivityScope) async -> UsageActivity {
+        let (sources, live) = await withCheckedContinuation { continuation in
+            worker.activityInputs(scope) { continuation.resume(returning: $0) }
+        }
+        guard !Task.isCancelled else { return live }
+        let scan = Task.detached(priority: .utility) {
+            var reader = ActivityReader(scope: scope, live: live)
+            return reader.read(sources)
+        }
+        return await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+    }
     func mergeTasks(_ ids: [String]) { worker.changeGroups(ids: ids) }
     func ungroup(_ id: String) { worker.changeGroups(remove: id) }
     func refresh() { if started { worker.refresh() } }
@@ -107,6 +118,14 @@ private final class UsageWorker {
     var onChange: ((Projection?, Bool, Bool) -> Void)?
     private let queue = DispatchQueue(label: "si-notch.usage", qos: .utility)
     private var store: UsageStore?
+    private var tools = LiveToolWindow()
+
+    func activityInputs(_ scope: ActivityScope, completion: @escaping (([ActivitySource], UsageActivity)) -> Void) {
+        queue.async { [self] in
+            completion((store?.activitySources(for: scope) ?? [], tools.snapshot(scope)))
+        }
+    }
+
     private var scheduled: DispatchWorkItem?
     private var stopped = false
     private var presentGeneration: UInt64?
@@ -140,6 +159,7 @@ private final class UsageWorker {
     func record(_ event: AgentEvent, completion: ((Bool) -> Void)? = nil) {
         queue.async { [self] in
             guard let store else { DispatchQueue.main.async { completion?(false) }; return }
+            tools.record(event)
             store.accept(event)
             guard let completion else { return }
             do {

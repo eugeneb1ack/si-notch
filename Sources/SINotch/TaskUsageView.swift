@@ -112,6 +112,7 @@ struct TaskUsageDetail: View {
                 }
             }.font(.caption).foregroundStyle(SettingsPalette.secondary)
             TokenBreakdown(counts: counts, title: "task.includingChildren", note: "task.totalHelp")
+            UsageActivityView(usage: usage, scope: ActivityScope(task: task)).id(task.id)
             if task.partial { Label(L10n.tr("tokens.partial"), systemImage: "info.circle").font(.caption).foregroundStyle(.orange) }
             if let session = task.sessionKey {
                 Button { usage.selectedID = session } label: {

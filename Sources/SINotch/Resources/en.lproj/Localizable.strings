@@ -850,3 +850,19 @@
 "companion.style.owl" = "Owl";
 "companion.style.octopus" = "Octopus";
 "companion.style.dragon" = "Dragon";
+
+"activity.heading" = "Recorded activity";
+"activity.messages" = "Replies";
+"activity.tools" = "Tool calls";
+"activity.runs" = "Test runs";
+"activity.skills" = "Skills";
+"activity.mcp" = "MCP calls";
+"activity.breakdown" = "Tools, tests and skills";
+"activity.live" = "Only recent tool starts received since app launch are included for connected agents.";
+"activity.partial" = "Some log entries are unavailable. Counts may be lower than actual use.";
+"activity.help" = "MCP is included in tool calls. Tests count recognized launch commands. Skills reflect SKILL.md reads. A dash means no recorded data.";
+"activity.unavailable" = "This source has no detailed activity records for the selection.";
+"activity.files" = "Recorded file operations";
+"activity.add" = "Created";
+"activity.update" = "Edited";
+"activity.delete" = "Deleted";

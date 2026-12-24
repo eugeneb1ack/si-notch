@@ -12,6 +12,8 @@ The token view separates task totals, individual sessions, and subagent totals. 
 
 The [custom companion library](examples/companions/README.md) accepts local JSON artwork. Tests cover palette validation, animation frames, replacement, export and deletion. SSH tests simulate a busy remote socket and a wake during backoff. A prolonged physical disconnect of a remote machine was not tested.
 
+Task and session details read recorded activity on demand. Tests cover matching linked turns, deduplication, recognized test commands, SKILL.md reads, file operations and MCP calls. Counts reflect observed events, including failed tool attempts. File operations count successful patch entries. Test runs count recognized invocations, with no inference about individual cases or nested scripts. Missing records, older log formats and unrecognized shell wrappers can lead to undercounts. Local scans stop at 128 MiB. Live integrations such as Hermes expose only a rolling window of up to 2,048 recent tool starts across connections since launch. No new transcript copies are stored.
+
 ## 0.4.43 beta — Attention and session labels
 
 Attention lists individual requests, preserves nonsecret drafts while a request is open, and shows agent-only prompts without invented actions. A live reply channel and an unexpired matching request are required. The local reader can use a running desktop service to resolve the selected reasoning level and verify asynchronous questions from the current turn. A submitted answer requires an explicit user action and a fresh turn check.

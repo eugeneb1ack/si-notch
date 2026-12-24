@@ -1,5 +1,5 @@
 - Paste and edit multiline replies, customize suggestions, and send with Command-Return.
 - See simultaneous session states at a glance. Expired questions leave the queue automatically.
-- Compare token use by task, session, agent, and request.
+- Compare token use by task, session, agent, and request. Review recorded tools, tests, skills, and file changes.
 - Meet six new pixel companions, import your own characters, and enjoy new retro sounds.
 - Improved SSH recovery after sleep and reduced CPU use when saving large histories.

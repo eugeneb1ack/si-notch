@@ -131,6 +131,7 @@ struct UsageView: View {
                     .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(NotchDesign.accent)
             }
             TokenBreakdown(counts: usage.sessionTotals[row.id], title: "tokens.session", note: "tokens.ownHelp")
+            UsageActivityView(usage: usage, scope: ActivityScope(session: row.id)).id(row.id)
             if row.partial { Label(L10n.tr("tokens.partial"), systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.orange) }
             let family = usage.family(row.id)
             let children = family.filter { $0.id != row.id }

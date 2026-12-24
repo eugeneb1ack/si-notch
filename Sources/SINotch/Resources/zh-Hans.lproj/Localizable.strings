@@ -850,3 +850,19 @@
 "companion.style.owl" = "小猫头鹰";
 "companion.style.octopus" = "章鱼";
 "companion.style.dragon" = "小龙";
+
+"activity.heading" = "已记录的活动";
+"activity.messages" = "回复";
+"activity.tools" = "工具调用";
+"activity.runs" = "测试运行";
+"activity.skills" = "技能";
+"activity.mcp" = "MCP 调用";
+"activity.breakdown" = "工具、测试和技能";
+"activity.live" = "已连接的智能体仅统计本次启动以来收到的最近工具调用。";
+"activity.partial" = "部分日志不可用，实际次数可能更高。";
+"activity.help" = "工具调用包含 MCP。测试按识别到的启动命令统计，技能按读取的 SKILL.md 统计。横线表示无记录。";
+"activity.unavailable" = "此来源没有所选范围的详细活动记录。";
+"activity.files" = "已记录的文件操作";
+"activity.add" = "创建";
+"activity.update" = "修改";
+"activity.delete" = "删除";

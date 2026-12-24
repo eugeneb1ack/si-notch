@@ -160,6 +160,14 @@ enum QAExporter {
                 let records: [[String: Any]] = provider == "codex" ? [
                     ["type": "session_meta", "timestamp": stamp, "payload": ["id": sid, "cwd": "/work/si-notch"]],
                     ["type": "event_msg", "timestamp": stamp, "payload": ["type": "task_started", "turn_id": "qa-turn"]],
+                    ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
+                        "item": ["id": "read", "type": "CommandExecution", "command": ["cat", "/skills/layout/SKILL.md"], "status": "completed"]]],
+                    ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
+                        "item": ["id": "tests", "type": "CommandExecution", "command": ["swift", "test"]]]],
+                    ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
+                        "item": ["id": "mcp", "type": "McpToolCall", "server": "docs", "tool": "lookup"]]],
+                    ["type": "event_msg", "payload": ["type": "item_completed", "thread_id": sid, "turn_id": "qa-turn",
+                        "item": ["id": "message", "type": "AgentMessage"]]],
                     ["type": "token_usage_record", "timestamp": stamp, "payload": ["thread_id": sid, "session_id": sid, "turn_id": "qa-turn", "root_turn_id": "qa-turn", "response_id": "qa-response", "usage": ["input_tokens": input, "output_tokens": output, "cached_input_tokens": 140000, "reasoning_output_tokens": 3124]]]
                 ] : [
                     ["type": "session", "id": sid, "timestamp": stamp, "cwd": "/work/si-notch"],
@@ -186,6 +194,11 @@ enum QAExporter {
             model.usage.refresh()
             try await pause(0.3)
             check("usage-fixture-recorded", model.usage.sessions.count == 4, "Three providers and one identified child are available in the private fixture.")
+            let localKey = UsageSession.key(provider: "codex", session: "qa-codex")
+            let activity = await model.usage.activity(ActivityScope(session: localKey))
+            check("usage-activity", activity.calls == 3 && activity.tests["swift test"] == 1 &&
+                  activity.mcp.count == 1 && activity.skills == ["layout"] && activity.replies == 1,
+                  "Local actions are counted once, including MCP calls.")
             for language in ["en", "ru", "zh-Hans"] {
                 overrides["appLanguage"] = language; applyOverrides(); model.usage.selectedID = nil
                 try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-usage-\(language)", language: language, size: NSSize(width: 820, height: 660))
@@ -194,6 +207,8 @@ enum QAExporter {
                 try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-session-detail-\(language)", language: language, size: NSSize(width: 820, height: 660))
                 model.usage.selectedID = UsageTask.key(session: sessionKey, turn: "qa-parent-turn")
                 try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-usage-detail-\(language)", language: language, size: NSSize(width: 820, height: 660))
+                model.usage.selectedID = UsageTask.key(session: localKey, turn: "qa-turn")
+                try await captureHosted(SettingsView(model: model, tab: 8), name: "settings-usage-activity-\(language)", language: language, size: NSSize(width: 820, height: 760))
                 if let task = model.usage.tasks.first(where: { $0.id == model.usage.selectedID }) {
                     try await captureHosted(TaskUsageDetail(task: task, usage: model.usage, history: model.history).padding(24)
                         .preferredColorScheme(.dark).background(.black), name: "task-detail-full-\(language)", language: language, size: NSSize(width: 560, height: 1180))
