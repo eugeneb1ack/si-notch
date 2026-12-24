@@ -258,7 +258,7 @@ struct ActivityReader {
                                     case ("token_usage_record", _):
                                         quotaTurn = payload["thread_id"] as? String == source.sessionID
                                             ? UsageLogParser.identifier(payload["turn_id"]) : nil
-                                    case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"):
+                                    case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"), ("event_msg", "turn_cancelled"):
                                         quotaTurn = nil
                                     case ("event_msg", "token_count"):
                                         if scope.includes(source.key, turn: quotaTurn),

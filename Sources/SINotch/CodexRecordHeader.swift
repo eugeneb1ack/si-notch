@@ -7,7 +7,8 @@ enum CodexRecordHeader {
     case tool(thread: String, turn: String, kind: String, id: String)
 
     private static let prefix = #"^\s*\{\s*(?:"timestamp"\s*:\s*"[0-9T:Z.+-]+"\s*,\s*)?(?:"ordinal"\s*:\s*\d+\s*,\s*)?"type"\s*:\s*"#
-    private static let outputPattern = try! NSRegularExpression(pattern: prefix + #""response_item"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"(?:function_call_output|custom_tool_call_output)""#)
+    // The token journal and item_completed events carry the counts. Messages may embed full images.
+    private static let outputPattern = try! NSRegularExpression(pattern: prefix + #""response_item"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"(?:function_call_output|custom_tool_call_output|message)""#)
     private static let toolPattern = try! NSRegularExpression(pattern: prefix +
         #""event_msg"\s*,\s*"payload"\s*:\s*\{\s*"type"\s*:\s*"item_completed"\s*,\s*"# +
         #""thread_id"\s*:\s*"([A-Za-z0-9_.:-]{1,512})"\s*,\s*"turn_id"\s*:\s*"([A-Za-z0-9_.:-]{1,512})"\s*,\s*"# +

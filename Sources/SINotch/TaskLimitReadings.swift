@@ -20,7 +20,9 @@ struct TaskLimitReadings: Equatable, Sendable {
                   let value = row["used_percent"] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
                   (0...100).contains(value.doubleValue) else { continue }
             let used = value.doubleValue
-            if var current = windows[minutes], current.reset == reset, used >= (current.last ?? current.first) {
+            // The server rounds reset timestamps to seconds. Adjacent readings can
+            // alternate by one second. Compare to the original anchor to avoid drift.
+            if var current = windows[minutes], abs(current.reset - reset) <= 1, used >= (current.last ?? current.first) {
                 current.last = used
                 windows[minutes] = current
             } else {

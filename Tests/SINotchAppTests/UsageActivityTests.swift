@@ -31,6 +31,9 @@ final class UsageActivityTests: XCTestCase {
         var limits = reader.read([source]).limits
         XCTAssertEqual(limits.windows[300]?.change, 3)
         XCTAssertEqual(limits.windows[10080]?.change, 1)
+        limits.observe(["primary": ["window_minutes": 10080, "used_percent": 53, "resets_at": 457]])
+        limits.observe(["primary": ["window_minutes": 10080, "used_percent": 54, "resets_at": 456]])
+        XCTAssertEqual(limits.windows[10080]?.change, 3)
         limits.observe(["primary": ["window_minutes": 300, "used_percent": 2, "resets_at": 800]])
         XCTAssertNil(limits.windows[300]?.change)
         XCTAssertEqual(limits.windows[300]?.restarted, true)
@@ -54,6 +57,7 @@ final class UsageActivityTests: XCTestCase {
         let records = [
             #"{"timestamp":"\#(stamp)","type":"session_meta","payload":{"id":"test"}}"#,
             media, media,
+            #"{"timestamp":"\#(stamp)","ordinal":18,"type":"response_item","payload":{"type":"message","id":"user","role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,\#(body)"}]}}"#,
             #"{"timestamp":"\#(stamp)","type":"response_item","payload":{"type":"function_call_output","output":"\#(body)"}}"#,
             #"{"timestamp":"\#(stamp)","type":"token_usage_record","payload":{"thread_id":"test","session_id":"test","turn_id":"a:1","response_id":"r","usage":{"input_tokens":10,"output_tokens":2}}}"#
         ]
