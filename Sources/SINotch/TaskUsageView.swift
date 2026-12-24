@@ -15,12 +15,10 @@ struct TaskUsageList: View {
     @State private var limit = 30
     var body: some View {
         let cutoff = days == 0 ? Date.distantPast : Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? .distantPast
-        let names = Dictionary(grouping: history.records, by: \.sessionKey)
-        let projects = Dictionary(uniqueKeysWithValues: usage.sessions.map { ($0.id, $0.project ?? "") })
+        let names = TaskUsageNames(sessions: usage.sessions, history: history.records)
         let matches = usage.tasks.filter { task in
             (provider == "all" || task.provider == provider) && task.updatedAt >= cutoff &&
-            (search.isEmpty || taskName(task, history: task.sessionKey.flatMap { names[$0] } ?? []).localizedCaseInsensitiveContains(search)
-                || task.sessionKey.flatMap { projects[$0] }?.localizedCaseInsensitiveContains(search) == true)
+            (search.isEmpty || names.label(for: task).matches(search))
         }
         let totals = usage.taskTotals
         let costs = usage.costs.tasks
@@ -58,18 +56,25 @@ struct TaskUsageList: View {
             if rows.isEmpty { Text(L10n.tr("task.empty")).foregroundStyle(SettingsPalette.secondary).padding(.vertical, 20) }
             LazyVStack(spacing: 6) {
                 ForEach(Array(rows.prefix(limit))) { task in
-                    let name = taskName(task, history: task.sessionKey.flatMap { names[$0] } ?? [])
+                    let name = names.label(for: task)
                     HStack {
                         if selecting, !task.unassigned, !task.id.hasPrefix("group:") {
                             Toggle("", isOn: Binding(get: { selected.contains(task.id) }, set: { if $0 { selected.insert(task.id) } else { selected.remove(task.id) } }))
-                                .labelsHidden().toggleStyle(.checkbox).accessibilityLabel(name)
+                                .labelsHidden().toggleStyle(.checkbox).accessibilityLabel(name.step ?? name.title)
                         }
                         Button { usage.selectedID = task.id } label: {
                             HStack(spacing: 10) {
                                 ProviderGlyph(provider: task.provider, size: 18)
                                 VStack(alignment: .leading, spacing: 5) {
-                                    Text(name).font(.system(size: 12, weight: .medium)).lineLimit(2)
-                                    Text(task.startedAt, format: .dateTime.day().month().hour().minute()).font(.caption).foregroundStyle(SettingsPalette.secondary)
+                                    Text(name.title).font(.system(size: 12, weight: .medium)).lineLimit(2)
+                                    if let step = name.step {
+                                        Label(step, systemImage: "arrow.turn.down.right").font(.callout).lineLimit(1)
+                                            .foregroundStyle(SettingsPalette.secondary)
+                                    }
+                                    HStack(spacing: 6) {
+                                        if let project = name.project { Text(project).lineLimit(1); Text("·") }
+                                        Text(task.startedAt, format: .dateTime.day().month().hour().minute()).fixedSize()
+                                    }.font(.caption).foregroundStyle(SettingsPalette.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 VStack(alignment: .trailing, spacing: 3) {
                                     TokenAmount(counts: totals[task.id], partial: task.partial)
@@ -91,10 +96,48 @@ struct TaskUsageList: View {
     }
 }
 
-func taskName(_ task: UsageTask, history: [HistorySummary]) -> String {
-    if task.unassigned { return L10n.tr("task.unassigned") + " · " + SessionCardContent.providerName(task.provider) }
-    if let record = history.first(where: { r in r.sessionKey == task.sessionKey && r.turnID.map { task.memberIDs.contains(UsageTask.key(session: r.sessionKey, turn: $0)) } == true }) { return record.historyTitle }
-    return task.title ?? (L10n.tr(task.id.hasPrefix("group:") ? "task.group" : "task.default") + " · " + SessionCardContent.providerName(task.provider))
+struct TaskUsageNames {
+    struct Name {
+        let title: String
+        var step: String?
+        var path: String?
+        var project: String? { path.map { URL(fileURLWithPath: $0).lastPathComponent } }
+        func matches(_ query: String) -> Bool {
+            [title, step, path].contains { $0?.localizedCaseInsensitiveContains(query) == true }
+        }
+    }
+    private let sessions: [String: UsageSession]
+    private var first: [String: HistorySummary] = [:]
+    private var steps: [String: HistorySummary] = [:]
+
+    init(sessions: [UsageSession], history: [HistorySummary]) {
+        self.sessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
+        // History is normally newest first. A follow-up belongs to one turn only.
+        for record in history where !record.title.isEmpty && record.title != record.provider {
+            let key = record.sessionKey
+            if !record.memoryService, record.startedAt < (first[key]?.startedAt ?? .distantFuture) {
+                first[key] = record
+            }
+            if let turn = record.turnID {
+                steps[UsageTask.key(session: key, turn: turn)] = record
+            }
+        }
+    }
+
+    func label(for task: UsageTask) -> Name {
+        guard !task.unassigned, !task.id.hasPrefix("group:"), let key = task.sessionKey else {
+            return Name(title: L10n.tr(task.unassigned ? "task.unassigned" : "task.group") + " · " + SessionCardContent.providerName(task.provider))
+        }
+        if let record = steps[task.id], record.memoryService { return Name(title: record.historyTitle) }
+        let session = sessions[key]
+        let indexed = session.flatMap { row -> String? in
+            let name = row.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty || name == String(row.sessionID.prefix(12)) || name == row.provider ? nil : name
+        }
+        let step = steps[task.id]?.historyTitle ?? task.title
+        let title = indexed ?? first[key]?.historyTitle ?? step ?? (L10n.tr("task.default") + " · " + SessionCardContent.providerName(task.provider))
+        return Name(title: title, step: step == title ? nil : step, path: session?.project ?? first[key]?.project)
+    }
 }
 
 struct TaskUsageDetail: View {
@@ -112,10 +155,16 @@ struct TaskUsageDetail: View {
     var body: some View {
         let requests = self.requests
         let counts = usage.taskTotals[task.id] ?? task.counts
+        let name = TaskUsageNames(sessions: usage.sessions, history: history.records).label(for: task)
         VStack(alignment: .leading, spacing: 12) {
             Button { usage.selectedID = nil } label: { Label(L10n.tr("task.all"), systemImage: "chevron.left") }.buttonStyle(.plain)
-            Text(taskName(task, history: history.records)).font(.title3.weight(.semibold)).textSelection(.enabled)
+            Text(name.title).font(.title3.weight(.semibold)).textSelection(.enabled)
+            if let step = name.step {
+                Label(step, systemImage: "arrow.turn.down.right").font(.callout).foregroundStyle(SettingsPalette.secondary)
+                    .textSelection(.enabled)
+            }
             HStack {
+                if let project = name.project { Label(project, systemImage: "folder").lineLimit(1) }
                 Text(task.startedAt, format: .dateTime.day().month().year().hour().minute())
                 if let status = task.displayStatus(history: history.records) {
                     Label(status.historyLabel, systemImage: status.historySymbol)

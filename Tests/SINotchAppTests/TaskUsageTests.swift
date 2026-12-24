@@ -28,6 +28,49 @@ final class TaskUsageTests: XCTestCase {
                    parentSessionID: parent, parentTurnID: parentTurn), modelName: model, turnID: turn, connectionID: "host")
     }
     private func key(_ session: String) -> String { UsageSession.key(provider: "hermes", connection: "host", session: session) }
+    func testTaskNamesSeparateSessionFromFollowUpsAndSearchBoth() throws {
+        let store = try UsageStore(directory: temporary(), roots: [])
+        var initial = event("game", "first", "a", 12, 3)
+        initial.title = "Design a 16-bit game"
+        initial.projectPath = "/Projects/Arcade"
+        store.accept(initial)
+        var followUp = event("game", "next", "b", 7, 1)
+        followUp.title = "Continue"
+        store.accept(followUp)
+        let session = try XCTUnwrap(store.sessions.first)
+        let task = try XCTUnwrap(TaskUsageIndex(sessions: [session]).task(session: session.id, turn: "next"))
+        let next = HistorySummary(id: UUID(), sessionKey: session.id, turnID: "next", title: "Continue",
+            provider: "hermes", startedAt: date, updatedAt: date, status: .completed, memoryService: false, bytes: 0)
+        let label = TaskUsageNames(sessions: [session], history: [next]).label(for: task)
+        XCTAssertEqual(label.title, "Design a 16-bit game")
+        XCTAssertEqual(label.step, "Continue")
+        XCTAssertEqual(label.project, "Arcade")
+        for query in ["16-bit", "continue", "arcade"] { XCTAssertTrue(label.matches(query)) }
+    }
+
+    func testTaskNamesUseEarliestMatchingHistoryWhenSessionHasOnlyAnID() throws {
+        let store = try UsageStore(directory: temporary(), roots: [])
+        store.accept(event("same", "first", "a", 12, 3))
+        store.accept(event("same", "next", "b", 7, 1))
+        let index = TaskUsageIndex(sessions: store.sessions)
+        let first = try XCTUnwrap(index.task(session: key("same"), turn: "first"))
+        let next = try XCTUnwrap(index.task(session: key("same"), turn: "next"))
+        var record = HistorySummary(id: UUID(), sessionKey: key("same"), turnID: "next", title: "Continue",
+            provider: "hermes", startedAt: date, updatedAt: date, status: .completed, memoryService: false, bytes: 0)
+        var earlier = record
+        earlier.turnID = "first"; earlier.title = "Initial task"; earlier.startedAt = date.addingTimeInterval(-1)
+        var unrelated = earlier
+        unrelated.sessionKey = UsageSession.key(provider: "hermes", connection: "other", session: "same")
+        unrelated.title = "Unrelated"; unrelated.startedAt = date.addingTimeInterval(-2)
+        let names = TaskUsageNames(sessions: store.sessions, history: [record, unrelated, earlier])
+        XCTAssertEqual(names.label(for: next).title, "Initial task")
+        XCTAssertEqual(names.label(for: next).step, "Continue")
+        XCTAssertNil(names.label(for: first).step)
+        record.memoryService = true
+        let hidden = TaskUsageNames(sessions: store.sessions, history: [earlier, record]).label(for: next)
+        XCTAssertEqual(hidden.title, record.historyTitle)
+        XCTAssertNil(hidden.step)
+    }
     private func assertConservation(_ store: UsageStore, file: StaticString = #filePath, line: UInt = #line) {
         let sessions = store.sessions.compactMap(\.counts).reduce(TokenCounts.zero) { $0.adding($1) }
         let tasks = TaskUsageIndex(sessions: store.sessions, groups: store.state.groups ?? [:]).tasks

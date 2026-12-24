@@ -149,7 +149,10 @@ final class UsageStore {
         var row = state.events[key] ?? UsageSession(sessionID: event.sessionID, provider: event.provider,
             connectionID: event.connectionID, title: event.title, date: event.timestamp)
         let old = row
-        if let title = event.title { row.title = String(title.prefix(160)) }
+        // Some hooks send the current turn as their title. Only fill an unnamed
+        // session here. Explicit renames from the session index still take precedence.
+        if row.title == String(row.sessionID.prefix(12)) || row.title.isEmpty || row.title == row.provider,
+           let title = event.title, !title.isEmpty { row.title = String(title.prefix(160)) }
         row.project = event.projectPath ?? row.project
         row.model = event.modelName ?? row.model
         row.connectionName = event.connectionName ?? row.connectionName
