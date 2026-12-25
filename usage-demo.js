@@ -2,17 +2,17 @@
 // Input includes cached tokens; total is input + output. Children are counted once.
 const TEXT = {
   en: {
-    title: 'Usage', navigation: 'Explore usage', tasks: 'Tasks', sessions: 'Sessions & subagents', limits: 'Account limits',
+    title: 'Usage', navigation: 'Explore usage', tasks: 'Tasks', sessions: 'Sessions', limits: 'Limits',
     tasksHelp: 'One session, three steps. Open a step to see its cost and the agents involved.',
     sessionsHelp: 'See each session’s own usage and its subagents’ contributions. The total counts each session once.',
     limitsHelp: 'Check your remaining Codex allowance and when each window resets.',
-    selectedTotal: 'Across 3 tasks', total: 'Total tokens', input: 'Input', output: 'Output', cached: 'Cached input',
+    selectedTotal: 'Across 3 tasks', total: 'Total', input: 'Input', output: 'Output', cached: 'Cached input',
     cacheNote: 'Cache is already included in input.', fresh: 'Fresh input', tokenUnit: 'tokens',
-    provider: 'Codex', taskSettings: 'Polish the settings', taskNotes: 'Write the release notes', taskChecks: 'Check the install guide',
+    provider: 'Codex', taskSettings: 'Polish the settings', taskNotes: 'Release notes', taskChecks: 'Check installation',
     settingsDetail: 'A main session and two subagents worked on this task.',
     notesDetail: 'One session turned the changes into a short release note.',
     checksDetail: 'One session checked the installation instructions.',
-    main: 'Main session', research: 'Research', review: 'Review', own: 'Own contribution',
+    main: 'Main', research: 'Research', review: 'Review', own: 'Own contribution',
     contributors: 'Contributions', includes: 'Includes 2 subagents', single: 'One session', groupedTotal: 'Task total',
     sessionLabel: 'Session', taskLabel: 'Task', viewSessions: 'All sessions & subagents',
     sessionsTotal: 'Across 3 sessions', sessionFamily: 'Release si-notch 2.0',
@@ -24,17 +24,17 @@ const TEXT = {
     accountNote: 'Account allowance is separate from the task tokens shown here.',
   },
   ru: {
-    title: 'Использование', navigation: 'Статистика использования', tasks: 'Задачи', sessions: 'Сессии и подагенты', limits: 'Лимиты аккаунта',
+    title: 'Использование', navigation: 'Статистика использования', tasks: 'Задачи', sessions: 'Сессии', limits: 'Лимиты',
     tasksHelp: 'В сессии три шага. Откройте любой, чтобы увидеть стоимость и вклад каждого агента.',
     sessionsHelp: 'Собственный расход каждой сессии и вклад подагентов. Общая сумма без повторного учёта.',
     limitsHelp: 'Проверьте остаток лимитов Codex и время сброса каждого окна.',
-    selectedTotal: 'По 3 задачам', total: 'Всего токенов', input: 'Вход', output: 'Выход', cached: 'Кэш входа',
+    selectedTotal: 'По 3 задачам', total: 'Всего', input: 'Вход', output: 'Выход', cached: 'Кэш входа',
     cacheNote: 'Кэш уже входит во входящие токены.', fresh: 'Новый вход', tokenUnit: 'токенов',
-    provider: 'Codex', taskSettings: 'Доработать настройки', taskNotes: 'Написать заметку к релизу', taskChecks: 'Проверить инструкцию установки',
+    provider: 'Codex', taskSettings: 'Обновить настройки', taskNotes: 'Описание релиза', taskChecks: 'Проверка установки',
     settingsDetail: 'Над задачей работали основная сессия и два подагента.',
     notesDetail: 'Одна сессия собрала изменения в короткую заметку к релизу.',
     checksDetail: 'Одна сессия проверила инструкцию установки.',
-    main: 'Основная сессия', research: 'Исследование', review: 'Проверка', own: 'Собственный вклад',
+    main: 'Основная', research: 'Исследование', review: 'Проверка', own: 'Собственный вклад',
     contributors: 'Вклад участников', includes: 'Включая 2 подагентов', single: 'Одна сессия', groupedTotal: 'Итого по задаче',
     sessionLabel: 'Сессия', taskLabel: 'Задача', viewSessions: 'Все сессии и подагенты',
     sessionsTotal: 'По 3 сессиям', sessionFamily: 'Выпустить si-notch 2.0',
@@ -116,7 +116,7 @@ export function mountUsageDemo(container, options = {}) {
       <details><summary>${ru?'Как посчитано':'How it’s calculated'}</summary>
         ${[short,weekly].map(([a,b],i)=>`<div><span>${i?(ru?'Неделя':'Week'):(ru?'5 часов':'5 hours')}</span><span>${b}% − ${a}% = ${b-a}%</span></div>`).join('')}
       </details>
-    </div><p>${ru?'Вызовы инструментов':'Tool calls'} · ${tools} &nbsp; ${ru?'Запуски тестов':'Test runs'} · ${tests}</p>`;
+    </div><p class="sud-activity"><span>${ru?'Вызовы инструментов':'Tool calls'} · ${tools}</span><span>${ru?'Запуски тестов':'Test runs'} · ${tests}</span></p>`;
   }
   function tasksContent() {
     return `${summary()}<div class="sud-session-heading"><strong>${t('sessionFamily')}</strong><small>${t('provider')} · si-notch</small></div><div class="sud-task-list">${TASKS.map(task => {

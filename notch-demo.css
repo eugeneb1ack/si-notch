@@ -133,3 +133,57 @@
   @keyframes snd-tick {50% {transform:translateY(-2px)}}
   @keyframes snd-reveal {from {opacity:.25;transform:translateY(-5px)}}
 }
+/* Try a reply in the desktop preview. */
+.snd-composing :is(.snd-search,.snd-filters,.snd-context){display:none}
+.snd-composing .snd-body{display:flex;flex-direction:column;padding:0 16px 18px}
+.snd-answer{width:min(100%,484px);margin:auto;padding:14px 0 2px;color:#f8f8fa;font-size:14px;line-height:1.4;letter-spacing:-.01em}
+.snd-answer-source{display:flex;align-items:center;gap:8px;font-size:13px;color:#bcbcc5}
+.snd-answer-source .snd-provider{font-size:13px}
+.snd-answer label,.snd-answer h3{display:block;margin:10px 0 15px;font-size:clamp(18px,2vw,22px);font-weight:560;letter-spacing:-.025em;line-height:1.16}
+.snd-options,.snd-send{display:flex;align-items:center;gap:8px}
+.snd-answer button{padding:8px 15px;min-height:38px;border-radius:24px;background:#ffffff1a;font-weight:510}
+.snd-answer button:hover{background:#ffffff2b}
+.snd-answer textarea{display:block;width:100%;padding:11px 13px;border:1px solid #ffffff20;resize:none;font:inherit;line-height:1.35;border-radius:13px;background:#1f1f22;color:white;margin:14px 0}
+.snd-answer textarea::placeholder{color:#adadb5}
+.snd-answer textarea:focus-visible{outline:2px solid #8abcfe}
+.snd-send{justify-content:space-between}
+.snd-send span{font-size:12px;color:#afafb9}
+.snd-send button{background:#f1f2f6;color:#101012;flex:none}
+.snd-send button:hover{background:white}
+.snd-send button:disabled{opacity:.37;cursor:default}
+.snd-send kbd{font:inherit;opacity:.65;margin-left:9px}
+.snd-answered{text-align:center}
+.snd-answered svg{color:#79d8b0;width:36px;height:36px}
+.snd-answered p{color:#c5c5ca}
+.snd-answered button{margin-top:22px}
+@media(max-width:640px){
+ .snd-answer{padding-top:5px;font-size:14px}
+ .snd-answer button{min-height:44px;padding:7px 13px}
+ .snd-answer textarea{font-size:16px}
+ .snd-send kbd{display:none}
+ .snd-send span{max-width:155px}
+}
+@media(max-width:370px){.snd-options{gap:5px}.snd-options button{padding-inline:10px}}
+.snd-filter-menu{display:none}
+.snd-shell .snd-card-heading>strong{font-family:inherit;font-size:14px;letter-spacing:-.012em;line-height:1.32}
+.snd-shell .snd-summary,.snd-shell .snd-card-meta,.snd-shell .snd-task-status,.snd-shell .snd-context,.snd-shell .snd-card-heading time{font-size:12px}
+.snd-shell .snd-navigation button,.snd-shell .snd-filters button{font-size:13px}
+.snd-shell .snd-card{padding:12px 14px;background:#ffffff0c;border:none;margin-bottom:6px;border-radius:14px}
+.snd-shell .snd-card-selected{background:#ffffff14}
+.snd-shell .snd-remote-toggle{font-size:13px}
+.snd-nav-crons button{flex:none}
+@media(max-width:530px){
+  .snd-shell .snd-filters,.snd-shell .snd-nav-crons{display:none}
+  .snd-filter-menu:not([hidden]){display:block;margin:0 12px 9px;border:0;color-scheme:dark;border-radius:11px;min-height:40px;font:inherit;font-size:15px;padding-inline:10px;background:#1f1f23;color:white}
+  .snd-shell .snd-navigation button{font-size:clamp(12px,3.33vw,14px)}
+  .snd-body{overscroll-behavior-y:auto}
+  .snd-header .snd-header-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:440px){.snd-navigation svg{display:none}}
+@media(max-width:370px){
+  .snd-shell .snd-navigation button{font-size:12px}
+  .snd-shell .snd-card{padding-inline:10px}
+  .snd-card .snd-card-meta{flex-wrap:wrap}
+  .snd-header{gap:0;padding-inline:4px}
+  .snd-header .snd-tools{gap:0}
+}

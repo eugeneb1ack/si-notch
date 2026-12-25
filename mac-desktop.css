@@ -10,3 +10,9 @@
 .desktop-scene{--mac-notch-width:246px}
 @media(max-width:640px){.desktop-scene{--mac-notch-width:clamp(148px,calc(100vw - 194px),246px)}}
 @media(prefers-reduced-transparency:reduce){.md-menubar{background:#ded9e7;backdrop-filter:none;-webkit-backdrop-filter:none}}
+
+/* The reference image is framed to its visible Dock, preserving its alpha. */
+.md-dock{position:absolute;left:50%;bottom:3px;transform:translateX(-50%);width:560px;max-width:calc(100% - 16px);aspect-ratio:1920 / 340;pointer-events:none}
+.md-dock img{display:block;width:100%;height:100%;max-width:none;object-fit:cover;object-position:50% 54%;border:0}
+@container mac-desktop (max-width:560px){.md-dock{width:320px;bottom:5px}}
+@supports not (container-type:inline-size){@media(max-width:640px){.md-dock{width:320px;bottom:5px}}}

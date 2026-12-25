@@ -1,18 +1,18 @@
-import { schedules } from './schedules.js?v=20';
-import { mountCompanion } from './assets/companions/companions.js?v=20';
+import { schedules } from './schedules.js?v=21';
+import { mountCompanion } from './assets/companions/companions.js?v=21';
 
 // A local, deliberately fictional preview of IslandView / SessionCard / HistoryView.
 // Provider colors match ProviderStyle.swift. This module never contacts an agent.
 const COPY = {
   en: {
-    crons: 'Crons', contextCrons: 'Example schedules from Hermes and Codex. Expand a group to see last and next runs.',
+    crons: 'Schedules', contextCrons: 'Example schedules from Hermes and Codex. Expand a group to see last and next runs.',
     open: 'Open si-notch, 4 sessions', region: 'si-notch panel',
     sessions: 'Sessions', agents: 'Agents', online: '5 online', count: '4 sessions',
     all: 'All', working: 'Working', attention: 'Attention', done: 'Done', history: 'History',
     search: 'Search sessions', searchHistory: 'Search history', settings: 'Settings',
     collapse: 'Collapse panel', usage: 'Usage',
     latest: 'Latest update', result: 'Last result', task: 'Task', activity: 'Activity',
-    tokens: 'Task tokens', reply: 'Reply in agent', previewReply: 'Open the task in the app to reply.',
+    tokens: 'Task tokens', reply: 'Reply here',
     empty: 'No matching sessions', historyEmpty: 'No matching conversations',
     waiting: 'Waiting for a reply', completed: 'Done', ended: 'Ended', idle: 'Ready',
     local: 'Local agents', remote: 'Studio Mac', remoteHint: 'SSH · 2 profiles',
@@ -26,14 +26,14 @@ const COPY = {
     remoteDescription: 'Remote availability is separate from task status.',
   },
   ru: {
-    crons: 'Кроны', contextCrons: 'Пример расписания Hermes и Codex. Раскройте группу, чтобы увидеть время запусков.',
+    crons: 'Расписание', contextCrons: 'Пример расписания Hermes и Codex. Раскройте группу, чтобы увидеть время запусков.',
     open: 'Открыть чёлку, 4 сессии', region: 'Панель si-notch',
     sessions: 'Сессии', agents: 'Агенты', online: '5 на связи', count: '4 сессии',
     all: 'Все', working: 'В работе', attention: 'Внимание', done: 'Готово', history: 'История',
     search: 'Поиск сессий', searchHistory: 'Поиск истории', settings: 'Настройки',
     collapse: 'Свернуть панель', usage: 'Использование',
     latest: 'Последнее обновление', result: 'Последний результат', task: 'Задача', activity: 'Активность',
-    tokens: 'Токены задачи', reply: 'Ответить в агенте', previewReply: 'Откройте задачу в приложении, чтобы отправить ответ.',
+    tokens: 'Токены задачи', reply: 'Ответить здесь',
     empty: 'Подходящих сессий нет', historyEmpty: 'Подходящих диалогов нет',
     waiting: 'Ждёт ответа', completed: 'Готово', ended: 'Завершена', idle: 'Готов',
     local: 'Локальные агенты', remote: 'Studio Mac', remoteHint: 'SSH · 2 профиля',
@@ -63,7 +63,7 @@ Object.assign(COPY.en, {
   attentionHelp: 'Choose whether an incoming question opens the panel for you.',
   tryAttention: 'Try an attention event', attentionEnabled: 'Attention reveal is on. The waiting task opens so you can review its question.',
   attentionDisabled: 'Attention reveal is off. A task is waiting, but your current view stays in place.',
-  fullSettings: 'See the full app settings', backToTasks: 'Back to sessions',
+  fullSettings: 'Choose a companion', backToTasks: 'Back to sessions',
   limits: 'Codex account limits', fiveHours: '5-hour window', week: 'Weekly window',
   remaining: 'remaining', resets: 'Resets in', hours: '2h 18m', days: '4d 2h',
   limitsHelp: 'The Mac app refreshes available account limits automatically.',
@@ -84,9 +84,9 @@ Object.assign(COPY.ru, {
   showCompanionHelp: 'Маленький друг в свёрнутой чёлке и заголовке панели.',
   notifications: 'Внимание', attentionReveal: 'Раскрывать, когда задача требует внимания',
   attentionHelp: 'Выберите, должна ли панель открываться при новом вопросе агента.',
-  tryAttention: 'Попробовать событие внимания', attentionEnabled: 'Автораскрытие включено. Открылась задача, чтобы вы могли прочитать вопрос.',
+  tryAttention: 'Показать вопрос агента', attentionEnabled: 'Автораскрытие включено. Открылась задача, чтобы вы могли прочитать вопрос.',
   attentionDisabled: 'Автораскрытие выключено. Задача ждёт ответа, но текущий раздел остаётся на месте.',
-  fullSettings: 'Посмотреть все настройки приложения', backToTasks: 'Назад к сессиям',
+  fullSettings: 'Выбрать компаньона', backToTasks: 'Назад к сессиям',
   limits: 'Лимиты аккаунта Codex', fiveHours: 'Окно 5 часов', week: 'Недельное окно',
   remaining: 'осталось', resets: 'Сброс через', hours: '2 ч 18 мин', days: '4 д 2 ч',
   limitsHelp: 'Приложение на Mac обновляет доступные лимиты аккаунта автоматически.',
@@ -146,6 +146,7 @@ export function mountNotchDemo(container, options = {}) {
   const prefix = `snd-${++instanceCount}`;
   let language = options.language === 'ru' ? 'ru' : 'en';
   let expanded = false, tab = 'sessions', filter = 'all', selected = null, historySelected = null;
+  let answering = false, answered = false, draft = '';
   let remoteExpanded = false, usageShown = false, settingsShown = false, destroyed = false;
   let quotaExpanded = true, quotaRefreshed = false, noticeKey = '';
   let usageSelection = null, usageReturn = null;
@@ -162,6 +163,20 @@ export function mountNotchDemo(container, options = {}) {
   const panel = container.querySelector('.snd-panel');
   const body = container.querySelector('.snd-body');
   const input = container.querySelector('input');
+  // Keep the same filters on small screens without hiding choices off the edge.
+  const filterMenu = document.createElement('select');
+  filterMenu.className = 'snd-filter-menu';
+  container.querySelector('.snd-filters').after(filterMenu);
+  function updateMenu(buttons, key, selected) {
+    const options = Array.from(buttons, button => new Option(button.textContent, button.dataset[key]));
+    filterMenu.replaceChildren(...options);
+    filterMenu.value = selected;
+    filterMenu.setAttribute('aria-label', language === 'ru' ? 'Фильтр по статусу' : 'Filter by status');
+  }
+  filterMenu.addEventListener('change', () => {
+    const key = tab === 'crons' ? 'data-id' : 'data-filter';
+    panel.querySelector('button[' + key + '="' + filterMenu.value + '"]')?.click();
+  });
   const headerPet = container.querySelector('.snd-header-pet');
   const context = document.createElement('p'); context.className = 'snd-context';
   container.querySelector('.snd-navigation').after(context);
@@ -176,59 +191,50 @@ export function mountNotchDemo(container, options = {}) {
   preview.className = 'snd-preview';
   preview.setAttribute('aria-controls', panel.id);
   container.after(preview);
-  const samples = [
-    ['sessions', 'Codex', 'Updating the settings window', 'Обновляет окно настроек', 'list'],
-    ['crons', 'Hermes', 'Next backup at midnight', 'Следующая копия в полночь', 'clock'],
-    ['agents', 'Studio Mac', 'Two SSH profiles online', 'Два профиля на связи по SSH', 'terminal'],
-  ];
-  function showSample(i) {
-    const [view, agent, en, ru, symbol] = samples[i];
-    preview.dataset.view = view;
-    preview.innerHTML = icon(symbol) + '<span><strong>' + agent + '</strong>' + (language === 'ru' ? ru : en) + '</span>' + icon('right');
+  function showSample() {
+    const ru = language === 'ru';
+    const message = answered
+      ? (ru ? 'Готовит снимки для релиза' : 'Preparing the screenshots')
+      : (ru ? 'Светлая тема или тёмная?' : 'Light or dark theme?');
+    preview.innerHTML = icon(answered ? 'check' : 'question') + '<span><strong>Hermes · ' +
+      (answered ? t('working') : t('waiting')) + '</strong>' + message + '</span>' + icon('right');
+    trigger.querySelector('.snd-count').innerHTML = answered ? '<b>3</b><b>1</b>' : '<b>2</b><b>1</b><b>1</b>';
+    const mood = answered ? 'working' : 'waiting';
+    trigger.dataset.state = mood;
+    companions.forEach(pet => pet.setStatus(mood));
   }
   preview.addEventListener('click', () => {
-    tab = preview.dataset.view;
-    noticeKey = ''; settingsShown = false; usageShown = false;
-    if (tab === 'crons') { cronFilter = 'all'; openGroups.add('hermes'); }
-    if (tab === 'sessions') { filter = 'working'; selected = null; searches.sessions = ''; }
-    keyboardFocus = true; touchPinned = true;
-    render(); body.scrollTop = 0; setExpanded(true, true);
+    touchPinned = keyboardFocus = true;
+    if (answered) {
+      answering = false;
+      tab = 'sessions'; filter = 'working'; selected = 'release'; searches.sessions = '';
+      settingsShown = usageShown = false;
+      render();
+    } else startReply();
+    body.scrollTop = 0;
+    setExpanded(true, true);
   });
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  let phase = 0;
-  let activityTimer;
-  let nearScreen = true;
-  const visibilityObserver = new IntersectionObserver(([entry]) => {
-    nearScreen = entry.isIntersecting; compactActivity();
-  });
-  visibilityObserver.observe(container);
-  function compactActivity() {
-    clearTimeout(activityTimer);
-    if (destroyed || expanded || document.hidden || !nearScreen) return;
-    const states = ['working', 'waiting', 'completed'];
-    const index = motion.matches ? 0 : phase++ % states.length;
-    const state = states[index];
-    if (!preview.firstChild || !preview.matches(':hover,:focus')) showSample(index);
-    trigger.dataset.state = state;
-    companions[0].setStatus(state);
-    if (!motion.matches) activityTimer = setTimeout(compactActivity, state === 'completed' ? 2000 : 3700);
-  }
-  motion.addEventListener('change', compactActivity);
-  compactActivity();
 
   function setExpanded(value, focus = false) {
     if (destroyed) return;
     clearTimeout(enterTimer); clearTimeout(leaveTimer);
     expanded = value;
+    syncScenario();
     preview.hidden = expanded;
-    compactActivity();
+
     shell.classList.toggle('snd-is-open', value);
     trigger.setAttribute('aria-expanded', String(value));
     trigger.hidden = value;
     panel.hidden = !value;
     panel.inert = !value;
-    if (value && focus) container.querySelector(`[data-tab="${tab}"]`).focus({ preventScroll: true });
+    if (value && focus) {
+      options.onOpen?.();
+      const target = answering ? body.querySelector('button') : container.querySelector('[data-tab="' + tab + '"]');
+      target?.focus({preventScroll:true});
+    }
     if (!value) {
+      draft = '';
+      if (answering) { answering = false; render(); }
       touchPinned = false;
       if (focus || panel.contains(document.activeElement)) trigger.focus({ preventScroll: true });
     }
@@ -249,7 +255,7 @@ export function mountNotchDemo(container, options = {}) {
     return `<div class="snd-agent-row">${provider(id)}<span class="snd-agent-presence"><i aria-hidden="true"></i>${t('available')}</span><span class="snd-agent-activity snd-${status}">· ${t(status)}</span></div>`;
   }
   function agentsContent() {
-    return `<div class="snd-agents-list"><p class="snd-group-label">${t('local')}</p>${agentRow('codex', 'working')}${agentRow('claude', 'idle')}${agentRow('pi', 'working')}<button type="button" class="snd-remote-toggle" data-action="remote" data-key="remote" aria-expanded="${remoteExpanded}" aria-controls="${prefix}-remote">${icon(remoteExpanded ? 'down' : 'right')}${icon('network')}<strong>${t('remote')}</strong><span>${t('remoteHint')}</span><i aria-hidden="true"></i></button><div class="snd-remote-children" id="${prefix}-remote" ${remoteExpanded ? '' : 'hidden'}>${agentRow('hermes', 'waiting')}${agentRow('opencode', 'idle')}</div><p class="snd-agent-note">${t('remoteDescription')}</p><a class="snd-manage" href="https://github.com/eugeneb1ack/si-notch/blob/main/docs/agent-integrations.md">${t('manage')}</a></div>`;
+    return `<div class="snd-agents-list"><p class="snd-group-label">${t('local')}</p>${agentRow('codex', 'working')}${agentRow('claude', 'idle')}${agentRow('pi', 'working')}<button type="button" class="snd-remote-toggle" data-action="remote" data-key="remote" aria-expanded="${remoteExpanded}" aria-controls="${prefix}-remote">${icon(remoteExpanded ? 'down' : 'right')}${icon('network')}<strong>${t('remote')}</strong><span>${t('remoteHint')}</span><i aria-hidden="true"></i></button><div class="snd-remote-children" id="${prefix}-remote" ${remoteExpanded ? '' : 'hidden'}>${agentRow('hermes', answered ? 'working' : 'waiting')}${agentRow('opencode', 'idle')}</div><p class="snd-agent-note">${t('remoteDescription')}</p><a class="snd-manage" href="https://github.com/eugeneb1ack/si-notch/blob/main/docs/agent-integrations.md">${t('manage')}</a></div>`;
   }
   function historyContent() {
     const entry = HISTORY.find(item => item.id === historySelected);
@@ -273,13 +279,75 @@ export function mountNotchDemo(container, options = {}) {
   function settingsContent() {
     return `<div class="snd-settings"><button type="button" class="snd-history-back" data-action="tasks" data-key="settings-back">${icon('left')}${t('backToTasks')}</button><h3>${t('settingsTitle')}</h3><h4>${t('appearance')}</h4><div class="snd-setting-row"><span><strong>${t('showCompanion')}</strong><small>${t('showCompanionHelp')}</small></span><button type="button" class="snd-switch" role="switch" aria-checked="${preferences.companion}" aria-label="${t('showCompanion')}" data-action="companion" data-key="setting-companion"><span></span></button></div><h4>${t('notifications')}</h4><div class="snd-setting-row"><span><strong>${t('attentionReveal')}</strong><small>${t('attentionHelp')}</small></span><button type="button" class="snd-switch" role="switch" aria-checked="${preferences.attention}" aria-label="${t('attentionReveal')}" data-action="attention" data-key="setting-attention"><span></span></button></div><button type="button" class="snd-setting-action" data-action="simulate" data-key="simulate">${t('tryAttention')} ${icon('question')}</button><button type="button" class="snd-setting-action" data-action="usage" data-key="settings-usage">${t('usage')} ${icon('chart')}</button><button type="button" class="snd-full-settings" data-action="full-settings" data-key="full-settings">${t('fullSettings')} ↗</button></div>`;
   }
+  function replyContent() {
+    const ru = language === 'ru';
+    if (answered) {
+      return `<div class="snd-answer snd-answered" role="status">
+        ${icon('check')}<h3>${ru ? 'Hermes продолжает работу' : 'Hermes is back at work'}</h3>
+        <p>${ru ? 'В чёлке теперь три задачи в работе.' : 'Three tasks are now running in the notch.'}</p>
+        <button type="button" data-action="again">${ru ? 'Попробовать ещё раз' : 'Try again'}</button>
+      </div>`;
+    }
+    const suggestions = ru ? ['Светлая', 'Тёмная', 'Обе'] : ['Light', 'Dark', 'Both'];
+    const question = ru ? 'Какую тему выбрать для скриншотов?' : 'Which theme should I use for the screenshots?';
+    return `<div class="snd-answer">
+      <div class="snd-answer-source">${provider('hermes')} · ${ru ? 'Подготовить релиз' : 'Prepare the release'}</div>
+      <label for="${prefix}-answer">${question}</label>
+      <div class="snd-options">${suggestions.map(text => `<button type="button" data-action="suggest">${text}</button>`).join('')}</div>
+      <textarea id="${prefix}-answer" rows="2" maxlength="1000" autocomplete="off" placeholder="${ru ? 'Свой ответ…' : 'Your own reply…'}"></textarea>
+      <div class="snd-send"><span>${ru ? 'Демо. Текст остаётся в браузере.' : 'Demo only. Your text stays in this tab.'}</span>
+        <button type="button" data-action="send" disabled>${ru ? 'Ответить' : 'Reply'}<kbd>⌘↵</kbd></button></div>
+    </div>`;
+  }
+
+  function startReply() {
+    answering = true;
+    tab = 'sessions'; filter = 'all'; selected = null; noticeKey = '';
+    settingsShown = usageShown = false;
+    render();
+    body.scrollTop = 0;
+  }
+
+  function sendReply() {
+    const field = body.querySelector('textarea');
+    if (!field?.value.trim()) return;
+    draft = '';
+    answered = true;
+    render();
+    body.querySelector('[data-action="again"]').focus({preventScroll:true});
+  }
+
+  function editReply(field) {
+    draft = field.value;
+    body.querySelector('[data-action="send"]').disabled = !draft.trim();
+  }
+
+  function sessionTasks() {
+    if (!answered) return TASKS;
+    return TASKS.map(task => {
+      if (task.id !== 'release') return task;
+      const progress = language === 'ru' ? 'Готовит снимки для релиза.' : 'Preparing the release screenshots.';
+      const data = task[language];
+      return {...task, status: 'working', age: 'now', [language]: {...data, summary: progress, message: progress,
+        events: [progress, data.events[1]]}};
+    });
+  }
+
   function renderBody() {
     const scroll = body.scrollTop;
     const focusedKey = body.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-    if (settingsShown) body.innerHTML = settingsContent();
+    if (answering) {
+      body.innerHTML = replyContent();
+      if (!answered) {
+        body.querySelector('textarea').value = draft;
+        body.querySelector('[data-action="send"]').disabled = !draft.trim();
+      }
+    }
+    else if (settingsShown) body.innerHTML = settingsContent();
     else if (usageShown) body.innerHTML = usageContent();
     else if (tab === 'crons') {
       body.innerHTML = schedules(language, cronFilter, openGroups, icon);
+      updateMenu(body.querySelectorAll('[data-action=cron]'), 'id', cronFilter);
       body.querySelectorAll('details').forEach(group => {
         group.ontoggle = () => {
           if (!body.contains(group)) return;
@@ -292,21 +360,27 @@ export function mountNotchDemo(container, options = {}) {
     else if (filter === 'history') body.innerHTML = historyContent();
     else {
       const query = searches.sessions.toLocaleLowerCase();
-      const matches = TASKS.filter(task => (filter === 'all' || (filter === 'working' && task.status === 'working') || (filter === 'attention' && task.status === 'waiting') || (filter === 'done' && task.status === 'completed')) && (task[language].title + task[language].summary + task.project + PROVIDERS[task.provider].name).toLocaleLowerCase().includes(query));
+      const matches = sessionTasks().filter(task => (filter === 'all' || (filter === 'working' && task.status === 'working') || (filter === 'attention' && task.status === 'waiting') || (filter === 'done' && task.status === 'completed')) && (task[language].title + task[language].summary + task.project + PROVIDERS[task.provider].name).toLocaleLowerCase().includes(query));
       body.innerHTML = matches.length ? matches.map(taskCard).join('') : `<p class="snd-empty">${t('empty')}</p>`;
     }
     body.scrollTop = scroll;
-    if (focusedKey) (body.querySelector(`[data-key="${focusedKey}"]`) || body.querySelector('button') || body).focus({ preventScroll: true });
+    if (!answering && focusedKey) (body.querySelector(`[data-key="${focusedKey}"]`) || body.querySelector('button') || body).focus({ preventScroll: true });
+  }
+  function syncScenario() {
+    options.onView?.(!expanded || settingsShown || usageShown ? null : answering ? 'reply' : tab);
   }
   function render() {
     if (destroyed) return;
-    showSample(Math.max(0, phase - 1) % samples.length);
+    syncScenario();
+    showSample();
+    panel.classList.toggle('snd-composing', answering);
     trigger.setAttribute('aria-label', t('open'));
     panel.setAttribute('aria-label', t('region'));
     headerPet.setAttribute('aria-label', t('greeting'));
-    container.querySelector('.snd-header-label').textContent = settingsShown ? t('settings') : usageShown ? t('usage') : tab === 'sessions' ? t('count') : t(tab);
+    container.querySelector('.snd-header-label').textContent = answering ? 'Hermes' : settingsShown ? t('settings') : usageShown ? t('usage') : tab === 'sessions' ? t('count') : t(tab);
     const contextKey = settingsShown ? 'contextSettings' : usageShown ? (usageSelection ? 'contextScopedUsage' : 'contextUsage') : tab === 'crons' ? 'contextCrons' : tab === 'agents' ? 'contextAgents' : `context${filter[0].toUpperCase()}${filter.slice(1)}`;
     context.textContent = t(noticeKey || contextKey);
+    context.hidden = !noticeKey && !settingsShown && !usageShown;
     trigger.querySelector('canvas').hidden = !preferences.companion; compactStatus.hidden = preferences.companion;
     headerPet.hidden = !preferences.companion;
     container.querySelectorAll('[data-command]').forEach(button => {
@@ -335,6 +409,8 @@ export function mountNotchDemo(container, options = {}) {
     container.querySelectorAll('[data-filter]').forEach(button => {
       button.textContent = t(button.dataset.filter); button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
     });
+    filterMenu.hidden = usageShown || settingsShown || answering || tab === 'agents';
+    if (tab === 'sessions') updateMenu(panel.querySelectorAll('[data-filter]'), 'filter', filter);
     const showRecords = tab === 'sessions' && history && !usageShown && !settingsShown;
     container.querySelector('.snd-footer').hidden = !showRecords;
     container.querySelector('.snd-footer-extra').textContent = showRecords ? t('records') : '';
@@ -348,14 +424,31 @@ export function mountNotchDemo(container, options = {}) {
     const button = event.target.closest('button');
     if (!button || !container.contains(button)) return;
     if (button === trigger) { keyboardFocus = event.detail === 0; touchPinned = pointerType === 'touch' || pointerType === 'pen'; setExpanded(true, true); return; }
-    if (button.dataset.tab) { tab = button.dataset.tab; usageShown = false; settingsShown = false; noticeKey = ''; render(); body.scrollTop = 0; return; }
+    if (button.dataset.tab) { answering = false; tab = button.dataset.tab; usageShown = false; settingsShown = false; noticeKey = ''; render(); body.scrollTop = 0; return; }
     if (button.dataset.filter) { filter = button.dataset.filter; historySelected = null; noticeKey = ''; render(); body.scrollTop = 0; return; }
     const action = button.dataset.command || button.dataset.action;
+    if (action === 'settings' || action === 'usage') answering = false;
+    if (action === 'suggest') {
+      const field = body.querySelector('textarea');
+      field.value = button.textContent;
+      editReply(field);
+      field.focus({preventScroll: true});
+      field.setSelectionRange(field.value.length, field.value.length);
+      return;
+    }
+    if (action === 'send') { sendReply(); return; }
+    if (action === 'again') {
+      answered = false;
+      startReply();
+      body.querySelector('[data-action="suggest"]').focus({preventScroll: true});
+      return;
+    }
     if (action === 'cron') {
       cronFilter = button.dataset.id;
       renderBody();
       body.scrollTop = 0;
-      body.querySelector('[aria-pressed="true"]').scrollIntoView({block:'nearest',inline:'nearest'});
+      const active = body.querySelector('[aria-pressed="true"]');
+      if (active.offsetWidth) active.focus({preventScroll:true});
     }
     else if (action === 'collapse') setExpanded(false, true);
     else if (action === 'settings') { settingsShown = !settingsShown; usageShown = false; noticeKey = ''; render(); body.scrollTop = 0; }
@@ -385,16 +478,16 @@ export function mountNotchDemo(container, options = {}) {
     else if (action === 'companion') { preferences.companion = !preferences.companion; noticeKey = ''; render(); }
     else if (action === 'attention') { preferences.attention = !preferences.attention; noticeKey = ''; render(); }
     else if (action === 'simulate') {
+      answered = false;
       noticeKey = preferences.attention ? 'attentionEnabled' : 'attentionDisabled';
-      if (preferences.attention) { tab = 'sessions'; filter = 'attention'; selected = 'release'; settingsShown = false; usageShown = false; }
+      if (preferences.attention) { startReply(); return; }
       render(); body.scrollTop = 0; announce(t(noticeKey));
-      if (preferences.attention) body.querySelector('[data-key="task-release"]')?.focus({ preventScroll: true });
     }
     else if (action === 'task') { selected = selected === button.dataset.id ? null : button.dataset.id; renderBody(); }
     else if (action === 'remote') { remoteExpanded = !remoteExpanded; renderBody(); }
     else if (action === 'history') { historySelected = button.dataset.id; render(); body.scrollTop = 0; body.querySelector('.snd-history-back')?.focus({ preventScroll: true }); }
     else if (action === 'back') { const previous = historySelected; historySelected = null; render(); body.scrollTop = 0; body.querySelector(`[data-key="history-${previous}"]`)?.focus({ preventScroll: true }); }
-    else if (action === 'reply') { noticeKey = 'previewReply'; context.textContent = t(noticeKey); announce(t(noticeKey)); }
+    else if (action === 'reply') { startReply(); body.querySelector('[data-action="suggest"]').focus({preventScroll:true}); }
   }
   function pointerEnter(event) {
     inside = true; clearTimeout(leaveTimer);
@@ -418,10 +511,14 @@ export function mountNotchDemo(container, options = {}) {
     if (!inside && !touchPinned) { clearTimeout(leaveTimer); leaveTimer = setTimeout(() => setExpanded(false), 250); }
   }
   function keyDown(event) {
+    if (event.target.matches('textarea') && (event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault(); sendReply(); return;
+    }
     keyboardFocus = true; clearTimeout(leaveTimer);
     if (event.key === 'Escape' && expanded) { event.preventDefault(); event.stopPropagation(); setExpanded(false, true); return; }
     if (event.target.matches('[data-tab]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
+      answering = false;
       const tabs = ['sessions', 'crons', 'agents'];
       const next = tabs.indexOf(tab) + (event.key === 'ArrowLeft' ? -1 : 1);
       tab = event.key === 'Home' ? 'sessions' : event.key === 'End' ? 'agents' : tabs[(next + tabs.length) % tabs.length];
@@ -431,34 +528,49 @@ export function mountNotchDemo(container, options = {}) {
   }
   function search() { searches[filter === 'history' ? 'history' : 'sessions'] = input.value; renderBody(); body.scrollTop = 0; }
   function escapePreview(event) {
-    if (expanded && event.key === 'Escape' && !document.querySelector('dialog[open]')) setExpanded(false, true);
+    if (expanded && event.key === 'Escape') setExpanded(false, true);
   }
   document.addEventListener('keydown', escapePreview);
-  function outside(event) { if (expanded && !container.contains(event.target)) setExpanded(false); }
-  function visibility() { compactActivity(); if (document.hidden) { clearTimeout(enterTimer); clearTimeout(leaveTimer); } }
+  function outside(event) { if (expanded && !container.contains(event.target) && !event.target.closest('[data-scenario]')) setExpanded(false); }
+  function visibility() { if (document.hidden) { clearTimeout(enterTimer); clearTimeout(leaveTimer); } }
   function focusIn() { clearTimeout(leaveTimer); }
   container.addEventListener('focusin', focusIn);
   container.addEventListener('click', click); container.addEventListener('pointerenter', pointerEnter);
   container.addEventListener('pointerleave', pointerLeave); container.addEventListener('pointerdown', pointerDown);
   container.addEventListener('focusout', focusOut); container.addEventListener('keydown', keyDown);
+  const handleInput = event => { if (event.target.matches('textarea')) editReply(event.target); };
+  body.addEventListener('input', handleInput);
   input.addEventListener('input', search); document.addEventListener('pointerdown', outside);
   document.addEventListener('visibilitychange', visibility);
   render();
   return {
-    choose(style) { companions.forEach(pet => pet.setStyle(style)); },
-    open() { tab='sessions'; filter='all'; settingsShown=false; usageShown=false; selected=null;
-      searches.sessions=''; touchPinned=true; keyboardFocus=true; render(); setExpanded(true,true); },
+    choose(style) {
+      preferences.companion = true;
+      companions.forEach(pet => pet.setStyle(style));
+      render();
+    },
+    close() { setExpanded(false); },
+    open(view = 'sessions') {
+      answering = false;
+      tab = view === 'reply' ? 'sessions' : view;
+      if (tab === 'agents') remoteExpanded = true;
+      filter = 'all'; settingsShown = usageShown = false; selected = null;
+      searches.sessions = noticeKey = ''; touchPinned = keyboardFocus = true;
+      if (view === 'reply') { answered = false; startReply(); }
+      else { cronFilter = 'all'; render(); }
+      body.scrollTop = 0;
+      setExpanded(true, true);
+    },
     setLanguage(value) { if (!destroyed) { language = value === 'ru' ? 'ru' : 'en'; announce(''); render(); } },
     destroy() {
       if (destroyed) return; destroyed = true;
       document.removeEventListener('keydown', escapePreview);
-      visibilityObserver.disconnect();
-      clearTimeout(activityTimer); motion.removeEventListener('change', compactActivity);
       clearTimeout(enterTimer); clearTimeout(leaveTimer); companions.forEach(companion => companion.destroy());
       preview.remove(); container.removeEventListener('focusin', focusIn);
       container.removeEventListener('click', click); container.removeEventListener('pointerenter', pointerEnter);
       container.removeEventListener('pointerleave', pointerLeave); container.removeEventListener('pointerdown', pointerDown);
       container.removeEventListener('focusout', focusOut); container.removeEventListener('keydown', keyDown);
+      body.removeEventListener('input', handleInput);
       input.removeEventListener('input', search); document.removeEventListener('pointerdown', outside);
       document.removeEventListener('visibilitychange', visibility); container.replaceChildren(); container.classList.remove('snd-mount');
     },
