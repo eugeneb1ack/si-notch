@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import SINotch
 
@@ -80,21 +81,63 @@ final class ProviderArtworkTests: XCTestCase {
         return iconURL
     }
 
-    @MainActor func testOfficialArtworkLoadsInBothAppearancesAndUntrustedProvidersStayLocal() {
-        for id in ["pi", "hermes", "opencode", "copilot"] {
+    @MainActor
+    func testEveryBuiltInAgentHasPackagedArtworkInBothAppearances() throws {
+        let resources = ProviderArtwork.resources
+        let notices = try XCTUnwrap(resources.url(forResource: "ProviderArtworkNotices", withExtension: "txt"))
+        let attribution = try String(contentsOf: notices, encoding: .utf8)
+        XCTAssertTrue(attribution.contains("Copyright (c) 2023 LobeHub"))
+        XCTAssertTrue(attribution.contains("apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg"))
+        for kind in HarnessKind.allCases where kind != .custom {
             for light in [false, true] {
-                XCTAssertNotNil(ProviderArtwork.image(for: id, light: light), "Missing bundled artwork: \(id)")
+                let name = try XCTUnwrap(ProviderArtwork.bundledName(for: kind.id, light: light), kind.id)
+                let url = try XCTUnwrap(resources.url(forResource: name, withExtension: "png"), name)
+                let source = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: url)), name)
+                XCTAssertTrue(source.hasAlpha, name)
+                XCTAssertGreaterThanOrEqual(source.pixelsHigh, 64, name)
+                let image = try XCTUnwrap(ProviderArtwork.image(for: kind.id, light: light), name)
+                XCTAssertEqual(image.size, source.size, name)
+                XCTAssertEqual(image.isTemplate, [.pi, .copilot, .cursor].contains(kind), name)
             }
         }
+        XCTAssertNotEqual(ProviderArtwork.bundledName(for: "opencode", light: true),
+                          ProviderArtwork.bundledName(for: "opencode", light: false))
+        XCTAssertTrue(ProviderArtwork.image(for: "work", light: false) === ProviderArtwork.image(for: "codex", light: false))
+        XCTAssertTrue(ProviderArtwork.image(for: " Claude-Code ", light: false) === ProviderArtwork.image(for: "claude", light: false))
+    }
+
+    @MainActor
+    func testSessionBadgesRemainVisibleAgainstLightAndDarkSurfaces() throws {
+        for kind in HarnessKind.allCases where kind != .custom {
+            for scheme in [ColorScheme.light, .dark] {
+                let light = scheme == .light
+                let renderer = ImageRenderer(content: ProviderBadge(provider: kind.id)
+                    .background(light ? Color.white : .black).environment(\.colorScheme, scheme))
+                renderer.scale = 2
+                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                var visible = 0
+                for y in stride(from: 10, to: 50, by: 2) {
+                    for x in stride(from: 10, to: 50, by: 2) {
+                        let pixel = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                        let mean = (pixel.redComponent + pixel.greenComponent + pixel.blueComponent) / 3
+                        if light ? mean < 0.8 : mean > 0.25 { visible += 1 }
+                    }
+                }
+                XCTAssertGreaterThan(visible, 40, "\(kind.id) on \(scheme)")
+            }
+        }
+    }
+
+    @MainActor
+    func testUnknownProvidersStayNeutralAndNeverResolveExternalArtwork() {
         XCTAssertEqual(ProviderArtwork.canonical(" Claude-Code "), "claude")
         XCTAssertEqual(ProviderArtwork.canonical("GitHub-Copilot"), "copilot")
         XCTAssertFalse(ProviderArtwork.bundleIdentifiers(for: "codex").isEmpty)
-        XCTAssertTrue(ProviderArtwork.bundleIdentifiers(for: "https://untrusted.example").isEmpty)
-        XCTAssertNil(ProviderArtwork.image(for: "https://untrusted.example", light: false))
         XCTAssertNil(ProviderArtwork.bundleIdentifiers(for: "claude").first, "Claude Desktop must not stand in for Claude Code")
-        for (id, fallback) in [("codex", "CX"), ("claude", "CC"), ("gemini", "G"), ("cursor", "CU")] {
-            XCTAssertNil(ProviderArtwork.bundledName(for: id, light: false))
-            XCTAssertEqual(ProviderArtwork.fallbackInitials(for: id), fallback)
+        for id in ["custom", "codex-compatible", "https://untrusted.example", "../provider-claude"] {
+            XCTAssertTrue(ProviderArtwork.bundleIdentifiers(for: id).isEmpty)
+            XCTAssertNil(ProviderArtwork.bundledName(for: id, light: true))
+            XCTAssertNil(ProviderArtwork.image(for: id, light: false))
         }
     }
 }
