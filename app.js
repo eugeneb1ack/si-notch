@@ -1,6 +1,6 @@
-import { styles, mountCompanion } from './assets/companions/companions.js?v=211';
-import { mountNotchDemo } from './notch-demo.js?v=211';
-import { mountUsageDemo } from './usage-demo.js?v=211';
+import { styles, mountCompanion } from './assets/companions/companions.js?v=220';
+import { mountNotchDemo } from './notch-demo.js?v=220';
+import { mountUsageDemo } from './usage-demo.js?v=220';
 import { mountMacDesktop } from './mac-desktop.js?v=211';
 
 const copy = {
@@ -19,7 +19,7 @@ const copy = {
     stateIdle:'Отдых',stateWorking:'Работа',stateWait:'Вопрос',stateDone:'Готово',stateFail:'Ошибка',
     viewPet:'Показать в чёлке ↑',custom:'Создать своего ↗',petsFootnote:'Можно импортировать своего пиксельного персонажа.',
     downloadKicker:'Установка', downloadTitle:'Установка si-notch',downloadCopy:'История хранится на вашем Mac. В настройках её можно очистить или отключить.',
-    downloadMeta:'Версия 2.1.0 · Apple Silicon · macOS 14+', releases:'Последний релиз на GitHub ↗',
+    downloadMeta:'Версия 2.2.0 · Apple Silicon · macOS 14+', releases:'Последний релиз на GitHub ↗',
     stepOne:'Откройте скачанный DMG.',stepTwo:'Перетащите si-notch в папку «Программы».',
     stepThree:'Откройте «Настройки → Подключение» и выберите агентов.',
     installSummary: 'Что важно при первом запуске',
@@ -90,7 +90,7 @@ document.querySelectorAll('[data-scenario]').forEach(button => {
 });
 const petPreview = mountCompanion(document.getElementById('chosen-pet'), {style:'cat',status:'working'});
 const jettyPet = mountCompanion(document.querySelector('.jetty canvas'), {style:'cat',status:'working'});
-const quickPet = mountCompanion(document.querySelector('.pick-pet canvas'), {style:'cat',status:'idle'});
+const quickPet = mountCompanion(document.querySelector('.pick-pet canvas'), {style:'cat',status:'idle',hero:true});
 let petIndex = styles.indexOf('cat');
 let mood = 'working';
 function refreshPet() {
@@ -218,7 +218,7 @@ function setLanguage(value) {
     button.querySelector('.pet-name').textContent = petNames[value][index];
     button.setAttribute('aria-label', value === 'ru' ? 'Выбрать компаньона · '+petNames.ru[index] : 'Choose '+petNames.en[index]);
   });
-  document.title = value === 'ru' ? 'si-notch 2.1 | AI-агенты в чёлке Mac' : 'si-notch 2.1 | AI agents in your Mac’s notch';
+  document.title = value === 'ru' ? 'si-notch 2.2 | AI-агенты в чёлке Mac' : 'si-notch 2.2 | AI agents in your Mac’s notch';
   refreshPet();
   for (const el of document.querySelectorAll('.pick-pet,.jetty')) el.setAttribute('aria-label', value === 'ru' ? 'Выбрать компаньона' : 'Choose a companion');
   try { localStorage.setItem('si-notch-language', value); } catch { /* Keep working without storage. */ }

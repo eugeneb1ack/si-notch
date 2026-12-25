@@ -37,7 +37,32 @@ function sparkle(ctx,x,y,bright,color) {
   }
 }
 
-export function mountCompanion(canvas,{style,status,button,onError}) {
+// PixelCat's seated pose at (9,26) in the 40 × 40 sprite. Dots keep the source pixels.
+const catPaws = [
+  '.D###SM........MS###D.',
+  'D#####SMM....MMS#####D',
+  'D#S##MMSMMMMMMSMM##S#D',
+  'D#S#TMMMSMMMMSMMMT#S#D',
+  'D##SMMMMMSMMSMMMMMS##D',
+  '.D#SMSMSMSMMSMSMSMS#D.',
+  '.D##SSSSS#MM#SSSSS##D.',
+  '..DDDD#MMMMMMMM#DDDD..',
+  '.DHMMMMD######DMMMMHD.',
+  '.DMFMFMD##DD##DMFMFMD.',
+  '..DDDDD.DD..DD.DDDDD..'
+];
+const catFur = { D:'#37302b', S:'#6c5e54', '#':'#c5ab98', M:'#faebc9', T:'#fafaf0', H:'#dfd1c7', F:'#e8ad82' };
+function drawCatPaws(ctx,lift) {
+  catPaws.forEach((row,y) => {
+    for (let x = 0; x < row.length; x++) {
+      if (row[x] === '.') continue;
+      ctx.fillStyle = catFur[row[x]];
+      ctx.fillRect(11+x,28+y-lift,1,1);
+    }
+  });
+}
+
+export function mountCompanion(canvas,{style,status,button,onError,hero = false}) {
   const ctx = canvas.getContext('2d');
   // Leave two transparent pixels per edge for the greeting and status marks.
   canvas.width = canvas.height = 44;
@@ -66,6 +91,7 @@ export function mountCompanion(canvas,{style,status,button,onError}) {
     previous = key;
     ctx.clearRect(0,0,44,44);
     ctx.drawImage(sheet,frame*40,row*40,40,40,2,2-lift,40,40);
+    if (hero && style === 'cat' && mood === 'idle') drawCatPaws(ctx,lift);
     if (mood === 'waiting') {
       // Ghost, robot and sprout omit the mark. Reuse the fox's question glyph.
       const embedded = !['ghost','robot','sprout'].includes(style);
