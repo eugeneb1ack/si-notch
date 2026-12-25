@@ -167,7 +167,7 @@ final class PresentationModelTests: XCTestCase {
         XCTAssertEqual(model.panelHeight(limitedTo: 560), sessionsHeight)
         model.selectAgents(true)
         model.hover(false)
-        try await Task.sleep(for: .milliseconds(350))
+        try await waitForHoverExit(model)
         XCTAssertFalse(model.expanded)
         model.setExpanded(true)
         XCTAssertEqual(model.panelHeight(limitedTo: 560), model.desiredPanelHeight)
