@@ -149,7 +149,7 @@ struct SettingsDestination: Identifiable {
                              L10n.tr("Считать неактивной через"), L10n.tr("settings.disableClickJump")]),
             .init(id: 1, title: L10n.tr("Подключение"), subtitle: L10n.tr("settings.subtitleIntegrations"),
                   symbol: "point.3.connected.trianglepath.dotted", color: .cyan, group: 0,
-                  keywords: ["Codex Claude Pi OpenCode Hermes Gemini Copilot Cursor JSON", L10n.tr("settings.codexAutoDetect")]),
+                  keywords: ["Codex Claude Pi Roam OpenCode Hermes Gemini Copilot Cursor JSON", L10n.tr("settings.codexAutoDetect")]),
             .init(id: 6, title: L10n.tr("settings.notifications"), subtitle: L10n.tr("settings.subtitleNotifications"),
                   symbol: "bell.fill", color: .red, group: 0,
                   keywords: [L10n.tr("Тихий режим: без звуков и автоматического раскрытия"),

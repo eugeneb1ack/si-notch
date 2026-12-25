@@ -3,6 +3,21 @@ import Combine
 import AppKit
 import SINotchCore
 
+/// All mutable SQLite state is confined to the reader queue. Cancellation
+/// only sets the thread-safe Progress flag, including during an archive scan.
+private final class RoamReader: @unchecked Sendable {
+    private let source: PiRoamSource
+    private let queue: DispatchQueue
+    init(filter: SessionFilter, queue: DispatchQueue) {
+        self.queue = queue
+        source = PiRoamSource(filter: filter)
+    }
+    func read(_ body: @escaping @Sendable (PiRoamSource) -> Void) {
+        queue.async { [self] in body(source) }
+    }
+    func cancel() { source.cancel() }
+}
+
 @MainActor
 final class UsageController: ObservableObject {
     @Published private(set) var sessions: [UsageSession] = []
@@ -17,6 +32,15 @@ final class UsageController: ObservableObject {
     @Published private(set) var costs = APICostIndex()
     private let worker = UsageWorker()
     private var started = false
+    // Roam scans must not queue behind, or delay, durable IPC acknowledgments.
+    // Only roamQueue touches the source; its identity invalidates in-flight reads.
+    private let roamQueue = DispatchQueue(label: "si-notch.roam", qos: .utility)
+    private var roam: RoamReader?
+    private var roamFilter = SessionFilter()
+    private var roamClients: Set<UUID> = []
+    private var pollingRoam = false
+    private var rescanRoam = false
+    var onRoamUpdate: ((PiRoamUpdate) -> Void)?
     private var presentationClients: Set<UUID> = []
     private var presentationGeneration: UInt64 = 0
     init() {
@@ -49,7 +73,13 @@ final class UsageController: ObservableObject {
     }
     // The store must still acknowledge durable usage in the background.
     // Only the large in-memory presentation is scoped to visible consumers.
-    func setPresentationVisible(_ visible: Bool, client: UUID) {
+    func setPresentationVisible(_ visible: Bool, client: UUID, includeRoam: Bool = true) {
+        let wasReadingRoam = !roamClients.isEmpty
+        if visible && includeRoam { roamClients.insert(client) } else { roamClients.remove(client) }
+        if wasReadingRoam != !roamClients.isEmpty {
+            if roamClients.isEmpty { worker.setRoamSessions([]) }
+            requestRoamScan(force: true)
+        }
         let wasVisible = !presentationClients.isEmpty
         if visible { presentationClients.insert(client) }
         else { presentationClients.remove(client) }
@@ -66,6 +96,45 @@ final class UsageController: ObservableObject {
         }
         worker.setPresentationGeneration(isVisible ? presentationGeneration : nil)
     }
+    func pollRoam(enabled: Bool, filter: SessionFilter = SessionFilter()) {
+        guard started else { return }
+        if let previous = roam, !enabled || filter.directories != roamFilter.directories || filter.promptPrefixes != roamFilter.promptPrefixes {
+            previous.cancel()
+            roam = nil
+            pollingRoam = false
+            rescanRoam = false
+            onRoamUpdate?(PiRoamUpdate(state: .disabled))
+            worker.setRoamSessions([])
+            if !presentationClients.isEmpty {
+                presentationGeneration &+= 1
+                worker.setPresentationGeneration(presentationGeneration)
+            }
+        }
+        guard enabled else { return }
+        if roam == nil {
+            roamFilter = filter
+            roam = RoamReader(filter: filter, queue: roamQueue)
+        }
+        requestRoamScan()
+    }
+
+    private func requestRoamScan(force: Bool = false) {
+        guard let reader = roam else { return }
+        guard !pollingRoam else { rescanRoam = rescanRoam || force; return }
+        pollingRoam = true
+        let includeUsage = !roamClients.isEmpty
+        reader.read { [weak self] source in
+            let update = source.poll(includeUsage: includeUsage)
+            let rows = includeUsage && (force || update.usageChanged) ? source.sessions : nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.roam === reader else { return }
+                self.pollingRoam = false
+                if let rows, !self.roamClients.isEmpty { self.worker.setRoamSessions(rows) }
+                self.onRoamUpdate?(update)
+                if self.rescanRoam { self.rescanRoam = false; self.requestRoamScan(force: true) }
+            }
+        }
+    }
     func record(_ event: AgentEvent) { if started { worker.record(event) } }
     func commit(_ event: AgentEvent, completion: @escaping (Bool) -> Void) {
         guard started else { completion(false); return }
@@ -80,9 +149,22 @@ final class UsageController: ObservableObject {
         let (sources, live) = await withCheckedContinuation { continuation in
             worker.activityInputs(scope) { continuation.resume(returning: $0) }
         }
+        var combined = live
+        if let reader = roam, sessions.contains(where: { $0.provider == "pi-roam" && scope.sessions.contains($0.id) }) {
+            let initial = live
+            let merged = await withCheckedContinuation { continuation in
+                reader.read { source in
+                    var activity = initial
+                    source.addActivity(scope, to: &activity)
+                    continuation.resume(returning: activity)
+                }
+            }
+            if roam === reader { combined = merged }
+        }
         guard !Task.isCancelled else { return live }
+        let snapshot = combined
         let scan = Task.detached(priority: .utility) {
-            var reader = ActivityReader(scope: scope, live: live)
+            var reader = ActivityReader(scope: scope, live: snapshot)
             return (reader.read(sources), reader.replays)
         }
         let (activity, replays) = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
@@ -91,8 +173,8 @@ final class UsageController: ObservableObject {
     }
     func mergeTasks(_ ids: [String]) { worker.changeGroups(ids: ids) }
     func ungroup(_ id: String) { worker.changeGroups(remove: id) }
-    func refresh() { if started { worker.refresh() } }
-    func shutdown() { worker.shutdown() }
+    func refresh() { if started { requestRoamScan(force: true); worker.refresh() } }
+    func shutdown() { started = false; roam?.cancel(); roam = nil; worker.shutdown() }
     func session(_ session: AgentSession) -> UsageSession? {
         let key = UsageSession.key(provider: session.provider, connection: session.connectionID, session: session.id)
         return sessions.first { $0.id == key }
@@ -161,6 +243,14 @@ private final class UsageWorker {
                 failed = true
                 publish()
             }
+        }
+    }
+    func setRoamSessions(_ rows: [UsageSession]) {
+        queue.async { [self] in
+            guard !stopped, let store, !rows.isEmpty || !store.roamSessions.isEmpty else { return }
+            store.roamSessions = rows
+            projectedRevision = nil
+            if presentGeneration != nil { publish() }
         }
     }
     func setPresentationGeneration(_ generation: UInt64?) {

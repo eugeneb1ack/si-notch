@@ -237,22 +237,26 @@ enum TokenFormat {
 private struct UsagePresentationDemandModifier: ViewModifier {
     let usage: UsageController
     let active: Bool
+    let includeRoam: Bool
     @State private var client = UUID()
     @State private var presented = false
 
     func body(content: Content) -> some View {
         content
-            .onAppear { presented = true; usage.setPresentationVisible(active, client: client) }
+            .onAppear { presented = true; usage.setPresentationVisible(active, client: client, includeRoam: includeRoam) }
             .onChange(of: active) { _, value in
-                if presented { usage.setPresentationVisible(value, client: client) }
+                if presented { usage.setPresentationVisible(value, client: client, includeRoam: includeRoam) }
+            }
+            .onChange(of: includeRoam) { _, value in
+                if presented && active { usage.setPresentationVisible(true, client: client, includeRoam: value) }
             }
             .onDisappear { presented = false; usage.setPresentationVisible(false, client: client) }
     }
 }
 
 extension View {
-    func usagePresentation(_ usage: UsageController, active: Bool = true) -> some View {
-        modifier(UsagePresentationDemandModifier(usage: usage, active: active))
+    func usagePresentation(_ usage: UsageController, active: Bool = true, includeRoam: Bool = true) -> some View {
+        modifier(UsagePresentationDemandModifier(usage: usage, active: active, includeRoam: includeRoam))
     }
 }
 

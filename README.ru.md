@@ -6,14 +6,14 @@ https://github.com/user-attachments/assets/9cf4d09d-76f1-4195-9552-4372971dfd0f
 
 # si-notch
 
-Задачи AI-агентов в чёлке Mac. [Посмотреть si-notch 2.0](https://eugeneb1ack.github.io/si-notch/?lang=ru).
+Задачи AI-агентов в чёлке Mac. [Посмотреть si-notch 2.1](https://eugeneb1ack.github.io/si-notch/?lang=ru).
 
 ## Возможности
 
 - Отдельные списки сессий и состояния подключения агентов.
 - Статусы, сообщения, инструменты и подагенты. У каждого агента свой цвет.
 - Десять анимированных спутников, [импорт своих персонажей](docs/examples/companions/README.md) и семь ретрозвуков.
-- Codex, Pi, Claude Code, OpenCode, Hermes, Gemini CLI, Copilot CLI, Cursor Agent и свои агенты.
+- Codex, Pi, Pi Roam, Claude Code, OpenCode, Hermes, Gemini CLI, Copilot CLI, Cursor Agent и свои агенты.
 - Токены, оценка стоимости API и вызовы инструментов по проектам, задачам и сессиям. Отдельно видны вклад подагентов и использование кеша.
 - Локальная история текста, JSON API и подключение через SSH.
 

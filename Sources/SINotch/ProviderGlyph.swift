@@ -13,13 +13,11 @@ struct ProviderGlyph: View {
         Group {
             if let artwork = ProviderArtwork.image(for: id, light: scheme == .light) {
                 Image(nsImage: artwork)
-                    .renderingMode(id == "copilot" ? .template : .original)
+                    .renderingMode(artwork.isTemplate ? .template : .original)
                     .resizable().interpolation(.high).scaledToFit()
-                    .foregroundStyle(style.color)
-            } else if let initials = ProviderArtwork.fallbackInitials(for: id) {
-                Text(initials)
-                    .font(.system(size: size * 0.56, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(style.color)
+                    // The Pi source has a transparent border on all four sides.
+                    .scaleEffect(id == "pi" ? 1.5 : 1)
+                    .foregroundStyle(id == "copilot" ? style.color : (scheme == .light ? Color.black : .white))
             } else {
                 Image(systemName: style.symbol)
                     .font(.system(size: size * 0.83, weight: .semibold))
@@ -63,24 +61,15 @@ enum ProviderArtwork {
     nonisolated static func badgeID(for provider: String) -> String {
         let id = canonical(provider)
         return switch id {
-        case "codex", "work", "pi", "claude", "opencode", "hermes", "gemini", "copilot", "cursor": id
+        case "codex", "work", "pi", "pi-roam", "claude", "opencode", "hermes", "gemini", "copilot", "cursor": id
         default: "custom"
-        }
-    }
-
-    nonisolated static func fallbackInitials(for id: String) -> String? {
-        switch id {
-        case "codex": "CX"
-        case "claude": "CC"
-        case "gemini": "G"
-        case "cursor": "CU"
-        default: nil
         }
     }
 
     nonisolated static func bundleIdentifiers(for id: String) -> [String] {
         switch id {
         case "codex", "work": ["com.openai.codex"]
+        case "pi-roam": [PiRoamSource.bundleID]
         case "cursor": ["com.todesktop.230313mzl4w4u92"]
         // No general Claude or Gemini application is substituted for the coding product.
         default: []
@@ -89,13 +78,14 @@ enum ProviderArtwork {
 
     nonisolated static func bundledName(for id: String, light: Bool) -> String? {
         switch id {
-        case "hermes", "copilot", "pi": "provider-" + id
+        case "codex", "claude", "pi", "pi-roam", "hermes", "gemini", "copilot", "cursor": "provider-" + id
+        case "work": "provider-codex"
         case "opencode": "provider-" + id + (light ? "-light" : "-dark")
         default: nil
         }
     }
 
-    private static let resources: Bundle = Bundle.main.url(forResource: "si-notch_SINotch", withExtension: "bundle")
+    static let resources: Bundle = Bundle.main.url(forResource: "si-notch_SINotch", withExtension: "bundle")
         .flatMap(Bundle.init(url:)) ?? Bundle.module
     private static var local: [String: (until: Date, image: NSImage?)] = [:]
     private static var bundled: [String: NSImage] = [:]
@@ -105,6 +95,7 @@ enum ProviderArtwork {
         if let name = bundledName(for: id, light: light) {
             if let image = bundled[name] { return image }
             if let url = resources.url(forResource: name, withExtension: "png"), let image = NSImage(contentsOf: url) {
+                image.isTemplate = id == "pi" || id == "copilot" || id == "cursor"
                 bundled[name] = image
                 return image
             }

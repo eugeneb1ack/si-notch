@@ -106,6 +106,93 @@ final class FullScreenTests: XCTestCase {
         XCTAssertFalse(policy.hasPeriodicReconciliation)
     }
 
+    @MainActor
+    func testOnlyDisplayLocalFullscreenSkipsWindowEnumeration() throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.main else { throw XCTSkip("Requires a window server") }
+        var reads: [FullScreenDetector.SpaceEvidence] = []
+        var level: Int?
+        let read: (NSScreen, FullScreenDetector.SpaceEvidence) -> Int? = { _, space in
+            reads.append(space)
+            return level
+        }
+        XCTAssertTrue(FullScreenDetector.isFullScreen(on: screen, space: .fullScreenOnDisplay, readLevel: read))
+        XCTAssertTrue(reads.isEmpty)
+        XCTAssertFalse(FullScreenDetector.isFullScreen(on: screen, space: .sharedFullScreenSpace, readLevel: read))
+        level = 3
+        XCTAssertTrue(FullScreenDetector.isFullScreen(on: screen, space: .sharedFullScreenSpace, readLevel: read))
+        XCTAssertTrue(FullScreenDetector.isFullScreen(on: screen, space: .unknown, readLevel: read))
+        level = nil
+        XCTAssertFalse(FullScreenDetector.isFullScreen(on: screen, space: .unknown, readLevel: read))
+        XCTAssertEqual(reads, [.sharedFullScreenSpace, .sharedFullScreenSpace, .unknown, .unknown])
+    }
+
+    @MainActor
+    func testPointerDecisionsOnlyReadTheSpaceWhenItCanChangeDismissal() {
+        let suite = "si-notch.pointer-fullscreen.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var state = IslandPresentationState()
+        var fullscreen = false
+        var reads = 0, overviewReads = 0
+        let adapter = PresentationPolicy(defaults: defaults, state: { state }, panel: { nil },
+            onVisibilityChange: { _ in }, onAutoDismiss: {}, fullScreen: { reads += 1; return fullscreen },
+            missionControl: { overviewReads += 1; return false })
+        XCTAssertFalse(adapter.shouldDismissForOutsideClick)
+        XCTAssertFalse(adapter.canCollapseOnMouseLeave)
+        state.isExpanded = true
+        XCTAssertTrue(adapter.canCollapseOnMouseLeave)
+        XCTAssertEqual(reads, 0)
+
+        state.hasPendingRequest = true
+        XCTAssertFalse(adapter.shouldDismissForOutsideClick)
+        XCTAssertFalse(adapter.canCollapseOnMouseLeave)
+        XCTAssertEqual(reads, 2)
+        fullscreen = true
+        XCTAssertTrue(adapter.shouldDismissForOutsideClick)
+        XCTAssertTrue(adapter.canCollapseOnMouseLeave)
+        XCTAssertEqual(reads, 4)
+
+        state.admitsNativeFullscreenSessions = true
+        XCTAssertFalse(adapter.shouldDismissForOutsideClick)
+        XCTAssertFalse(adapter.canCollapseOnMouseLeave)
+        state.admitsNativeFullscreenSessions = false
+        defaults.set(false, forKey: "hideInFullScreen")
+        XCTAssertFalse(adapter.shouldDismissForOutsideClick)
+        XCTAssertFalse(adapter.canCollapseOnMouseLeave)
+        XCTAssertEqual(reads, 4)
+        XCTAssertEqual(overviewReads, 0)
+    }
+
+    @MainActor
+    func testAutomaticRevealSkipsIrrelevantFullscreenReadsButAlwaysRespectsMissionControl() {
+        _ = NSApplication.shared
+        let suite = "si-notch.reveal-fullscreen.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var state = IslandPresentationState(isSettingsVisible: true)
+        var overview = false, fullscreen = false
+        var reads = 0
+        let adapter = PresentationPolicy(defaults: defaults, state: { state }, panel: { nil },
+            onVisibilityChange: { _ in }, onAutoDismiss: {}, fullScreen: { reads += 1; return fullscreen },
+            missionControl: { overview })
+        XCTAssertFalse(adapter.canAutomaticallyReveal(for: nil))
+        state.isSettingsVisible = false
+        overview = true
+        XCTAssertFalse(adapter.canAutomaticallyReveal(for: nil))
+        XCTAssertEqual(reads, 0)
+        overview = false
+        XCTAssertTrue(adapter.canAutomaticallyReveal(for: nil))
+        fullscreen = true
+        XCTAssertFalse(adapter.canAutomaticallyReveal(for: nil))
+        XCTAssertEqual(reads, 2)
+        defaults.set(false, forKey: "hideInFullScreen")
+        XCTAssertTrue(adapter.canAutomaticallyReveal(for: nil))
+        overview = true
+        XCTAssertFalse(adapter.canAutomaticallyReveal(for: nil))
+        XCTAssertEqual(reads, 2)
+    }
+
     func testSpaceProbeRequiresTheAuxiliaryControlToBeOnTheActiveSpace() {
         XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: true, auxiliary: true), .desktop)
         XCTAssertEqual(FullscreenSpaceProbe.Reading(desktop: false, auxiliary: true), .fullScreen)

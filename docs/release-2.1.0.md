@@ -1,0 +1,3 @@
+- Follow local sessions, subagents and token usage with a new optional connection in Settings.
+- See the current request, active tool and latest reply while a task is running.
+- Reduced background work when the notch is collapsed or a full-screen app is active.

@@ -21,6 +21,8 @@ final class UsageStore {
     }
     /// Session/group subscribers need to rebuild only after the journal or titles change.
     private(set) var presentationRevision: UInt64 = 0
+    // Roam already has its own durable store. This projection is never journaled.
+    var roamSessions: [UsageSession] = []
     private(set) var state = State()
     private let directory: URL
     private var directories = SessionDirectoryCache()
@@ -70,6 +72,7 @@ final class UsageStore {
     }
     var sessions: [UsageSession] {
         var values = state.events
+        for row in roamSessions { values[row.id] = row }
         for cursor in (state.legacyFiles ?? [:]).values {
             guard var row = cursor.parser.session else { continue }
             row.partial = true

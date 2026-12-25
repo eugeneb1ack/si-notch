@@ -44,10 +44,21 @@ final class HarnessDiscoveryTests: XCTestCase {
         let report = service().scan(at: Date(timeIntervalSince1970: 123))
         XCTAssertEqual(report.detected.count, 8)
         XCTAssertEqual(report.results.prefix(2).map(\.kind), [.codex, .pi])
-        XCTAssertEqual(report.results.count, 9)
+        XCTAssertEqual(report.results.count, HarnessKind.allCases.count)
         XCTAssertEqual(report.scannedAt, Date(timeIntervalSince1970: 123))
         XCTAssertTrue(report.detected.allSatisfy(\.hasCLI))
         XCTAssertTrue(try XCTUnwrap(report.results.first { $0.kind == .codex }).primaryExecutablePath!.hasSuffix("/bin/codex"))
+    }
+
+    func testPiRoamAppAndCLIHaveTheirOwnProvider() throws {
+        try app("Pi Roam.app")
+        try executable("pi-roam")
+        let report = service().scan()
+        XCTAssertEqual(report.detected.map(\.kind), [.piRoam])
+        let roam = try XCTUnwrap(report.detected.first)
+        XCTAssertTrue(roam.hasApplication && roam.hasCLI)
+        XCTAssertEqual(AgentConnection.runningProviders(detected: [], applicationPaths: [],
+            bundleIdentifiers: ["com.earendil.pi-roam"]), ["pi-roam"])
     }
 
     func testScanNeverExecutesDiscoveredProgramsOrChangesConfiguration() throws {

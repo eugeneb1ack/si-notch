@@ -36,6 +36,7 @@ struct SettingsView: View {
     @AppStorage("blockedDirectories") var blockedDirectories = ""
     @AppStorage("blockedPromptPrefixes") var blockedPromptPrefixes = ""
     @AppStorage("codexAutoDetect") var codexAutoDetect = true
+    @AppStorage("piRoamAutoDetect") var piRoamAutoDetect = false
     @AppStorage("hideWhenIdle") var hideWhenIdle = false
     @AppStorage("hideInFullScreen") var hideInFullScreen = true
     @AppStorage("suppressWhenTargetAppFrontmost") var suppressWhenTargetAppFrontmost = true
@@ -444,7 +445,18 @@ struct SettingsView: View {
             Text(L10n.tr("Подключите локального агента")).font(.system(size: 17, weight: .semibold))
             Text(L10n.tr("agent.setup.intro")).font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(3)
             HStack(spacing: 8) {
-                if let lastEvent = model.providerReceipts[selectedProvider] {
+                if selectedProvider == "pi-roam" {
+                    switch model.piRoamState {
+                    case .ready:
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text(L10n.tr("roam.ready"))
+                    case .unavailable:
+                        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                        Text(L10n.tr("roam.unavailable"))
+                    case .missing: Label(L10n.tr("roam.missing"), systemImage: "circle.dotted")
+                    case .disabled: Label(L10n.tr("roam.disabled"), systemImage: "pause.circle")
+                    }
+                } else if let lastEvent = model.providerReceipts[selectedProvider] {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                     Text(L10n.tr("connection.received"))
                     Spacer()
@@ -462,6 +474,7 @@ struct SettingsView: View {
                 Text(L10n.tr("integrations.provider.claude")).tag("claude")
                 Text(L10n.tr("integrations.provider.codex")).tag("codex")
                 Text(L10n.tr("integrations.provider.pi")).tag("pi")
+                Text("Pi Roam").tag("pi-roam")
                 Text(L10n.tr("integrations.provider.opencode")).tag("opencode")
                 Text(L10n.tr("integrations.provider.hermes")).tag("hermes")
                 Text(L10n.tr("integrations.provider.gemini")).tag("gemini")
@@ -485,6 +498,15 @@ struct SettingsView: View {
                 }.font(.system(size: 13))
             } else if selectedProvider == "pi" {
                 PiSetupView(cliPath: cliPath)
+            } else if selectedProvider == "pi-roam" {
+                Toggle(L10n.tr("roam.enable"), isOn: $piRoamAutoDetect)
+                    .onChange(of: piRoamAutoDetect) { _, _ in model.refreshRoam() }
+                Text(L10n.tr("roam.help"))
+                    .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: PiRoamSource.bundleID) {
+                    Button(L10n.tr("roam.open")) { NSWorkspace.shared.open(url) }
+                        .buttonStyle(NotchActionButtonStyle(prominent: true))
+                }
             } else if let provider = HarnessKind(rawValue: selectedProvider), provider != .custom {
                 AgentSetupView(provider: provider, cliPath: cliPath).id(selectedProvider)
             } else {
@@ -501,7 +523,9 @@ struct SettingsView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
                 }
             }
-            Label(L10n.tr("События и ответы идут по Unix-сокету на этом Mac. Сетевого сервера нет."), systemImage: "lock.shield").font(.system(size: 11)).foregroundStyle(.secondary)
+            if selectedProvider != "pi-roam" {
+                Label(L10n.tr("События и ответы идут по Unix-сокету на этом Mac. Сетевого сервера нет."), systemImage: "lock.shield").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
             }
         }
     }

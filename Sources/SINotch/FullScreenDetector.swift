@@ -10,8 +10,14 @@ enum FullScreenDetector {
         var alpha: Double = 1
     }
 
-    static func isFullScreen(on screen: NSScreen?) -> Bool {
-        coveringWindowLevel(on: screen) != nil
+    static func isFullScreen(on screen: NSScreen?, space: SpaceEvidence = .unknown,
+                             readLevel: (NSScreen, SpaceEvidence) -> Int? = {
+                                 FullScreenDetector.coveringWindowLevel(on: $0, space: $1)
+                             }) -> Bool {
+        guard let screen else { return false }
+        // Display-local evidence guarantees at least the native level. A shared
+        // Space or a borderless player still needs fresh window geometry.
+        return space == .fullScreenOnDisplay || readLevel(screen, space) != nil
     }
 
     enum SpaceEvidence: Equatable { case unknown, fullScreenOnDisplay, sharedFullScreenSpace }

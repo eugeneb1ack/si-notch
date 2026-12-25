@@ -70,6 +70,7 @@ struct SessionCardContent: Equatable {
         switch ProviderArtwork.canonical(rawValue) {
         case "codex": "Codex"
         case "pi": "Pi"
+        case "pi-roam": "Pi Roam"
         case "claude": "Claude Code"
         case "opencode": "OpenCode"
         case "hermes": "Hermes"
