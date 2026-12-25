@@ -1,5 +1,5 @@
-import { styles, mountCompanion } from './assets/companions/companions.js?v=220';
-import { mountNotchDemo } from './notch-demo.js?v=220';
+import { styles, mountCompanion } from './assets/companions/companions.js?v=221';
+import { mountNotchDemo } from './notch-demo.js?v=221';
 import { mountUsageDemo } from './usage-demo.js?v=220';
 import { mountMacDesktop } from './mac-desktop.js?v=211';
 
@@ -90,7 +90,7 @@ document.querySelectorAll('[data-scenario]').forEach(button => {
 });
 const petPreview = mountCompanion(document.getElementById('chosen-pet'), {style:'cat',status:'working'});
 const jettyPet = mountCompanion(document.querySelector('.jetty canvas'), {style:'cat',status:'working'});
-const quickPet = mountCompanion(document.querySelector('.pick-pet canvas'), {style:'cat',status:'idle',hero:true});
+const quickPet = mountCompanion(document.querySelector('.pick-pet canvas'), {style:'cat',status:'idle'});
 let petIndex = styles.indexOf('cat');
 let mood = 'working';
 function refreshPet() {

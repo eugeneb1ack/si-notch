@@ -1,4 +1,4 @@
-// Native 40 × 40 sprites, twelve frames per status, in the same order as the picker.
+// 40 × 40 sprites, twelve frames per status, in the same order as the picker.
 export const styles = ['fox','octopus','penguin','frog','owl','dragon','cat','ghost','robot','sprout'];
 const moods = ['idle','working','waiting','completed','failed'];
 const sheet = new Image();
@@ -26,7 +26,7 @@ const observer = new IntersectionObserver(entries => {
 document.addEventListener('visibilitychange',sync);
 reduced.addEventListener('change',sync);
 sheet.addEventListener('load',sync);
-sheet.src = new URL('pixels.png',import.meta.url).href;
+sheet.src = new URL('pixels.png?v=221',import.meta.url).href;
 
 function sparkle(ctx,x,y,bright,color) {
   ctx.fillStyle = color;
@@ -37,32 +37,7 @@ function sparkle(ctx,x,y,bright,color) {
   }
 }
 
-// PixelCat's seated pose at (9,26) in the 40 × 40 sprite. Dots keep the source pixels.
-const catPaws = [
-  '.D###SM........MS###D.',
-  'D#####SMM....MMS#####D',
-  'D#S##MMSMMMMMMSMM##S#D',
-  'D#S#TMMMSMMMMSMMMT#S#D',
-  'D##SMMMMMSMMSMMMMMS##D',
-  '.D#SMSMSMSMMSMSMSMS#D.',
-  '.D##SSSSS#MM#SSSSS##D.',
-  '..DDDD#MMMMMMMM#DDDD..',
-  '.DHMMMMD######DMMMMHD.',
-  '.DMFMFMD##DD##DMFMFMD.',
-  '..DDDDD.DD..DD.DDDDD..'
-];
-const catFur = { D:'#37302b', S:'#6c5e54', '#':'#c5ab98', M:'#faebc9', T:'#fafaf0', H:'#dfd1c7', F:'#e8ad82' };
-function drawCatPaws(ctx,lift) {
-  catPaws.forEach((row,y) => {
-    for (let x = 0; x < row.length; x++) {
-      if (row[x] === '.') continue;
-      ctx.fillStyle = catFur[row[x]];
-      ctx.fillRect(11+x,28+y-lift,1,1);
-    }
-  });
-}
-
-export function mountCompanion(canvas,{style,status,button,onError,hero = false}) {
+export function mountCompanion(canvas,{style,status,button,onError}) {
   const ctx = canvas.getContext('2d');
   // Leave two transparent pixels per edge for the greeting and status marks.
   canvas.width = canvas.height = 44;
@@ -74,11 +49,14 @@ export function mountCompanion(canvas,{style,status,button,onError,hero = false}
     const row = index*moods.length + moods.indexOf(mood);
     if (index < 0 || row < 0) return;
     const phase = reduced.matches ? 0 : (tick + index*5) % 18;
-    // Only the typing row has distinct source frames. Keep paws and ears together.
-    const frame = mood === 'working' && !reduced.matches ? (tick + index) % 12 : 0;
+    let frame = mood === 'working' && !reduced.matches ? (tick + index) % 12 : 0;
     let lift = 0, mark = 0;
     if (!reduced.matches) {
-      if (mood === 'idle') lift = phase >= 8 && phase < 13 ? 1 : 0;
+      if (mood === 'idle' && phase >= 8 && phase < 13) {
+        // The seated cat breathes without lifting its paws off the ground.
+        if (style === 'cat') frame = 1;
+        else lift = 1;
+      }
       if (mood === 'waiting') mark = phase < 4 ? 2 : phase < 6 ? 1 : 0;
       if (mood === 'completed') {
         lift = phase < 5 ? [1,2,2,1,0][phase] : 0;
@@ -91,7 +69,6 @@ export function mountCompanion(canvas,{style,status,button,onError,hero = false}
     previous = key;
     ctx.clearRect(0,0,44,44);
     ctx.drawImage(sheet,frame*40,row*40,40,40,2,2-lift,40,40);
-    if (hero && style === 'cat' && mood === 'idle') drawCatPaws(ctx,lift);
     if (mood === 'waiting') {
       // Ghost, robot and sprout omit the mark. Reuse the fox's question glyph.
       const embedded = !['ghost','robot','sprout'].includes(style);
