@@ -88,6 +88,7 @@ struct AgentConnection: Identifiable, Equatable {
         // Distribution names can change; the app's identity does not depend on
         // whether its bundle is named Codex.app or ChatGPT.app.
         if bundleIdentifiers.contains("com.openai.codex") { providers.insert("codex") }
+        if bundleIdentifiers.contains(PiRoamSource.bundleID) { providers.insert("pi-roam") }
         return providers
     }
 

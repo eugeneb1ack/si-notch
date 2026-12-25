@@ -27,6 +27,7 @@ struct ActivityScope: Equatable, Sendable {
 }
 
 struct UsageActivity: Equatable, Sendable {
+    var coveredSessions: Set<String> = []
     var limits = TaskLimitReadings()
     var calls = 0
     var replies = 0
@@ -170,7 +171,7 @@ struct ActivityReader {
         result = live
     }
     mutating func read(_ sources: [ActivitySource]) -> UsageActivity {
-        var covered = Set<String>()
+        var covered = result.coveredSessions
         for source in sources where remaining > 0 && !Task.isCancelled {
             do {
                 try scan(source)

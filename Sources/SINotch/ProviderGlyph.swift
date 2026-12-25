@@ -63,7 +63,7 @@ enum ProviderArtwork {
     nonisolated static func badgeID(for provider: String) -> String {
         let id = canonical(provider)
         return switch id {
-        case "codex", "work", "pi", "claude", "opencode", "hermes", "gemini", "copilot", "cursor": id
+        case "codex", "work", "pi", "pi-roam", "claude", "opencode", "hermes", "gemini", "copilot", "cursor": id
         default: "custom"
         }
     }
@@ -81,6 +81,7 @@ enum ProviderArtwork {
     nonisolated static func bundleIdentifiers(for id: String) -> [String] {
         switch id {
         case "codex", "work": ["com.openai.codex"]
+        case "pi-roam": [PiRoamSource.bundleID]
         case "cursor": ["com.todesktop.230313mzl4w4u92"]
         // No general Claude or Gemini application is substituted for the coding product.
         default: []

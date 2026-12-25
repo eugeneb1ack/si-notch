@@ -24,6 +24,14 @@ Local Work cards show **Work** with a briefcase icon. Codex keeps its code icon 
 
 **Connect Pi** registers the bundled extension in `~/.pi/agent/settings.json`. Run `/reload` in an existing Pi session or restart Pi.
 
+## Pi Roam
+
+Enable local monitoring in **Settings → Connection → Pi Roam**. It is off by default. The card shows the current request when available, session, model, active tool or processing stage, and subagents. The latest finished tool is labeled separately. Request and reply previews are not saved in si-notch History. Click it to open Pi Roam. Answer questions and review permissions there. The island shows the next open request for the local owner and clears it after a reply or expiry.
+
+The card keeps the latest visible reply during tool calls. Expand a session or subagent to read the excerpt. The main preview holds up to 4,000 characters and each subagent up to 1,200. A restart can restore the last ten minutes of completed replies silently. Thinking blocks, tool arguments and tool output are excluded.
+
+**Usage** reads per-request counters and tool names from local workers. The integration reads `~/Library/Application Support/Pi/pis/` without installing an extension or importing chat transcripts. Remote-only profiles are outside its scope.
+
 ## Claude Code, Gemini CLI, Copilot CLI and Cursor
 
 Click **Connect** to merge the bundled observer into the configuration below. Existing settings and hooks are kept, with a backup beside each changed file. Invalid JSON, disabled hooks and conflicting older observers require manual review. No Python runtime is needed for these integrations.

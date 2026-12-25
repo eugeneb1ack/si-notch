@@ -1,14 +1,15 @@
 import Foundation
 
 enum HarnessKind: String, CaseIterable, Identifiable, Sendable {
-    case codex, pi, claude, opencode, hermes, gemini, copilot, cursor, custom
+    case codex, pi, piRoam = "pi-roam", claude, opencode, hermes, gemini, copilot, cursor, custom
 
     var id: String { rawValue }
-    var isPrimary: Bool { self == .codex || self == .pi }
+    var isPrimary: Bool { self == .codex || self == .pi || self == .piRoam }
     var displayName: String {
         switch self {
         case .codex: "Codex"
         case .pi: "Pi"
+        case .piRoam: "Pi Roam"
         case .claude: "Claude Code"
         case .opencode: "OpenCode"
         case .hermes: "Hermes"
@@ -28,6 +29,7 @@ enum HarnessKind: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .codex: ["codex"]
         case .pi: ["pi"]
+        case .piRoam: ["pi-roam"]
         case .claude: ["claude"]
         case .opencode: ["opencode"]
         case .hermes: ["hermes"]
@@ -40,6 +42,7 @@ enum HarnessKind: String, CaseIterable, Identifiable, Sendable {
     fileprivate var applicationNames: [String] {
         switch self {
         case .codex: ["Codex.app"]
+        case .piRoam: ["Pi Roam.app"]
         case .opencode: ["OpenCode.app", "opencode.app"]
         case .hermes: ["Hermes.app"]
         case .cursor: ["Cursor.app"]

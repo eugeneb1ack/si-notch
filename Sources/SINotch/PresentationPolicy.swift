@@ -74,7 +74,10 @@ final class PresentationPolicy {
 
     var canJump: Bool { policy.canJump(options: options) }
     var canCollapseOnMouseLeave: Bool {
-        policy.canCollapseOnMouseLeave(options: options, state: snapshot())
+        interactionDecision(needsMissionControl: false, policy.canCollapseOnMouseLeave)
+    }
+    var shouldDismissForOutsideClick: Bool {
+        interactionDecision(needsMissionControl: false, policy.shouldDismissForOutsideClick)
     }
     var expansionOrigin: IslandExpansionOrigin? { policy.expansionOrigin }
     var diagnostics: [String: Any] {
@@ -156,12 +159,16 @@ final class PresentationPolicy {
         guard started, !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
+        let options = self.options
         let fullScreen = options.hideInFullScreen && self.fullScreen()
         if fullScreen != isFullScreen {
             isFullScreen = fullScreen
             onFullScreenChange(fullScreen)
         }
-        let next = policy.decision(options: options, state: snapshot(fullScreen: fullScreen), at: now())
+        var state = readState()
+        state.isInMissionControl = missionControl()
+        state.isNativeFullScreen = fullScreen
+        let next = policy.decision(options: options, state: state, at: now())
         let changed = currentDecision == nil || next.hiddenReason != currentDecision?.hiddenReason
         currentDecision = next
         if changed || forceVisibilityUpdate { onVisibilityChange(next.isVisible) }
@@ -180,16 +187,29 @@ final class PresentationPolicy {
     }
 
     func canAutomaticallyReveal(for session: AgentSession?) -> Bool {
-        policy.canAutomaticallyReveal(options: options, state: snapshot(),
-            targetBundleID: targetBundleID(for: session),
-            frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        let target = targetBundleID(for: session)
+        let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        return interactionDecision(needsMissionControl: true) { options, state in
+            policy.canAutomaticallyReveal(options: options, state: state,
+                targetBundleID: target, frontmostBundleID: frontmost)
+        }
     }
 
-    private func snapshot(fullScreen: Bool? = nil) -> IslandPresentationState {
+    // A global click on a closed island, for example, cannot dismiss it in
+    // either Space. Ask the pure policy first; never reuse a previous reading
+    // when the decision actually depends on the current display.
+    private func interactionDecision(needsMissionControl: Bool,
+                                     _ decide: (IslandPresentationOptions, IslandPresentationState) -> Bool) -> Bool {
+        let options = self.options
         var state = readState()
-        state.isInMissionControl = missionControl()
-        state.isNativeFullScreen = fullScreen ?? self.fullScreen()
-        return state
+        state.isInMissionControl = needsMissionControl && missionControl()
+        state.isNativeFullScreen = false
+        let desktop = decide(options, state)
+        guard options.hideInFullScreen else { return desktop }
+        state.isNativeFullScreen = true
+        let fullscreen = decide(options, state)
+        guard desktop != fullscreen else { return desktop }
+        return fullScreen() ? fullscreen : desktop
     }
 
     private func observe(_ center: NotificationCenter, _ name: Notification.Name) {
@@ -209,7 +229,7 @@ final class PresentationPolicy {
         guard started, let window = panel(), window.isVisible else { return }
         let inside = localWindowNumber.map { $0 == window.windowNumber } ?? window.frame.contains(point)
         if inside { noteActivity(); return }
-        guard policy.shouldDismissForOutsideClick(options: options, state: snapshot()) else { return }
+        guard shouldDismissForOutsideClick else { return }
         onAutoDismiss()
     }
 

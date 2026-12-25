@@ -20,6 +20,12 @@ struct SessionActivity: Identifiable, Equatable {
         message = SessionSnippet.text(event.message, limit: 600)
     }
 
+    func repeats(_ latest: String?) -> Bool {
+        guard let message, let latest else { return false }
+        // A bounded activity excerpt ends in an ellipsis added by SessionSnippet.
+        return latest.hasPrefix(message) || (message.hasSuffix("…") && latest.hasPrefix(message.dropLast()))
+    }
+
     var label: String {
         switch kind {
         case .toolStarted: return tool?.label ?? L10n.tr("session.activity.tool")

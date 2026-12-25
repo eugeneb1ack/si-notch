@@ -59,7 +59,7 @@ struct ToolActivity: Equatable {
             case "todowrite", "update_plan": description = ("tool.plan", "checklist")
             case "image_generation", "imagegen": description = ("tool.image", "photo")
             case "js" where source == "cua repl": description = ("tool.interface", "cursorarrow.click")
-            case "exec", "js", "run_script": description = ("tool.script", "chevron.left.forwardslash.chevron.right")
+            case "exec", "js", "codemode", "run_script": description = ("tool.script", "chevron.left.forwardslash.chevron.right")
             default: description = ("tool.other", "wrench.and.screwdriver")
             }
         }

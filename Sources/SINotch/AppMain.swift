@@ -34,7 +34,9 @@ final class AppModel: ObservableObject {
     // keeping the live in-memory store bounded independently of History.
     @Published var store = SessionStore(maximumSessions: 1024)
     @Published var expanded = false
-    @Published var paused = false
+    @Published var paused = false {
+        didSet { if paused != oldValue { refreshRoam() } }
+    }
     @Published var serverError: AppDisplayError?
     @Published var receivedCount = 0
     @Published var providerReceipts: [String: Date] = [:]
@@ -95,6 +97,10 @@ final class AppModel: ObservableObject {
     var server: IPCServer?
     var codexObserver: CodexSessionObserver?
     var piObserver: PiSessionObserver?
+    @Published private(set) var piRoamState: PiRoamUpdate.State = .disabled
+    private var roamDeadlines: [String: (request: String, expiry: Date)] = [:]
+    private(set) var piRoamWork: [String: PiRoamWork] = [:]
+    private(set) var piRoamChildReplies: [String: [String: String]] = [:]
     let remoteConnections: RemoteConnectionManager
     private var remoteSubscription: AnyCancellable?
     var onLayout: (() -> Void)?
@@ -146,6 +152,10 @@ final class AppModel: ObservableObject {
 
     var sessionFilter: SessionFilter { SessionFilter(directories: defaults.string(forKey: "blockedDirectories") ?? "", promptPrefixes: defaults.string(forKey: "blockedPromptPrefixes") ?? "") }
     var sessions: [AgentSession] { visibleSessions(in: store.sessions.values) }
+    var visibleSessionCount: Int {
+        let filter = sessionFilter
+        return store.sessions.values.reduce(into: 0) { if Self.isVisibleTask($1, filter: filter) { $0 += 1 } }
+    }
 
     private func visibleSessions(in candidates: some Sequence<AgentSession>) -> [AgentSession] {
         let filter = sessionFilter
@@ -260,11 +270,16 @@ final class AppModel: ObservableObject {
         return L10n.tr(key)
     }
     func displayMessage(_ session: AgentSession, _ message: String) -> String {
+        if message.isEmpty, session.provider == "pi-roam", defaults.object(forKey: "showSubagents") as? Bool ?? true,
+           let replies = piRoamChildReplies[session.id],
+           let child = session.subagents.last(where: { replies[$0.id] != nil }), let text = replies[child.id] {
+            return "\(child.name) · \(text)"
+        }
         guard let key = appOwnedMessages[session.id], message == key else { return message }
         return L10n.tr(key)
     }
     var filtered: [AgentSession] { filtered(sessions) }
-    private func filtered(_ visible: [AgentSession]) -> [AgentSession] {
+    func filtered(_ visible: [AgentSession]) -> [AgentSession] {
         visible.filter { s in
             if showingAttention { return s.needsAttention }
             if attentionIdentity(s.id) != nil { return true }
@@ -300,6 +315,7 @@ final class AppModel: ObservableObject {
         if tab == .crons { return headerHeight + agentsSectionHeight + 320 }
         if showAgents {
             let connections = remoteConnections.connections.filter(\.showInAgents)
+            let agents = self.agents
             let rows = agents.filter { $0.connectorID == nil }.count + connections.count +
                 connections.filter { expandedConnectors.contains($0.id) }.reduce(0) { count, connection in
                     count + max(1, agents.filter { $0.connectorID == connection.id }.count)
@@ -447,7 +463,7 @@ final class AppModel: ObservableObject {
             guard let self else { reply(nil); return }
             self.receive(data, origin: .remote(connectorID), reply: { reply($0) })
         }
-        defaults.register(defaults: ["codexAutoDetect": true, "updateBackgroundChecks": true])
+        defaults.register(defaults: ["codexAutoDetect": true, "piRoamAutoDetect": false, "updateBackgroundChecks": true])
         defaults.register(defaults: PresentationPolicy.registeredDefaults)
         defaults.register(defaults: DisplayPreferences.defaults)
         defaults.register(defaults: ["hoverExpand": true, "autoExpand": true, "sound": false, "soundVolume": 0.3, "soundWorking": false, "idleMinutes": 120, "showCompanion": true, "hoverDelay": IslandTiming.hoverEnter, "revealDwell": 5.0, "completionReveal": false, "attentionReveal": true, "shortcutEnabled": true, "shortcutModifier": "ctrlAlt"])
@@ -495,6 +511,45 @@ final class AppModel: ObservableObject {
             }
         }
         piObserver?.start()
+        usage.onRoamUpdate = { [weak self] in self?.receiveRoam($0) }
+        refreshRoam()
+    }
+
+    func refreshRoam() {
+        let enabled = !paused && defaults.bool(forKey: "piRoamAutoDetect")
+        usage.pollRoam(enabled: enabled, filter: enabled ? sessionFilter : SessionFilter())
+    }
+
+    func receiveRoam(_ update: PiRoamUpdate) {
+        let enabled = !paused && defaults.bool(forKey: "piRoamAutoDetect")
+        let state: PiRoamUpdate.State = enabled ? update.state : .disabled
+        if piRoamState != state { piRoamState = state }
+        if state == .disabled {
+            dismissSessions(store.sessions.values.filter {
+                $0.provider == "pi-roam" && $0.connectionID == nil && $0.id.hasPrefix("pi-roam:") && pending[$0.id] == nil
+            }.map(\.id))
+            return
+        }
+        guard !paused else { return }
+        dismissSessions(update.dismissed.filter { store.sessions[$0]?.provider == "pi-roam" && pending[$0] == nil })
+        for event in update.events where pending[event.sessionID] == nil {
+            guard let data = try? JSONEncoder().encode(event) else { continue }
+            if let request = event.attentionRequestID {
+                guard let expiry = update.requestDeadlines[request], expiry > Date() else {
+                    if observedAttention[event.sessionID]?.id == request { dismiss(event.sessionID) }
+                    continue
+                }
+                roamDeadlines[event.sessionID] = (request, expiry)
+            } else if event.subagent == nil { roamDeadlines[event.sessionID] = nil }
+            piRoamWork[event.sessionID] = update.work[event.sessionID]
+            piRoamChildReplies[event.sessionID] = update.childReplies[event.sessionID]
+            receive(data, suppressPresentation: update.bootstrap, reply: { _ in })
+            if store.sessions[event.sessionID] == nil {
+                piRoamChildReplies[event.sessionID] = nil
+                piRoamWork[event.sessionID] = nil
+                roamDeadlines[event.sessionID] = nil
+            }
+        }
     }
 
     func refreshCodexObserver() {
@@ -556,13 +611,13 @@ final class AppModel: ObservableObject {
 
     func receive(_ data: Data, origin: AgentConnection.Origin = .unknown,
                  suppressPresentation: Bool = false, reply: @escaping (Data) -> Void) {
-        if let control = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           control.count == 2, control["command"] as? String == "status",
-           control["protocol_version"] as? Int == 1 {
+        let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if raw.count == 2, raw["command"] as? String == "status", raw["protocol_version"] as? Int == 1 {
+            let sessions = self.sessions
             reply(json(["ok": true, "protocol_version": 1, "received_count": receivedCount,
                         "paused": paused, "session_count": sessions.count,
                         "attention_count": attentionCount, "working_count": workingCount,
-                        "visible_session_count": tab == .sessions ? filtered.count : 0, "active_filter": activeFilter, "tab": tab.rawValue,
+                        "visible_session_count": tab == .sessions ? filtered(sessions).count : 0, "active_filter": activeFilter, "tab": tab.rawValue,
                         "agents": agents.map { ["id": $0.id, "provider": $0.provider, "name": $0.name, "state": $0.state.rawValue,
                             "activity": $0.activity.rawValue, "active_task_count": $0.activeTaskCount,
                             "remote": $0.connectorID != nil || connectionReceipts[$0.id]?.origin.isRemote == true,
@@ -592,7 +647,6 @@ final class AppModel: ObservableObject {
             guard let connectionOrigin = connectionOrigin(for: event, from: origin) else {
                 reply(json(["ok": false, "error": "connection_origin_conflict"])); return
             }
-            let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             let waitingForReply = raw["await_response"] as? Bool == true
             // The request editor reads its full preview directly from raw. Never
             // carry it over into the session's last message or tool timeline.
@@ -738,8 +792,10 @@ final class AppModel: ObservableObject {
                 (event.kind == .working && event.turnID != nil && request.turnID != event.turnID) {
                 codexInteractions[event.sessionID] = nil
             }
-            usage.record(event)
-            if !suppressPresentation, !waitingForReply, !preservesPending,
+            // Roam owns its transcripts and counters. Never archive live previews here.
+            let localRoam = event.provider == "pi-roam" && event.id?.hasPrefix("pi-roam:") == true
+            if !localRoam { usage.record(event) }
+            if !localRoam, !suppressPresentation, !waitingForReply, !preservesPending,
                let session = store.sessions[event.sessionID] {
                 history.record(event, session: session)
             }
@@ -856,18 +912,26 @@ final class AppModel: ObservableObject {
     }
 
     func tick(at monotonicNow: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        refreshRoam()
+        // Passive requests are not IPC decisions. They still expire while a
+        // new catalog snapshot is queued behind a slow historical import.
+        let now = Date()
+        for (id, deadline) in roamDeadlines where deadline.expiry <= now {
+            roamDeadlines[id] = nil
+            if observedAttention[id]?.id == deadline.request, pending[id] == nil,
+               store.sessions[id]?.provider == "pi-roam" { dismiss(id) }
+        }
         defer { refreshSessionPresentation?() }
         var changed = false
         let ordered = store.orderedSessions
         let before = visibleSessions(in: ordered)
-        let now = Date()
-        let configurations = remoteConnections.agentConfigurations(for: connectionReceipts)
-        func agents(at date: Date) -> [AgentConnection] {
-            AgentConnection.project(detected: detectedHarnesses, sessions: ordered,
-                receipts: legacyProviderReceipts, running: runningAgentProviders, now: date,
-                connections: connectionReceipts, configurations: configurations)
+        // Freshness is the only clock-dependent input of AgentConnection.project.
+        // Don't rebuild and sort the full list twice on every idle tick.
+        func freshnessChanged(_ seen: Date) -> Bool {
+            AgentConnection.isFresh(seen, at: now) != AgentConnection.isFresh(seen, at: presenceNow)
         }
-        if agents(at: now) != agents(at: presenceNow) { presenceNow = now }
+        if legacyProviderReceipts.values.contains(where: freshnessChanged) ||
+           connectionReceipts.values.contains(where: { freshnessChanged($0.lastSeen) }) { presenceNow = now }
         let foreground: Set<String>
         if defaults.bool(forKey: "suppressWhenTargetAppFrontmost"),
            let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier {
@@ -1171,6 +1235,7 @@ final class AppModel: ObservableObject {
         else { completion(false) }
     }
     func cancelRequest(_ id: String) {
+        guard pending[id] != nil else { return } // Avoid an empty @Published write and draft pruning.
         if let p = pending.removeValue(forKey: id) { p.reply(json(["ok": false, "decision": "cancelled", "request_id": p.requestID])) }
     }
     private func usesAttentionLease(_ session: AgentSession) -> Bool {
@@ -1184,7 +1249,8 @@ final class AppModel: ObservableObject {
            let current = configuredThread(session), current.attention != nil { return current.attentionID }
         guard let request = observedAttention[id], let session = store.sessions[id],
               [.waiting, .approval].contains(session.status) else { return nil }
-        if session.status == .waiting, !usesAttentionLease(session), pending[id] == nil, codexInteractions[id] == nil {
+        if let deadline = roamDeadlines[id], deadline.request == request.id, deadline.expiry <= Date() { return nil }
+        if session.status == .waiting || session.provider == "pi-roam", !usesAttentionLease(session), pending[id] == nil, codexInteractions[id] == nil {
             return request.id
         }
         guard (0..<45).contains(now - request.seenAt) else { return nil }
@@ -1197,6 +1263,9 @@ final class AppModel: ObservableObject {
     }
     func dismiss(_ id: String) { dismissSessions([id]) }
     private func forgetCard(_ id: String) {
+        roamDeadlines[id] = nil
+        piRoamWork[id] = nil
+        piRoamChildReplies[id] = nil
         activity[id] = nil
         appOwnedTitles[id] = nil
         appOwnedMessages[id] = nil
@@ -1477,6 +1546,7 @@ final class AppModel: ObservableObject {
     }
 
     func shutdown() {
+        usage.onRoamUpdate = nil
         history.shutdown()
         usage.shutdown(); quota.stop()
         remoteConnections.disconnectAll(); codexObserver?.stop(); piObserver?.stop(); timer?.invalidate()
@@ -1623,7 +1693,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }, panel: { [weak self] in self?.panel },
             onVisibilityChange: { [weak self] in self?.applyIslandVisibility($0) },
             onAutoDismiss: { [weak model] in model?.setExpanded(false, origin: .automatic) },
-            fullScreen: { [weak self] in self?.fullScreenWindowLevel() != nil },
+            fullScreen: { [weak self] in self?.isFullScreen() == true },
             missionControl: { [weak self] in
                 guard let self, let screen = self.selectedScreen() else { return false }
                 return self.fullScreenSpaceProbe.isInMissionControl(on: screen)
@@ -1951,14 +2021,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return .terminateLater
     }
     func applicationWillTerminate(_ notification: Notification) { frameAnimation?.stop(); model.presentationPolicy?.stop(); fullScreenSpaceProbe.reset(); model.shutdown(); if let panelKeyMonitor { NSEvent.removeMonitor(panelKeyMonitor) }; if let hotKey { UnregisterEventHotKey(hotKey) }; if let eventHandler { RemoveEventHandler(eventHandler) } }
-    private func fullScreenWindowLevel(on target: NSScreen? = nil) -> Int? {
-        guard let screen = target ?? selectedScreen() else { return nil }
+    private func isFullScreen(on target: NSScreen? = nil) -> Bool {
+        guard let screen = target ?? selectedScreen() else { return false }
         let space: FullScreenDetector.SpaceEvidence
         if fullScreenSpaceProbe.read(on: screen) == .fullScreen {
             space = NSScreen.screens.count == 1 || NSScreen.screensHaveSeparateSpaces
                 ? .fullScreenOnDisplay : .sharedFullScreenSpace
         } else { space = .unknown }
-        return FullScreenDetector.coveringWindowLevel(on: screen, space: space)
+        return FullScreenDetector.isFullScreen(on: screen, space: space)
     }
     private var blocksOrdinarySessionsInFullscreen: Bool {
         if model.presentationPolicy?.isFullScreen == true { return true }
@@ -2238,7 +2308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard model.sessionPresentation.allowsNotch else { toggleIsland(); return }
         let clicked = cursorScreen
         let screen: NSScreen?
-        if let clicked, fullScreenWindowLevel(on: clicked) != nil { screen = clicked }
+        if let clicked, isFullScreen(on: clicked) { screen = clicked }
         else if model.presentationPolicy?.isFullScreen == true { screen = selectedScreen() }
         else { screen = nil }
         guard let screen else { toggleIsland(); return }
@@ -2312,7 +2382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // companion previews after its window closes. Recreate it on demand.
         closing.contentView = nil
         model.setExpanded(false, origin: .automatic, reason: "settings-closed")
-        model.presentationPolicy?.noteActivity()
+        model.presentationPolicy?.noteActivity(refreshImmediately: false)
         model.presentationPolicy?.refresh(forceVisibilityUpdate: true)
     }
     private func setSettingsContent(tab: Int? = nil, provider: String? = nil) {

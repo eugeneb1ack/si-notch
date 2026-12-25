@@ -14,6 +14,7 @@ struct ProviderStyle {
         case "codex": style = ("chevron.left.forwardslash.chevron.right", 0x70D8C2, 0x007961)
         case "work": style = ("briefcase", 0x70D8C2, 0x007961)
         case "pi": style = ("circle.grid.cross", 0xE8B95B, 0x996700)
+        case "pi-roam": style = ("point.3.connected.trianglepath.dotted", 0x74D4BD, 0x007764)
         case "claude": style = ("sparkle", 0xF29B78, 0xB95025)
         case "opencode": style = ("terminal", 0x75C7F2, 0x006D98)
         case "hermes": style = ("paperplane", 0xBB9AF7, 0x7051AB)

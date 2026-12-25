@@ -3,13 +3,14 @@ import Foundation
 /// The system UI may receive only these known brands, never a connector's
 /// display name or a provider string supplied by an integration.
 enum LiveSessionProvider: String, Codable, Hashable, Sendable {
-    case codex, work, pi, claude, opencode, hermes, gemini, copilot, cursor
+    case codex, work, pi, piRoam = "pi-roam", claude, opencode, hermes, gemini, copilot, cursor
 
     var displayName: String {
         switch self {
         case .codex: "Codex"
         case .work: "Work"
         case .pi: "Pi"
+        case .piRoam: "Pi Roam"
         case .claude: "Claude Code"
         case .opencode: "OpenCode"
         case .hermes: "Hermes"
