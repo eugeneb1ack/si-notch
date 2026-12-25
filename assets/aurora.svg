@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1036" preserveAspectRatio="xMidYMid slice">
+<defs>
+ <linearGradient id="sky" x1=".25" y1="0" x2=".72" y2=".83">
+  <stop stop-color="#7299ff"/><stop offset=".41" stop-color="#bcd4ff"/><stop offset=".74" stop-color="#e5d2ff"/><stop offset=".97" stop-color="#ffa888"/>
+ </linearGradient>
+ <linearGradient id="peak" x1=".05" y1=".32" x2=".9" y2=".42">
+  <stop stop-color="#ffc5d8"/><stop offset=".17" stop-color="#e8b8ff"/><stop offset=".39" stop-color="#ad88ff"/><stop offset=".71" stop-color="#6955ff"/><stop offset="1" stop-color="#312ab4"/>
+ </linearGradient>
+ <linearGradient id="tide" x1=".25" y1=".02" x2=".56" y2="1">
+  <stop stop-color="#a2fcff"/><stop offset=".27" stop-color="#67c8ff"/><stop offset=".62" stop-color="#2978fa"/><stop offset="1" stop-color="#1325b8"/>
+ </linearGradient>
+ <linearGradient id="blue" x1=".38" y1="0" x2=".55" y2=".8">
+  <stop stop-color="#92bfff"/><stop offset=".37" stop-color="#4558f8"/><stop offset=".75" stop-color="#1723ac"/><stop offset="1" stop-color="#090f54"/>
+ </linearGradient>
+ <linearGradient id="purple" x1=".73" y1=".83" x2=".56" y2="0">
+  <stop stop-color="#243abe"/><stop offset=".3" stop-color="#6950ff"/><stop offset=".6" stop-color="#a884fc"/><stop offset=".9" stop-color="#ffc2e5"/><stop offset="1" stop-color="#fff0c4"/>
+ </linearGradient>
+ <radialGradient id="wash" cx=".5" cy=".5" r=".5"><stop stop-color="#ffead7"/><stop offset="1" stop-color="#ffdcfb" stop-opacity="0"/></radialGradient>
+ <filter id="blur" color-interpolation-filters="sRGB" x="-1" width="3" y="-1" height="3"><feGaussianBlur stdDeviation="42"/></filter>
+</defs>
+<path fill="url(#sky)" d="M0 0h1600v1036H0z"/>
+<ellipse fill="url(#wash)" cx="50" cy="495" rx="1070" ry="340"/>
+<path fill="url(#peak)" d="M-80 397C700 887 906 165 1660 159L1650 1080H-80Z"/>
+<path d="M203 788C1122 616 1019 205 1684 207" fill="none" stroke="#fecefc" opacity=".7" stroke-width="78" filter="url(#blur)"/>
+<path fill="url(#tide)" d="M-12 249C343 314 536 946 1285 670L1700 1080H-80Z"/>
+<path fill="url(#purple)" d="M-97 1070C700 1051 989 263 1641 197L1671 1100Z"/>
+<path fill="url(#blue)" d="M-40 407C291 595 600 1034 1650 565L1690 1078H-40Z"/>
+<path fill="url(#tide)" d="M-40 643C232 544 755 1163 1658 445L1690 1100H-50Z"/>
+<path fill="url(#blue)" d="M-49 530C683 847 835 1036 1675 711V1100H-49Z"/>
+</svg>

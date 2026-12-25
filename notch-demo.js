@@ -1,5 +1,5 @@
-import { schedules } from './schedules.js?v=21';
-import { mountCompanion } from './assets/companions/companions.js?v=21';
+import { schedules } from './schedules.js?v=30';
+import { mountCompanion } from './assets/companions/companions.js?v=30';
 
 // A local, deliberately fictional preview of IslandView / SessionCard / HistoryView.
 // Provider colors match ProviderStyle.swift. This module never contacts an agent.
@@ -195,9 +195,10 @@ export function mountNotchDemo(container, options = {}) {
     const ru = language === 'ru';
     const message = answered
       ? (ru ? 'Готовит снимки для релиза' : 'Preparing the screenshots')
-      : (ru ? 'Светлая тема или тёмная?' : 'Light or dark theme?');
-    preview.innerHTML = icon(answered ? 'check' : 'question') + '<span><strong>Hermes · ' +
-      (answered ? t('working') : t('waiting')) + '</strong>' + message + '</span>' + icon('right');
+      : (ru ? 'Какую тему выбрать?' : 'Light or dark theme?');
+    const action = answered ? (ru ? 'Открыть' : 'View') : (ru ? 'Ответить' : 'Reply');
+    preview.innerHTML = '<span class="preview-body"><strong>' + icon(answered ? 'check' : 'question') + 'Hermes · ' +
+      (answered ? t('working') : t('waiting')) + '</strong><span>' + message + '</span></span><b>' + action + icon('right') + '</b>';
     trigger.querySelector('.snd-count').innerHTML = answered ? '<b>3</b><b>1</b>' : '<b>2</b><b>1</b><b>1</b>';
     const mood = answered ? 'working' : 'waiting';
     trigger.dataset.state = mood;

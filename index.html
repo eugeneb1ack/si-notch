@@ -11,7 +11,7 @@
     document.documentElement.dataset.theme = ['light', 'dark'].includes(choice)
       ? choice : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   </script>
-  <meta name="theme-color" content="#f7f6f3">
+  <meta name="theme-color" content="#f8faff">
   <meta name="description" content="Follow AI agents, reply to questions and track token costs from your Mac. Choose one of ten animated pixel companions or import your own.">
   <link rel="canonical" href="https://eugeneb1ack.github.io/si-notch/">
   <meta property="og:title" content="si-notch 2.0 — AI agents in your Mac’s notch">
@@ -31,13 +31,15 @@
   <meta name="twitter:image:alt" content="si-notch 2.0 — AI agents in your Mac’s notch Interactive Mac desktop and task overview.">
   <title>si-notch 2.0 — AI agents in your Mac’s notch</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=21">
-  <link rel="stylesheet" href="notch-demo.css?v=21">
-  <link rel="stylesheet" href="usage-demo.css?v=21">
-  <link rel="stylesheet" href="mac-desktop.css?v=21">
+
+  <link rel="stylesheet" href="notch-demo.css?v=30">
+  <link rel="stylesheet" href="usage-demo.css?v=30">
+  <link rel="stylesheet" href="mac-desktop.css?v=30">
+  <link rel="stylesheet" href="styles.css?v=30">
 
 </head>
 <body>
+  <div class="sky" aria-hidden="true"></div>
   <a class="skip" href="#main" data-i18n="skip">Skip to content</a>
   <header class="site-header">
     <a href="#" class="wordmark" aria-label="si-notch home"><span class="brand-icon" aria-hidden="true"><i></i><i></i></span>si-notch<span class="dot">.</span></a>
@@ -52,16 +54,15 @@
   </header>
   <main id="main">
     <section class="hero section-wrap" aria-labelledby="hero-title">
-      <a class="eyebrow" href="https://github.com/eugeneb1ack/si-notch/releases/tag/v2.0.0"><span class="status-dot" aria-hidden="true"></span><span data-i18n="eyebrow">si-notch 2.0 for macOS</span></a>
-      <h1 id="hero-title" data-i18n="heroTitle">Your agents.<br><em>In your Mac’s notch.</em></h1>
-      <p class="hero-copy" data-i18n="heroCopy">Follow AI agents, answer questions and track task costs.<br> On your Mac and over SSH.</p>
-      <div class="hero-actions"><a class="button button-dark" href="https://github.com/eugeneb1ack/si-notch/releases/download/v2.0.0/si-notch-macos-arm64-2.0.0.dmg"><svg aria-hidden="true" width="18" height="20" viewBox="0 0 18 20"><path fill="currentColor" d="M12.1 3.2c.7-.9 1.2-2.1 1.1-3.2-1.1.1-2.4.7-3.2 1.6-.7.8-1.3 2-1.2 3.1 1.2.1 2.4-.6 3.3-1.5ZM15.7 10.6c0-2.4 2-3.5 2.1-3.6-1.1-1.6-2.7-1.8-3.3-1.8-1.4-.2-2.7.8-3.4.8-.7 0-1.8-.8-3-.8C5.6 5.2 3.4 7.3 3.4 10.5c0 1.9.7 3.9 1.6 5.2.8 1.1 1.6 2.4 2.8 2.3 1.1 0 1.6-.7 3-.7 1.4 0 1.8.7 3 .7 1.2 0 2-1.1 2.7-2.2.8-1.2 1.1-2.3 1.2-2.4-.1 0-2-.8-2-2.8Z" transform="translate(-2 1)"/></svg><span data-i18n="download">Download for Mac</span></a><button type="button" class="button try"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="8.6" stroke="currentColor" stroke-width="1.45"/><path fill="currentColor" d="M8 6.4v7.2l5.6-3.6z"/></svg><span data-i18n="meetLink">Try it</span></button></div>
-      <div class="hero-meta"><p class="compatibility" data-i18n="compatibility">macOS 14+ · Apple Silicon · Free</p><a class="source-link" href="https://github.com/eugeneb1ack/si-notch"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 5-5 5 5 5m8-10 5 5-5 5m-3-12-2 14"/></svg><span data-i18n="openSource">Source on GitHub</span></a></div>
+      <div class="intro"><a class="eyebrow" href="https://github.com/eugeneb1ack/si-notch/releases/tag/v2.0.0"><span data-i18n="eyebrow">si-notch 2.0 for macOS <span aria-hidden="true">↗</span></span></a>
+      <h1 id="hero-title" data-i18n="heroTitle">AI agents in<br>your Mac’s notch<span class="dot">.</span></h1>
+      <p class="hero-copy" data-i18n="heroCopy">See what’s running, reply to questions and track costs without leaving your editor.</p>
+      <div class="hero-actions"><a class="button button-dark" href="https://github.com/eugeneb1ack/si-notch/releases/download/v2.0.0/si-notch-macos-arm64-2.0.0.dmg"><svg aria-hidden="true" width="18" height="20" viewBox="0 0 18 20"><path fill="currentColor" d="M12.1 3.2c.7-.9 1.2-2.1 1.1-3.2-1.1.1-2.4.7-3.2 1.6-.7.8-1.3 2-1.2 3.1 1.2.1 2.4-.6 3.3-1.5ZM15.7 10.6c0-2.4 2-3.5 2.1-3.6-1.1-1.6-2.7-1.8-3.3-1.8-1.4-.2-2.7.8-3.4.8-.7 0-1.8-.8-3-.8C5.6 5.2 3.4 7.3 3.4 10.5c0 1.9.7 3.9 1.6 5.2.8 1.1 1.6 2.4 2.8 2.3 1.1 0 1.6-.7 3-.7 1.4 0 1.8.7 3 .7 1.2 0 2-1.1 2.7-2.2.8-1.2 1.1-2.3 1.2-2.4-.1 0-2-.8-2-2.8Z" transform="translate(-2 1)"/></svg><span data-i18n="download">Download for Mac</span></a><button type="button" class="button try"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="8.6" stroke="currentColor" stroke-width="1.45"/><path fill="currentColor" d="M8 6.4v7.2l5.6-3.6z"/></svg><span data-i18n="meetLink">Try the demo</span></button></div>
+      <div class="hero-meta"><p class="compatibility" data-i18n="compatibility">macOS 14+ · Apple Silicon · Free</p><a class="source-link" href="https://github.com/eugeneb1ack/si-notch"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 5-5 5 5 5m8-10 5 5-5 5m-3-12-2 14"/></svg><span data-i18n="openSource">GitHub ↗</span></a></div></div>
       <div class="walkthrough" id="features">
-        <div class="desktop-scene" id="playground">
+        <div class="mac"><div class="bezel"><div class="desktop-scene" id="playground">
         <div id="notch-demo"></div>
-        <div class="notch-invitation"><svg aria-hidden="true" width="17" height="20" viewBox="0 0 17 20" fill="none"><path d="M3 2v13l3.5-3.5 3 6 2-1-3-6H14L3 2Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span data-i18n="notchHint">Hover over the notch or click to open</span></div>
-      </div>
+          </div></div><div class="chassis" aria-hidden="true"></div></div>
         <div class="scenarios" role="group" aria-label="Interactive demo">
           <button type="button" data-scenario="sessions" aria-pressed="false"><svg fill="none" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/></svg><span data-i18n="demoSessions">Tasks</span></button>
           <button type="button" data-scenario="reply" aria-pressed="false"><svg fill="none" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11a9 9 0 0 1-9 9 10 10 0 0 1-4-.8L3 21l1.5-5.1A9 9 0 1 1 21 11ZM8 10h8m-8 4h4"/></svg><span data-i18n="demoReply">Reply</span></button>
@@ -71,37 +72,37 @@
       </div>
     </section>
 
-    <section class="agents section-wrap" aria-labelledby="agents-title"><p id="agents-title" data-i18n="agentsTitle">Works with</p><div class="agent-names"><span>Codex</span> <span>Claude Code</span> <span>Hermes</span> <span>Pi</span> <span>OpenCode</span> <span>Gemini CLI</span> <span>Copilot CLI</span> <span>Cursor Agent</span></div><span class="agents-footnote" data-i18n="agentsFootnote">Connect your own agent through the local API.</span></section>
+    <section class="agents section-wrap" aria-labelledby="agents-title"><p id="agents-title" data-i18n="agentsTitle">Works with</p><div class="agent-names"><span>Codex</span> <span>Claude Code</span> <span>Hermes</span> <span>Pi</span> <span>OpenCode</span> <span>Gemini CLI</span> <span>Copilot CLI</span> <span>Cursor Agent</span></div><a class="agents-footnote" href="https://github.com/eugeneb1ack/si-notch/blob/main/docs/agent-integrations.md">API ↗</a></section>
 
     <section class="usage-section" id="usage" aria-labelledby="usage-title"><div class="section-wrap">
-      <div class="section-heading"><div><p class="section-kicker" data-i18n="usageKicker">Interactive cost report</p><h2 id="usage-title" data-i18n="usageTitle">What did that<br>task cost?</h2></div><p class="section-description" data-i18n="usageCopy">Explore the cost of a release, step by step. Open a task to see the tools, test runs and share of your account limits used along the way.</p></div>
+      <div class="section-heading"><div><p class="section-kicker" data-i18n="usageKicker">Usage</p><h2 id="usage-title" data-i18n="usageTitle">What did the <br>task cost<span class="dot">?</span></h2></div><p class="section-description" data-i18n="usageCopy">Open a task to see the tokens, tool calls and tests behind the estimate. Switch to sessions to see each agent’s share.</p>
+      <p class="usage-footnote" data-i18n="usageFootnote">Sample API pricing. Limits include concurrent tasks.</p></div>
       <div id="usage-demo"></div>
-      <p class="usage-footnote" data-i18n="usageFootnote">Sample data. API estimates cover text tokens. Account limits reflect concurrent work too.</p>
     </div></section>
 
     <section class="companions" id="companions" aria-labelledby="companions-title"><div class="section-wrap">
-      <div class="pet-heading"><p class="section-kicker" data-i18n="petsKicker">Pixel companions</p><h2 id="companions-title" data-i18n="petsTitle">Pick a companion.</h2><p data-i18n="petsCopy">Choose a character for the notch, then try a change in task status.</p></div>
-      <div class="pet-preview">
+      <div class="pet-heading"><p class="section-kicker" data-i18n="petsKicker">Companions</p><h2 id="companions-title" data-i18n="petsTitle">Who’s on duty<span class="dot">?</span></h2><p data-i18n="petsCopy">Pick a companion and see how it reacts when your agent needs you.</p></div>
+      <div class="pet-studio"><div class="pet-stage"><div class="pet-preview">
         <canvas width="40" height="40" id="chosen-pet" aria-hidden="true"></canvas>
         <div><strong id="chosen-name"></strong><p id="chosen-action"></p></div>
       </div>
-      <div class="pet-state-picker" role="group" aria-label="Companion mood"><button type="button" data-pet-state="idle" aria-pressed="false" data-i18n="stateIdle">Idle</button><button type="button" data-pet-state="working" aria-pressed="true" data-i18n="stateWorking">Working</button><button type="button" data-pet-state="waiting" aria-pressed="false" data-i18n="stateWait">Waiting</button><button type="button" data-pet-state="completed" aria-pressed="false" data-i18n="stateDone">Done</button><button type="button" data-pet-state="failed" aria-pressed="false" data-i18n="stateFail">Error</button></div><div class="pet-grid">
+      <div class="pet-state-picker" role="group" aria-label="Companion mood"><button type="button" data-pet-state="idle" aria-pressed="false" data-i18n="stateIdle">Idle</button><button type="button" data-pet-state="working" aria-pressed="true" data-i18n="stateWorking">Working</button><button type="button" data-pet-state="waiting" aria-pressed="false" data-i18n="stateWait">Waiting</button><button type="button" data-pet-state="completed" aria-pressed="false" data-i18n="stateDone">Done</button><button type="button" data-pet-state="failed" aria-pressed="false" data-i18n="stateFail">Error</button></div></div><div class="pet-grid">
       </div>
 
-      <div class="pet-custom">
+      </div><div class="pet-custom">
         <a href="#features" id="pet-return" data-i18n="viewPet">See in the notch ↑</a>
         <a class="custom" data-i18n="custom" href="https://github.com/eugeneb1ack/si-notch/blob/main/docs/examples/companions/README.md">Make your own ↗</a>
       </div>
-      <p class="pet-footnote" data-i18n="petsFootnote">Ask your agent to draw a custom character and import it into si-notch.</p><p class="sr-only" id="pet-announcement" aria-live="polite"></p>
+      <p class="pet-footnote" data-i18n="petsFootnote">You can also import a character designed by your agent.</p><p class="sr-only" id="pet-announcement" aria-live="polite"></p>
     </div></section>
 
-    <section class="download-section section-wrap" id="download" aria-labelledby="download-title"><div class="download-mark" aria-hidden="true"><img src="assets/favicon.svg" width="62" height="62" alt=""></div><p class="section-kicker" data-i18n="downloadKicker">Installation</p><h2 id="download-title" data-i18n="downloadTitle">Get si-notch.</h2><p data-i18n="downloadCopy">Free and open source. Session history stays on your Mac.</p><a class="button button-dark" href="https://github.com/eugeneb1ack/si-notch/releases/download/v2.0.0/si-notch-macos-arm64-2.0.0.dmg"><span data-i18n="download">Download for Mac</span></a><p class="download-meta" data-i18n="downloadMeta">Version 2.0.0 · Apple Silicon · macOS 14+</p><a class="release" data-i18n="releases" href="https://github.com/eugeneb1ack/si-notch/releases/latest">Latest release on GitHub ↗</a><ol class="install-steps">
+    <section class="download-section section-wrap" id="download" aria-labelledby="download-title"><div class="install-intro"><div class="download-mark" aria-hidden="true"><img src="assets/favicon.svg" width="62" height="62" alt=""></div><p class="section-kicker" data-i18n="downloadKicker">Installation</p><h2 id="download-title" data-i18n="downloadTitle">Get si-notch<span class="dot">.</span></h2><p data-i18n="downloadCopy">Free and open source. Session history stays on your Mac.</p><a class="button button-dark" href="https://github.com/eugeneb1ack/si-notch/releases/download/v2.0.0/si-notch-macos-arm64-2.0.0.dmg"><span data-i18n="download">Download for Mac</span></a><p class="download-meta" data-i18n="downloadMeta">Version 2.0.0 · Apple Silicon · macOS 14+</p><a class="release" data-i18n="releases" href="https://github.com/eugeneb1ack/si-notch/releases/latest">Latest release on GitHub ↗</a></div><div class="install-how"><ol class="install-steps">
         <li data-i18n="stepOne">Open the downloaded DMG.</li>
         <li data-i18n="stepTwo">Drag si-notch to Applications.</li>
         <li data-i18n="stepThree">Open si-notch and choose your agents in Settings → Connection.</li>
-      </ol><details class="install-note"><summary data-i18n="installSummary">Opening si-notch for the first time</summary><p data-i18n="installNote">The current app is ad hoc signed and not notarized by Apple. macOS may ask you to allow it in Privacy & Security. Only download from the official GitHub releases. This download requires Apple Silicon.</p><a href="https://github.com/eugeneb1ack/si-notch#install" data-i18n="readInstall">Read installation details ↗</a></details></section>
+      </ol><details class="install-note"><summary data-i18n="installSummary">Opening si-notch for the first time</summary><p data-i18n="installNote">The current app is ad hoc signed and not notarized by Apple. macOS may ask you to allow it in Privacy & Security. Only download from the official GitHub releases. This download requires Apple Silicon.</p><a href="https://github.com/eugeneb1ack/si-notch#install" data-i18n="readInstall">Read installation details ↗</a></details></div></section>
   </main>
   <footer class="site-footer section-wrap"><a class="wordmark" href="#">si-notch<span class="dot">.</span></a><span class="footer-credit"><span data-i18n="footerCare">Made with care by</span> <a class="footer-author" href="https://disroot.website/"><span>dis/root</span><svg class="footer-heart" aria-hidden="true" width="13" height="13" viewBox="0 0 20 20"><path d="M10 17s-7-4.5-7-9.1C3 5.2 4.8 3.5 7 3.5c1.3 0 2.4.7 3 1.7.6-1 1.7-1.7 3-1.7 2.2 0 4 1.7 4 4.4C17 12.5 10 17 10 17Z"/></svg></a></span><div><a href="https://github.com/eugeneb1ack/si-notch" data-i18n="source">GitHub</a><a href="https://github.com/eugeneb1ack/si-notch/blob/main/docs/agent-integrations.md" data-i18n="setup">Agent setup</a><a href="https://github.com/eugeneb1ack/si-notch/blob/main/LICENSE" data-i18n="license">License</a></div></footer>
-  <script type="module" src="app.js?v=21"></script>
+  <script type="module" src="app.js?v=30"></script>
 </body>
 </html>

@@ -1,52 +1,118 @@
-// Native si-notch frames. Each row is a two-second loop, twelve 40 × 40 cells.
+// Native 40 × 40 sprites, twelve frames per status, in the same order as the picker.
 export const styles = ['fox','octopus','penguin','frog','owl','dragon','cat','ghost','robot','sprout'];
 const moods = ['idle','working','waiting','completed','failed'];
 const sheet = new Image();
-sheet.src = new URL('pixels.png', import.meta.url).href;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const active = new Map();
+const visible = new Map();
+const painters = new WeakMap();
 let timer;
 function sync() {
   clearInterval(timer);
-  if (document.hidden || !active.size) return;
-  const draw = () => active.forEach(fn => fn(reduced.matches ? 0 : Math.floor(performance.now()*0.006)%12));
-  draw();
-  if (!reduced.matches) timer = setInterval(draw, 1000/6);
+  if (document.hidden || !visible.size || !sheet.naturalWidth) return;
+  const tick = () => {
+    const now = reduced.matches ? 0 : Math.floor(performance.now() * .006);
+    visible.forEach(paint => paint(now));
+  };
+  tick();
+  if (!reduced.matches) timer = setInterval(tick,1000/6);
 }
-const painters = new WeakMap();
 const observer = new IntersectionObserver(entries => {
   for (const {target, isIntersecting} of entries) {
-    if (isIntersecting && painters.has(target)) active.set(target, painters.get(target));
-    else active.delete(target);
+    if (isIntersecting && painters.has(target)) visible.set(target, painters.get(target));
+    else visible.delete(target);
   }
   sync();
 });
 document.addEventListener('visibilitychange',sync);
 reduced.addEventListener('change',sync);
 sheet.addEventListener('load',sync);
-export function mountCompanion(canvas, {style, status, button, onError}) {
-  const ctx=canvas.getContext('2d');
-  canvas.width=canvas.height=40;
-  let greeting, mood=status;
-  function paint(frame=0) {
+sheet.src = new URL('pixels.png',import.meta.url).href;
+
+function sparkle(ctx,x,y,bright,color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x,y,1,1);
+  if (bright) {
+    ctx.fillRect(x-1,y,3,1);
+    ctx.fillRect(x,y-1,1,3);
+  }
+}
+
+export function mountCompanion(canvas,{style,status,button,onError}) {
+  const ctx = canvas.getContext('2d');
+  // Leave two transparent pixels per edge for the greeting and status marks.
+  canvas.width = canvas.height = 44;
+  ctx.imageSmoothingEnabled = false;
+  let greeting, mood = status, previous;
+  function paint(tick = Math.floor(performance.now() * .006)) {
     if (!sheet.naturalWidth) return;
-    const row=styles.indexOf(style)*moods.length+Math.max(moods.indexOf(mood),0);
-    ctx.clearRect(0,0,40,40);
-    ctx.drawImage(sheet,frame*40,row*40,40,40,0,0,40,40);
+    const index = styles.indexOf(style);
+    const row = index*moods.length + moods.indexOf(mood);
+    if (index < 0 || row < 0) return;
+    const phase = reduced.matches ? 0 : (tick + index*5) % 18;
+    // Only the typing row has distinct source frames. Keep paws and ears together.
+    const frame = mood === 'working' && !reduced.matches ? (tick + index) % 12 : 0;
+    let lift = 0, mark = 0;
+    if (!reduced.matches) {
+      if (mood === 'idle') lift = phase >= 8 && phase < 13 ? 1 : 0;
+      if (mood === 'waiting') mark = phase < 4 ? 2 : phase < 6 ? 1 : 0;
+      if (mood === 'completed') {
+        lift = phase < 5 ? [1,2,2,1,0][phase] : 0;
+        mark = phase < 7 ? (phase < 3 ? 2 : 1) : 0;
+      }
+      if (mood === 'failed') mark = phase < 7 ? (phase < 3 ? 2 : 1) : 0;
+    }
+    const key = ((row*12+frame)*3+lift)*3+mark;
+    if (key === previous) return;
+    previous = key;
+    ctx.clearRect(0,0,44,44);
+    ctx.drawImage(sheet,frame*40,row*40,40,40,2,2-lift,40,40);
+    if (mood === 'waiting') {
+      // Ghost, robot and sprout omit the mark. Reuse the fox's question glyph.
+      const embedded = !['ghost','robot','sprout'].includes(style);
+      if (embedded) ctx.clearRect(38,4,3,5);
+      ctx.drawImage(sheet,36,2*40+2,3,5,embedded ? 38 : 40,4-mark,3,5);
+    }
+    if (mood === 'completed' && mark) {
+      sparkle(ctx,3,7-lift,mark===2,'#ffe278');
+      sparkle(ctx,39,4,mark===1,'#fff5ac');
+    }
+    if (mood === 'failed' && mark) {
+      ctx.fillStyle = mark===2 ? '#ff6b68' : '#e06669';
+      ctx.fillRect(39,5-mark,2,4);
+      ctx.fillRect(39,10-mark,2,2);
+    }
   }
   function greet() {
     clearTimeout(greeting);
-    mood='completed'; paint();
-    greeting=setTimeout(()=>{ mood=status; paint(); },900);
+    mood = 'completed';
+    paint();
+    greeting = setTimeout(()=>{ mood=status; paint(); },900);
   }
-  if (sheet.complete) paint(); else sheet.addEventListener('load',()=>paint(),{once:true});
-  painters.set(canvas,paint); observer.observe(canvas);
-  if(onError) sheet.addEventListener('error',onError,{once:true});
+  function firstPaint() { paint(); }
+  if (sheet.naturalWidth) firstPaint();
+  else if (sheet.complete) onError?.();
+  else sheet.addEventListener('load',firstPaint,{once:true});
+  if (onError) sheet.addEventListener('error',onError,{once:true});
+  painters.set(canvas,paint);
+  observer.observe(canvas);
   button?.addEventListener('click',greet);
   return {
-    setStatus(value){ clearTimeout(greeting); status=mood=value; paint(); },
-    setStyle(next){ if(styles.includes(next)) {style=next; paint();} },
-    destroy(){clearTimeout(greeting); button?.removeEventListener('click',greet);
-      painters.delete(canvas); observer.unobserve(canvas); active.delete(canvas); sync();}
+    setStatus(value) {
+      if (!moods.includes(value)) return;
+      clearTimeout(greeting);
+      status = mood = value;
+      paint();
+    },
+    setStyle(next) { if (styles.includes(next)) { style=next; paint(); } },
+    destroy() {
+      clearTimeout(greeting);
+      button?.removeEventListener('click',greet);
+      sheet.removeEventListener('load',firstPaint);
+      if (onError) sheet.removeEventListener('error',onError);
+      observer.unobserve(canvas);
+      painters.delete(canvas);
+      visible.delete(canvas);
+      sync();
+    }
   };
 }

@@ -1,24 +1,24 @@
-import { styles, mountCompanion } from './assets/companions/companions.js?v=21';
-import { mountNotchDemo } from './notch-demo.js?v=21';
-import { mountUsageDemo } from './usage-demo.js?v=21';
-import { mountMacDesktop } from './mac-desktop.js?v=21';
+import { styles, mountCompanion } from './assets/companions/companions.js?v=30';
+import { mountNotchDemo } from './notch-demo.js?v=30';
+import { mountUsageDemo } from './usage-demo.js?v=30';
+import { mountMacDesktop } from './mac-desktop.js?v=30';
 
 const copy = {
   en: {},
   ru: {
     skip:'Перейти к содержимому', navFeatures:'Демо', navUsage:'Расходы', navPets:'Компаньоны',
-    downloadShort:'Скачать', eyebrow:'si-notch 2.0 для macOS', heroTitle:'Все агенты<br><em>в чёлке Mac.</em>',
-    heroCopy:'Следите за задачами AI-агентов, отвечайте на вопросы<br> и проверяйте расходы. На Mac и по SSH.',
+    downloadShort:'Скачать', eyebrow:'si-notch 2.0 для macOS <span aria-hidden="true">↗</span>', heroTitle:'AI-агенты<br>в чёлке Mac<span class="dot">.</span>',
+    heroCopy:'Следите за задачами, отвечайте агентам и проверяйте расходы, не выходя из редактора.',
     download:'Скачать для Mac', meetLink:'Попробовать', compatibility:'macOS 14+ · Apple Silicon · Бесплатно',
-    openSource:'Код на GitHub', notchHint:'Наведите курсор на чёлку или нажмите',
-    agentsTitle:'Поддерживаемые агенты', agentsFootnote:'Своего агента можно подключить через локальный API.',
+    openSource:'GitHub ↗',
+    agentsTitle:'Поддержка',
     demoSessions:'Задачи',demoReply:'Ответить',demoCrons:'Расписание',demoAgents:'SSH',
-    usageKicker:'Интерактивный отчёт',usageTitle:'Сколько стоила<br>задача?',usageCopy:'Посмотрите, во сколько обошёлся релиз. Откройте любой шаг, чтобы увидеть расход токенов и лимитов, вызовы инструментов и запуски тестов.',
-    usageFootnote:'Пример расчёта по тарифам API за текстовые токены. В расход лимитов входят параллельные задачи.',
-    petsKicker:'Десять персонажей',petsTitle:'Выберите компаньона.',petsCopy:'Выберите персонажа для чёлки и посмотрите, как он реагирует на ход работы.',
+    usageKicker:'Расходы',usageTitle:'Сколько стоит <br>задача<span class="dot">?</span>',usageCopy:'Откройте задачу, чтобы увидеть токены, вызовы инструментов и запуски тестов. В разделе «Сессии» виден вклад каждого агента.',
+    usageFootnote:'Пример оценки по тарифам API. В лимиты входит параллельная работа.',
+    petsKicker:'Компаньоны',petsTitle:'Кто сегодня на смене<span class="dot">?</span>',petsCopy:'Выберите персонажа и посмотрите, как он реагирует, когда агент ждёт ответа.',
     stateIdle:'Отдых',stateWorking:'Работа',stateWait:'Вопрос',stateDone:'Готово',stateFail:'Ошибка',
-    viewPet:'Показать в чёлке ↑',custom:'Создать своего ↗',petsFootnote:'Попросите агента нарисовать вашего персонажа и добавьте его в приложение.',
-    downloadKicker:'Установка', downloadTitle:'Установите si-notch.',downloadCopy:'Бесплатно, с открытым кодом. История сессий остаётся на вашем Mac.',
+    viewPet:'Показать в чёлке ↑',custom:'Создать своего ↗',petsFootnote:'Можно импортировать своего персонажа, которого нарисует ваш агент.',
+    downloadKicker:'Установка', downloadTitle:'Установите<br>si‑notch<span class="dot">.</span>',downloadCopy:'Бесплатно, с открытым кодом. История сессий остаётся на вашем Mac.',
     downloadMeta:'Версия 2.0.0 · Apple Silicon · macOS 14+', releases:'Последний релиз на GitHub ↗',
     stepOne:'Откройте скачанный DMG.',stepTwo:'Перетащите si-notch в папку «Программы».',
     stepThree:'Откройте «Настройки → Подключение» и выберите агентов.',
@@ -47,7 +47,6 @@ for(const style of styles){
   button.innerHTML='<canvas aria-hidden="true"></canvas><span class="pet-name"></span>';
   grid.append(button);
 }
-const coarsePointer = matchMedia('(hover: none)');
 const notchDemo = mountNotchDemo(document.querySelector('#notch-demo'), {
   language,
   onOpen: revealDemo,
@@ -70,7 +69,12 @@ function revealDemo() {
     scene.scrollIntoView({block:rect.height > innerHeight ? 'start' : 'center'});
   }
 }
-document.querySelector('.try').addEventListener('click', () => notchDemo.open('sessions'));
+document.querySelectorAll('.try, nav a[href="#features"]').forEach(link => {
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    notchDemo.open('sessions');
+  });
+});
 document.querySelectorAll('[data-scenario]').forEach(button => {
   button.addEventListener('click', () => {
     if (button.getAttribute('aria-pressed') === 'true') notchDemo.close();
@@ -96,14 +100,11 @@ const pets = petButtons.map((button, index) => {
     petPreview.setStyle(button.dataset.pet);
     refreshPet();
     notchDemo.choose(button.dataset.pet);
-    button.classList.add('is-greeting');
-    clearTimeout(button.greetingTimer);
-    button.greetingTimer = setTimeout(() => button.classList.remove('is-greeting'), 900);
     document.querySelector('#pet-announcement').textContent = language === 'ru'
       ? 'В демо-чёлке теперь '+petNames.ru[index] : petNames.en[index]+' is now in the demo notch.';
   });
   return mountCompanion(button.querySelector('canvas'), {
-    button, style: button.dataset.pet, status: 'working',
+    style: button.dataset.pet, status: mood,
     onError: () => { button.querySelector('.pet-name').textContent = language === 'ru' ? 'Не удалось загрузить питомца.' : 'The companion could not load.'; }
   });
 });
@@ -125,7 +126,7 @@ function setTheme(dark) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   theme.setAttribute('aria-pressed', String(dark));
   theme.setAttribute('aria-label', language === 'ru' ? 'Тёмная тема' : 'Dark theme');
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#17161b' : '#f7f6f3';
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#0c0d12' : '#f8faff';
 }
 theme.addEventListener('click', () => {
   manualTheme = true;
@@ -148,7 +149,7 @@ function setLanguage(value) {
   notchDemo.setLanguage(value);
   usageDemo.setLanguage(value);
   macDesktop.setLanguage(value);
-  if (coarsePointer.matches) document.querySelector('[data-i18n="notchHint"]').textContent = value === 'ru' ? 'Коснитесь чёлки, чтобы открыть' : 'Tap the notch to open it';
+  document.querySelector('.agents-footnote').href = document.querySelector('[data-i18n="setup"]').href;
   document.querySelector('nav').setAttribute('aria-label', value === 'ru' ? 'Основная навигация' : 'Main navigation');
   document.querySelector('.scenarios').setAttribute('aria-label', value === 'ru' ? 'Сценарии демо' : 'Interactive demo');
   document.querySelector('.pet-state-picker').setAttribute('aria-label', value === 'ru' ? 'Настроение питомцев' : 'Companion mood');
@@ -168,5 +169,5 @@ document.querySelector('#language').addEventListener('click', () => {
   url.searchParams.set('lang',language);
   history.replaceState(null,'',url);
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) petButtons.forEach(button => { clearTimeout(button.greetingTimer); button.classList.remove('is-greeting'); }); });
+document.getElementById('pet-return').addEventListener('click', () => notchDemo.close());
 setLanguage(language);
