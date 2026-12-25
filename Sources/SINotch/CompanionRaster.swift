@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SINotchCore
 
 /// Reuse tiny native-resolution pixel frames instead of rebuilding and drawing
 /// hundreds of vector rectangles on every animation tick. Layout and opacity
@@ -7,8 +8,28 @@ import Foundation
 /// previews stay sharp even when a hosting view ignores image interpolation.
 @MainActor
 enum CompanionRaster {
+    // A repeated native pose should not rebuild or hash a 1,600-cell array.
+    enum Frame: Hashable {
+        case native(CompanionStyle, AgentStatus, PixelMotion, detailed: Bool)
+        case pixels(PixelCompanion)
+
+        var dimension: Int {
+            switch self {
+            case let .native(_, _, _, detailed): return detailed ? 40 : PixelCompanion.side
+            case let .pixels(sprite): return sprite.dimension
+            }
+        }
+
+        var sprite: PixelCompanion {
+            switch self {
+            case let .native(style, status, motion, detailed):
+                return PixelCompanion.frame(style: style, status: status, motion: motion, detailed: detailed)
+            case let .pixels(sprite): return sprite
+            }
+        }
+    }
     private struct Key: Hashable {
-        let sprite: PixelCompanion
+        let frame: Frame
         let red: Double
         let green: Double
         let blue: Double
@@ -29,9 +50,15 @@ enum CompanionRaster {
 
     static func image(sprite: PixelCompanion, pose: CompanionPose, pixelsPerCell: Int = 1,
                       customColors: [String: String]? = nil) -> CGImage? {
+        image(frame: .pixels(sprite), pose: pose, pixelsPerCell: pixelsPerCell, customColors: customColors)
+    }
+
+    static func image(frame: Frame, pose: CompanionPose, pixelsPerCell: Int = 1,
+                      customColors: [String: String]? = nil) -> CGImage? {
         let scale = max(1, pixelsPerCell)
-        let key = Key(sprite: sprite, red: pose.red, green: pose.green, blue: pose.blue, pixelsPerCell: scale, colors: customColors)
+        let key = Key(frame: frame, red: pose.red, green: pose.green, blue: pose.blue, pixelsPerCell: scale, colors: customColors)
         if let image = images[key] { return image }
+        let sprite = frame.sprite
         let coat = sprite.style.flatMap { coats[$0] }
         let blend = coat == nil ? 0.20 : 0.88
         let red = pose.red * (1 - blend) + (coat?.0 ?? 1) * blend

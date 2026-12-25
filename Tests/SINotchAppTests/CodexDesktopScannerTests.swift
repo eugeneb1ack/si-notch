@@ -67,6 +67,36 @@ final class CodexDesktopScannerTests: XCTestCase {
         XCTAssertNil(CodexDesktopScanner.parse(line("[untrusted] user text", date: now, fields: fields)))
         XCTAssertNil(CodexDesktopScanner.parse(working(now).replacingOccurrences(of: session, with: "bad-id")))
     }
+    func testFileEventsInvalidateDiscoveryAndQuietPollsStillDrainPreviouslySelectedLogs() throws {
+        let (root, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var scanner = CodexDesktopScanner(logsRoot: root)
+        let now = Date()
+        XCTAssertTrue(scanner.poll(now: now, changedPaths: []).isEmpty)
+        try working(now).write(to: file, atomically: true, encoding: .utf8)
+        let unrelated = file.deletingLastPathComponent().appendingPathComponent("ignored.log")
+        XCTAssertTrue(scanner.poll(now: now, changedPaths: [unrelated]).isEmpty)
+        XCTAssertEqual(scanner.poll(now: now, changedPaths: [file]).map(\.event.kind), [.working])
+        let later = now.addingTimeInterval(1)
+        try append(working(later), to: file)
+        XCTAssertEqual(scanner.poll(now: later, changedPaths: []).map(\.event.kind), [.working])
+        XCTAssertEqual(scanner.poll(now: later.addingTimeInterval(181), changedPaths: []).map(\.event.kind), [.sessionStarted])
+    }
+
+    func testMissingAndDroppedEventsRecoverWithoutTrustingPathsFromTheWatcher() throws {
+        let (root, file) = try fixture(), (other, outside) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: other) }
+        let now = Date()
+        var scanner = CodexDesktopScanner(logsRoot: root)
+        try working(now).write(to: outside, atomically: true, encoding: .utf8)
+        XCTAssertTrue(scanner.poll(now: now, changedPaths: [outside]).isEmpty)
+        try working(now).write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertTrue(scanner.poll(now: now, changedPaths: []).isEmpty)
+        var dropped = scanner
+        XCTAssertEqual(dropped.poll(now: now, changedPaths: nil).map(\.event.kind), [.working])
+        XCTAssertEqual(scanner.poll(now: now.addingTimeInterval(21), changedPaths: []).map(\.event.kind), [.working])
+    }
+
     func testPartialLinesAndRotation() throws {
         let (root, file) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         let now = Date(), text = working(Date())

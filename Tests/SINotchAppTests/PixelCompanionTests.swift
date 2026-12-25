@@ -139,6 +139,27 @@ final class PixelCompanionTests: XCTestCase {
         }
     }
 
+    func testRestingCatKeepsBothFrontPawsAboveItsFeet() {
+        for status in AgentStatus.allCases where status != .working {
+            for greeting in [false, true] {
+                let age: Double? = greeting ? 0.1 : nil
+                let lift = greeting ? 1 : 0
+                let large = PixelCompanion.frame(style: .cat, status: status, time: 1, greetingAge: age)
+                for x in [13, 26] {
+                    XCTAssertEqual(large[x, 29 - lift], "T") // top of paw
+                    XCTAssertEqual(large[x, 32 - lift], "S") // separates the toes from the feet
+                    XCTAssertEqual(large[x, 35 - lift], "M")
+                }
+                let small = PixelCompanion.frame(style: .cat, status: status, time: 1, greetingAge: age, detailed: false)
+                for x in [7, 12] {
+                    XCTAssertEqual(small[x, 15 - lift], "M")
+                    XCTAssertEqual(small[x, 16 - lift], "S")
+                    XCTAssertEqual(small[x, 17 - lift], "M")
+                }
+            }
+        }
+    }
+
     func testInvalidClockDoesNotCrashSpriteSelection() {
         for time in [Double.nan, .infinity, -.infinity, -.greatestFiniteMagnitude, .greatestFiniteMagnitude] {
             XCTAssertEqual(PixelCompanion.frame(style: .cat, status: .working, time: time).cells.count, 1600)

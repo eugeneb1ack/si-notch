@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep two stable GitHub releases, always including the current Latest.
+"""Keep three stable GitHub releases, always including the current Latest.
 
 Prereleases and drafts are not subject to this policy.
 
@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 
-KEEP_STABLE = 2
+KEEP_STABLE = 3
 
 
 def api(repository, endpoint='', *, method='GET', paginate=False):

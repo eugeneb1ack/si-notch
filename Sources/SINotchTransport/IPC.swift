@@ -45,10 +45,10 @@ public final class IPCServer {
     private let lock = NSLock()
     private let acceptQueue = DispatchQueue(label: "si-notch.ipc.accept")
     private let clients = DispatchQueue(label: "si-notch.ipc.clients", attributes: .concurrent)
-    private var descriptor: Int32 = -1
+    private var acceptSource: DispatchSourceRead?
     private var socketIdentity: (dev_t, ino_t)?
     private var generation: UInt64 = 0
-    private var activeClients = [Int32: UInt64]()
+    private var activeClients = [Int32: (generation: UInt64, reply: PendingReply)]()
 
     public convenience init(socketPath: String = IPCPaths.defaultSocketPath, maxConnections: Int = 16,
                 clientTimeout: TimeInterval = 2, replyTimeout: TimeInterval = 125,
@@ -71,7 +71,7 @@ public final class IPCServer {
     public func start() throws {
         lock.lock()
         defer { lock.unlock() }
-        guard descriptor < 0 else { throw IPCError.alreadyRunning }
+        guard acceptSource == nil else { throw IPCError.alreadyRunning }
         try SocketSecurity.prepareParent(for: socketPath)
         var address = try SocketIO.address(for: socketPath)
         try SocketSecurity.removeStaleSocket(at: socketPath)
@@ -91,11 +91,15 @@ public final class IPCServer {
             }
             var info = stat()
             guard lstat(socketPath, &info) == 0 else { throw IPCError.systemCall("stat socket", errno) }
-            descriptor = listener
             socketIdentity = (info.st_dev, info.st_ino)
             generation &+= 1
             let token = generation
-            acceptQueue.async { [weak self] in self?.acceptLoop(listener, generation: token) }
+            let source = DispatchSource.makeReadSource(fileDescriptor: listener, queue: acceptQueue)
+            source.setEventHandler { [weak self] in self?.acceptPendingConnections(listener, generation: token) }
+            // The source owns the fd until all in-flight events have finished.
+            source.setCancelHandler { Darwin.close(listener) }
+            acceptSource = source
+            source.activate()
         } catch {
             Darwin.close(listener)
             if bound { unlink(socketPath) }
@@ -106,16 +110,20 @@ public final class IPCServer {
     public func stop() {
         lock.lock()
         defer { lock.unlock() }
-        let listener = descriptor
-        descriptor = -1
         generation &+= 1
-        let connected = Array(activeClients.keys)
         let identity = socketIdentity
         socketIdentity = nil
-        if listener >= 0 { shutdown(listener, SHUT_RDWR); Darwin.close(listener) }
+        if let source = acceptSource {
+            shutdown(Int32(source.handle), SHUT_RDWR)
+            source.cancel()
+            acceptSource = nil
+        }
         // The worker owns close(); shutdown safely interrupts reads without descriptor reuse.
         // Hold the lock until shutdown completes so a worker cannot close/reuse an fd here.
-        for client in connected { shutdown(client, SHUT_RDWR) }
+        for (client, state) in activeClients {
+            shutdown(client, SHUT_RDWR)
+            state.reply.finish(nil)
+        }
         if let identity {
             var info = stat()
             if lstat(socketPath, &info) == 0, info.st_dev == identity.0, info.st_ino == identity.1 {
@@ -126,29 +134,37 @@ public final class IPCServer {
 
     deinit { stop() }
 
-    private func acceptLoop(_ listener: Int32, generation token: UInt64) {
-        while isRunning(token) {
-            var item = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            let result = Darwin.poll(&item, 1, 100)
-            if result < 0 { if errno == EINTR { continue }; break }
-            guard result > 0, item.revents & Int16(POLLIN) != 0 else { continue }
-            // The listener is nonblocking. Keep stop()/start() from closing and
-            // reusing its descriptor between the generation check and accept().
+    private func acceptPendingConnections(_ listener: Int32, generation token: UInt64) {
+        // Read notifications can coalesce. Drain the nonblocking listener until EAGAIN.
+        while true {
             lock.lock()
-            guard descriptor == listener, generation == token else { lock.unlock(); continue }
+            guard let source = acceptSource, source.handle == UInt(listener), generation == token else {
+                lock.unlock(); return
+            }
             let client = Darwin.accept(listener, nil, nil)
+            let acceptError = errno
+            // The backlog stays readable if the process runs out of fds.
+            // Balance this suspension even if stop() cancels the old source.
+            if client < 0, [EMFILE, ENFILE, ENOBUFS, ENOMEM].contains(acceptError) {
+                source.suspend()
+                acceptQueue.asyncAfter(deadline: .now() + .milliseconds(250)) { source.resume() }
+            }
             lock.unlock()
-            guard client >= 0 else { continue }
+            guard client >= 0 else {
+                if acceptError == EINTR || acceptError == ECONNABORTED { continue }
+                return
+            }
             do { try SocketIO.configure(client); try SocketSecurity.checkPeer(client) }
             catch { Darwin.close(client); continue }
             lock.lock()
-            let currentClients = activeClients.values.reduce(0) { $0 + ($1 == token ? 1 : 0) }
-            let allowed = descriptor == listener && generation == token && currentClients < maximumConnections
-            if allowed { activeClients[client] = token }
+            let currentClients = activeClients.values.reduce(0) { $0 + ($1.generation == token ? 1 : 0) }
+            let allowed = acceptSource?.handle == UInt(listener) && generation == token && currentClients < maximumConnections
+            let reply = PendingReply()
+            if allowed { activeClients[client] = (token, reply) }
             lock.unlock()
             guard allowed else { Darwin.close(client); continue }
-            clients.async { [weak self] in
-                guard let self else { Darwin.close(client); return }
+            // Retain the server through fd removal so deinit cannot race a queued worker's close().
+            clients.async {
                 defer {
                     self.lock.lock()
                     self.activeClients.removeValue(forKey: client)
@@ -156,26 +172,27 @@ public final class IPCServer {
                     Darwin.close(client)
                     self.lock.unlock()
                 }
-                self.serve(client, generation: token)
+                self.serve(client, generation: token, reply: reply)
             }
         }
     }
 
     private func isRunning(_ token: UInt64) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return descriptor >= 0 && generation == token
+        return acceptSource != nil && generation == token
     }
 
-    private func serve(_ client: Int32, generation token: UInt64) {
+    private func serve(_ client: Int32, generation token: UInt64, reply: PendingReply) {
         do {
             let message = try SocketIO.readFrame(client, timeout: clientTimeout)
-            let reply = PendingReply()
-            handler(message, SocketSecurity.peerExecutable(client)) { reply.finish($0) }
-            // Polling permits stop() to cancel approval waits promptly.
-            let deadline = ProcessInfo.processInfo.systemUptime + replyTimeout
-            while reply.ready.wait(timeout: .now() + 0.1) == .timedOut {
-                guard isRunning(token), ProcessInfo.processInfo.systemUptime < deadline else { return }
-            }
+            let executable = SocketSecurity.peerExecutable(client)
+            guard isRunning(token) else { return }
+            let deadline = DispatchTime.now() + replyTimeout
+            handler(message, executable) { reply.finish($0) }
+            // stop() signals this connection's waiter directly. No 100 ms
+            // wakeups while the user is deciding, and no late replies on restart.
+            guard reply.ready.wait(timeout: deadline) == .success,
+                  DispatchTime.now() < deadline, isRunning(token) else { return }
             if let response = reply.value {
                 try SocketIO.writeFrame(client, data: response, timeout: clientTimeout)
             }

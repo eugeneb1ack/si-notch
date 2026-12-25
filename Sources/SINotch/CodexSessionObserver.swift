@@ -508,6 +508,7 @@ final class CodexSessionObserver {
     private let onLocal: ([String: CodexLocalSession], Bool) -> Void
     private var desktopStream: CodexDesktopStream?
     private var rolloutWatcher: CodexRolloutWatcher?
+    private var desktopWatcher: CodexRolloutWatcher?
     private var timer: DispatchSourceTimer?
 
     init(sessionsRoot: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -537,6 +538,11 @@ final class CodexSessionObserver {
             let watcher = CodexRolloutWatcher(root: self.scanner.sessionsRoot, queue: self.queue)
             watcher.start()
             self.rolloutWatcher = watcher
+            let logs = self.desktopScanner.logsRoot
+            if let metadata = SessionFileMetadata(logs), metadata.isDirectory, metadata.owner == getuid() {
+                let desktop = CodexRolloutWatcher(root: logs, queue: self.queue)
+                if desktop.start() { self.desktopWatcher = desktop }
+            }
             self.desktopStream = CodexDesktopStream(queue: self.queue, onInteractions: { [weak self] id, requests in
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.isCurrent(currentGeneration) else { return }
@@ -562,7 +568,7 @@ final class CodexSessionObserver {
             timer.schedule(deadline: .now(), repeating: self.interval, leeway: .milliseconds(100))
             timer.setEventHandler { [weak self] in
                 guard let self, self.isCurrent(currentGeneration) else { return }
-                let desktop = self.desktopScanner.poll()
+                let desktop = self.desktopScanner.poll(changedPaths: self.desktopWatcher?.takeChanges())
                 let rollouts = self.scanner.poll(changedPaths: self.rolloutWatcher?.takeChanges())
                 self.desktopStream?.observe(rollouts + desktop)
                 self.localMonitor?.poll(self.scanner.localHints().filter { self.desktopStream?.contains($0.sessionID) != true })
@@ -608,6 +614,8 @@ final class CodexSessionObserver {
             self?.desktopStream = nil
             self?.rolloutWatcher?.stop()
             self?.rolloutWatcher = nil
+            self?.desktopWatcher?.stop()
+            self?.desktopWatcher = nil
         }
     }
 

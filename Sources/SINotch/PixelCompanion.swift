@@ -3,7 +3,7 @@ import SINotchCore
 
 /// Paws cycle twice per tail sweep. A greeting lifts the whole silhouette once
 /// and settles on its own clock, independent of the current typing pose.
-struct PixelMotion {
+struct PixelMotion: Hashable {
     static let settleAfter = 0.36
     let phase: Int
     let greeting: Bool
@@ -93,6 +93,10 @@ struct PixelCompanion: Hashable {
                       reduceMotion: Bool = false, detailed: Bool = true) -> PixelCompanion {
         let motion = PixelMotion(status: status, time: time, stateAge: stateAge,
                                  greetingAge: greetingAge, reduceMotion: reduceMotion)
+        return frame(style: style, status: status, motion: motion, detailed: detailed)
+    }
+
+    static func frame(style: CompanionStyle, status: AgentStatus, motion: PixelMotion, detailed: Bool) -> PixelCompanion {
         if detailed { return PixelFriends.frame(style: style, status: status, motion: motion) }
 
         let phase = motion.phase, jump = motion.jump, blink = motion.blink
@@ -128,7 +132,7 @@ struct PixelCompanion: Hashable {
                 sprite.stamp("HHH", x: 11, y: leftDown ? 15 : 16)
                 sprite.stamp("H", x: leftDown ? 7 : 12, y: 17)
             } else {
-                sprite.stamp("HH...HH", x: 5, y: 16 + jump)
+                sprite.stamp("#SM..MS#\nSMMSSMMS\n#SS..SS#\n.MM..MM.", x: 6, y: 14 + jump)
             }
         case .robot:
             sprite.stamp(working && motion.wave ? "HH" : "##", x: 9, y: 2 + jump)

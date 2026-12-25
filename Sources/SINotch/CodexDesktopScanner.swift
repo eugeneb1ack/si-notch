@@ -26,6 +26,8 @@ struct CodexDesktopScanner {
     private var cursors: [String: Cursor] = [:]
     private var activities: [String: Activity] = [:]
     private var directories = SessionDirectoryCache()
+    private var selectedLogs: [URL] = []
+    private var lastDiscovery = Date.distantPast
     private let limit = 2 * 1024 * 1024
     private let freshness: TimeInterval = 180
 
@@ -34,15 +36,26 @@ struct CodexDesktopScanner {
         self.logsRoot = logsRoot
     }
 
-    mutating func poll(now: Date = Date()) -> [CodexSessionObservation] {
+    mutating func poll(now: Date = Date(), changedPaths: [URL]? = nil) -> [CodexSessionObservation] {
         var result: [CodexSessionObservation] = []
         var changed: [String: (Signal, Bool)] = [:]
-        let selected = candidates(now: now)
-        let paths = Set(selected.map(\.path))
+        // FSEvents invalidates discovery, never authorizes a path. The four
+        // most recent logs still drain at the original cadence: a writer can
+        // hold a file open across coalesced events and 2 MiB read boundaries.
+        if !(0..<20).contains(now.timeIntervalSince(lastDiscovery)) ||
+            changedPaths?.contains(where: Self.isDesktopLog) != false {
+            selectedLogs = candidates(now: now)
+            lastDiscovery = now
+        }
+        let paths = Set(selectedLogs.map(\.path))
         cursors = cursors.filter { paths.contains($0.key) }
-        for url in selected {
-            guard let metadata = SessionFileMetadata(url), metadata.isRegularFile,
-                  metadata.owner == getuid() else { continue }
+        for url in selectedLogs {
+            guard SessionFileMetadata(url.deletingLastPathComponent())?.isDirectory == true,
+                  let metadata = SessionFileMetadata(url), metadata.isRegularFile,
+                  metadata.owner == getuid(), now.timeIntervalSince(metadata.modified) < 3600 else {
+                lastDiscovery = .distantPast
+                continue
+            }
             let inode = metadata.inode, size = metadata.size
             let previous = cursors[url.path]
             let bootstrap = previous == nil || previous?.inode != inode || size < (previous?.offset ?? 0)
@@ -132,6 +145,11 @@ struct CodexDesktopScanner {
         return CodexSessionObservation(event: event, isBootstrap: bootstrap)
     }
 
+    private static func isDesktopLog(_ url: URL) -> Bool {
+        let name = url.lastPathComponent
+        return name.hasPrefix("codex-desktop-") && name.hasSuffix(".log") && name.contains("-t0-")
+    }
+
     private mutating func candidates(now: Date) -> [URL] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -141,7 +159,7 @@ struct CodexDesktopScanner {
             let parts = calendar.dateComponents([.year, .month, .day], from: date)
             let folder = logsRoot.appendingPathComponent(String(format: "%04d/%02d/%02d", parts.year!, parts.month!, parts.day!))
             let urls = directories.contents(of: folder)
-            for url in urls where url.lastPathComponent.hasPrefix("codex-desktop-") && url.pathExtension == "log" && url.lastPathComponent.contains("-t0-") {
+            for url in urls where Self.isDesktopLog(url) {
                 guard let metadata = SessionFileMetadata(url), metadata.isRegularFile,
                       metadata.owner == getuid(), now.timeIntervalSince(metadata.modified) < 3600 else { continue }
                 found.append((url, metadata.modified))

@@ -76,9 +76,13 @@ final class UsageController: ObservableObject {
     func setPresentationVisible(_ visible: Bool, client: UUID, includeRoam: Bool = true) {
         let wasReadingRoam = !roamClients.isEmpty
         if visible && includeRoam { roamClients.insert(client) } else { roamClients.remove(client) }
-        if wasReadingRoam != !roamClients.isEmpty {
-            if roamClients.isEmpty { worker.setRoamSessions([]) }
-            requestRoamScan(force: true)
+        // Clear a closing screen's generation before retiring its Roam rows.
+        // Otherwise the worker can rebuild the whole projection solely to discard it.
+        defer {
+            if wasReadingRoam != !roamClients.isEmpty {
+                if roamClients.isEmpty { worker.setRoamSessions([]) }
+                requestRoamScan(force: true)
+            }
         }
         let wasVisible = !presentationClients.isEmpty
         if visible { presentationClients.insert(client) }
@@ -173,7 +177,11 @@ final class UsageController: ObservableObject {
     }
     func mergeTasks(_ ids: [String]) { worker.changeGroups(ids: ids) }
     func ungroup(_ id: String) { worker.changeGroups(remove: id) }
-    func refresh() { if started { requestRoamScan(force: true); worker.refresh() } }
+    func refresh(includeRoam: Bool = true) {
+        guard started else { return }
+        if includeRoam { requestRoamScan(force: true) }
+        worker.refresh()
+    }
     func shutdown() { started = false; roam?.cancel(); roam = nil; worker.shutdown() }
     func session(_ session: AgentSession) -> UsageSession? {
         let key = UsageSession.key(provider: session.provider, connection: session.connectionID, session: session.id)

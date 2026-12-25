@@ -113,8 +113,16 @@ final class ProviderArtworkTests: XCTestCase {
                 let light = scheme == .light
                 let renderer = ImageRenderer(content: ProviderBadge(provider: kind.id)
                     .background(light ? Color.white : .black).environment(\.colorScheme, scheme))
-                renderer.scale = 2
-                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                // Use a CPU bitmap: ImageRenderer.cgImage requires Metal on headless Intel Macs.
+                let context = try XCTUnwrap(CGContext(data: nil, width: 60, height: 60,
+                    bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.scaleBy(x: 2, y: 2)
+                renderer.render(rasterizationScale: 2) { size, draw in
+                    XCTAssertEqual(size, CGSize(width: 30, height: 30))
+                    draw(context)
+                }
+                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
                 var visible = 0
                 for y in stride(from: 10, to: 50, by: 2) {
                     for x in stride(from: 10, to: 50, by: 2) {
