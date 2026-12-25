@@ -210,8 +210,13 @@ final class UsageStore {
         if pending.isEmpty || now.timeIntervalSince(lastDiscovery) >= 60 {
             var found: [URL: Date] = [:]
             func discover(_ url: URL, _ meta: SessionFileMetadata, _ provider: String) {
+                // A fully consumed file needs neither a sort nor a second stat.
+                // Revalidate before reading any new, rotated or truncated file.
+                let path = url.path
+                if meta.owner == geteuid(), let cursor = state.files[path],
+                   cursor.inode == meta.inode, cursor.offset == meta.size { return }
                 found[url] = meta.modified
-                discoveredProviders[url.path] = provider
+                discoveredProviders[path] = provider
             }
             sourceUnavailable = false
             for (provider, root) in roots {

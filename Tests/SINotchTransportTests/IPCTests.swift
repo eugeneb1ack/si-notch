@@ -233,6 +233,36 @@ final class IPCTests: XCTestCase {
         }
     }
 
+    func testIdleListenerReleasesServerAfterLastClient() throws {
+        let path = socketPath
+        var endpoint: IPCServer? = IPCServer(socketPath: path) { data, reply in reply(data) }
+        addTeardownBlock { [weak endpoint] in endpoint?.stop() }
+        try endpoint?.start()
+        let request = Data("{}".utf8)
+        XCTAssertEqual(try IPCClient(socketPath: path).send(request, awaitReply: true), request)
+
+        // The worker may still be closing the connection when the reply arrives.
+        let released = NSPredicate { [weak endpoint] _, _ in
+            endpoint == nil && !FileManager.default.fileExists(atPath: path)
+        }
+        endpoint = nil
+        wait(for: [XCTNSPredicateExpectation(predicate: released, object: nil)], timeout: 2)
+    }
+
+    func testRapidRestartsWithPendingConnectionsKeepNewListenerUsable() throws {
+        let endpoint = try server { data, reply in reply(data) }
+        let client = IPCClient(socketPath: socketPath)
+        for index in 0..<32 {
+            // Race cancellation with a queued accept or an unfinished read.
+            let pending = try connectRaw()
+            defer { Darwin.close(pending) }
+            endpoint.stop()
+            try endpoint.start()
+            let request = Data("{\"id\":\(index)}".utf8)
+            XCTAssertEqual(try client.send(request, awaitReply: true), request)
+        }
+    }
+
     func testRestartReleasesPreviousGenerationApprovalWait() throws {
         let firstReceived = expectation(description: "first pending client")
         let stateLock = NSLock()

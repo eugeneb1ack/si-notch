@@ -91,6 +91,8 @@ final class FullScreenTests: XCTestCase {
         let baseline = reads
         fullScreen = true
         let delegate = AppDelegate(model: model)
+        delegate.sessionLayoutChanged()
+        XCTAssertEqual(reads, baseline, "An agent update in a closed live panel needs no window enumeration")
         delegate.application(NSApp, open: [URL(string: "si-notch://sessions")!])
         XCTAssertGreaterThan(reads, baseline, "An explicit Sessions route always checks the actual Space")
         XCTAssertTrue(policy.isFullScreen)
@@ -104,6 +106,21 @@ final class FullScreenTests: XCTestCase {
         XCTAssertTrue(policy.hasPeriodicReconciliation)
         policy.setPeriodicReconciliationEnabled(false)
         XCTAssertFalse(policy.hasPeriodicReconciliation)
+    }
+
+    func testFilteringQuartzWindowsPreservesSystemMenuAndForegroundOrder() {
+        let menu = Int(CGWindowLevelForKey(.mainMenuWindow))
+        func window(_ pid: pid_t, _ level: Int) -> NSDictionary {
+            [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: level,
+             kCGWindowAlpha as String: 0.94,
+             kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 40, height: 24).dictionaryRepresentation] as NSDictionary
+        }
+        let raw: NSArray = [window(1, menu), window(3, 8), window(2, 4), window(4, menu),
+                            window(2, -1), window(2, 0), NSDictionary()]
+        let windows = FullScreenDetector.relevantWindows(in: raw, frontmostPID: 2, ownPID: 1)
+        XCTAssertEqual(windows.map(\.pid), [2, 4, 2])
+        XCTAssertEqual(windows.map(\.level), [4, menu, 0])
+        XCTAssertEqual(windows.first?.alpha, 0.94)
     }
 
     @MainActor

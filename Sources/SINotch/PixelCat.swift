@@ -78,7 +78,20 @@ enum PixelCat {
             sprite.stampKeyboard()
             sprite.stampTypingHands(style: .cat, phase: phase, jump: jump)
         } else {
-            sprite.stamp(".DDDDD....DDDDD.\nDHHMMMD..DMMMHHD\nDMMFMMD..DMMFMMD\n.DDDDD....DDDDD.", x: 12, y: 32 + jump)
+            // Rest the front paws above the feet, leaving the collar visible.
+            sprite.stamp("""
+            .D###SM........MS###D.
+            D#####SMM....MMS#####D
+            D#S##MMSMMMMMMSMM##S#D
+            D#S#TMMMSMMMMSMMMT#S#D
+            D##SMMMMMSMMSMMMMMS##D
+            .D#SMSMSMSMMSMSMSMS#D.
+            .D##SSSSS#MM#SSSSS##D.
+            ..DDDD#MMMMMMMM#DDDD..
+            .DHMMMMD######DMMMMHD.
+            .DMFMFMD##DD##DMFMFMD.
+            ..DDDDD.DD..DD.DDDDD..
+            """, x: 9, y: 26 + jump)
         }
         if motion.sparkle {
             sprite.stamp(jump < 0 ? "..H..\n..H..\nHHHHH\n..H..\n..H.." : "H...H\n.H.H.\n..H..\n.H.H.\nH...H", x: 34, y: 2)

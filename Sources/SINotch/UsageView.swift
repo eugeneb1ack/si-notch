@@ -61,7 +61,8 @@ struct UsageView: View {
             } else { TaskUsageList(usage: usage, history: history) }
         }
         .usagePresentation(usage, active: section != .limits)
-        .onAppear { followSelection(); quota.refreshIfNeeded(); usage.refresh() }
+        // The first presentation client already requested the Roam archive.
+        .onAppear { followSelection(); quota.refreshIfNeeded(); usage.refresh(includeRoam: false) }
         .onChange(of: usage.selectedID) { _, id in
             if id != nil { section = .sessions; followSelection() }
         }

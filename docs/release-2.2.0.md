@@ -1,0 +1,3 @@
+- Reduced background activity while waiting for agent updates and tracking local sessions.
+- Fixed a missed completion after a large burst of session updates.
+- Made the cat companion’s front paws easier to see when resting.

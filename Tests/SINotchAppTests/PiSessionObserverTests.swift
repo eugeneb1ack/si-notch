@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 import XCTest
 @testable import SINotch
@@ -182,6 +183,180 @@ final class PiSessionObserverTests: XCTestCase {
                            at: now.addingTimeInterval(3 * 60 + 3)), to: f.file)
         XCTAssertTrue(scanner.poll(now: now.addingTimeInterval(3 * 60 + 3),
                                    suppressedSessionIDs: [sessionID]).isEmpty)
+    }
+
+    func testChangesCoalesceAndLossRequiresDiscovery() {
+        var changes = PiSessionChanges()
+        let file = "/tmp/--fixture--/test.jsonl"
+        let modified = FSEventStreamEventFlags(kFSEventStreamEventFlagItemModified)
+        changes.record(path: file + ".tmp", flags: modified)
+        XCTAssertTrue(changes.isEmpty)
+        for _ in 0..<100 { changes.record(path: file, flags: modified) }
+        XCTAssertEqual(changes.paths?.count, 1)
+        changes.record(path: "", flags: FSEventStreamEventFlags(kFSEventStreamEventFlagKernelDropped))
+        changes.record(path: file, flags: modified)
+        XCTAssertNil(changes.paths)
+        XCTAssertFalse(changes.isEmpty)
+        changes.record(path: "", flags: FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged))
+        XCTAssertTrue(changes.rootChanged)
+        var moved = PiSessionChanges()
+        moved.record(path: "/tmp/--fixture--", flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir))
+        XCTAssertNil(moved.paths)
+    }
+
+    func testChangedPathsCheckIndexWithoutDiscoveringOtherFilesUntilRecovery() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        try append(header(), to: f.file)
+        var scanner = PiSessionScanner(sessionsRoot: f.root)
+        XCTAssertEqual(scanner.poll().count, 1)
+        let sibling = f.file.deletingLastPathComponent().appendingPathComponent("sibling.jsonl")
+        try append(line("session", ["version": 3, "id": "sibling"]), to: sibling)
+        try append(message("user", id: "turn"), to: f.file)
+        XCTAssertEqual(scanner.poll(changedPaths: [f.file]).map(\.event.kind), [.working])
+        XCTAssertTrue(scanner.poll(changedPaths: []).isEmpty)
+        XCTAssertEqual(scanner.poll().map(\.event.sessionID), ["sibling"])
+        let replacement = try line("session", ["version": 3, "id": "replacement", "cwd": "/tmp/project"])
+        try (replacement + message("user", id: "other")).write(to: f.file, options: .atomic)
+        let reloaded = scanner.poll(changedPaths: [f.file])
+        XCTAssertEqual(reloaded.map(\.event.sessionID), ["replacement"])
+        XCTAssertTrue(reloaded.first?.isBootstrap == true)
+        XCTAssertTrue(scanner.poll().isEmpty)
+    }
+
+    func testEventPathsCannotEscapeThroughParentSymlinksOrUnexpectedLayout() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let outside = try fixture()
+        defer { try? FileManager.default.removeItem(at: outside.root) }
+        try append(header(), to: outside.file)
+        let project = f.file.deletingLastPathComponent()
+        try FileManager.default.removeItem(at: project)
+        try FileManager.default.createSymbolicLink(at: project, withDestinationURL: outside.file.deletingLastPathComponent())
+        let flat = f.root.appendingPathComponent("flat.jsonl")
+        try append(header(), to: flat)
+        var scanner = PiSessionScanner(sessionsRoot: f.root)
+        XCTAssertTrue(scanner.poll(changedPaths: [outside.file, f.file, flat]).isEmpty)
+    }
+
+    func testMissedEventsWithALargeAppendStillFinishAnExistingTurnOnce() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let now = Date()
+        try append(header(at: now), to: f.file)
+        var scanner = PiSessionScanner(sessionsRoot: f.root)
+        _ = scanner.poll(now: now)
+        try append(message("user", id: "start", at: now), to: f.file)
+        XCTAssertEqual(scanner.poll(now: now, changedPaths: [f.file]).map(\.event.kind), [.working])
+        var suppressed = scanner
+        try append(Data(repeating: 65, count: 1_100_000) + Data([10]), to: f.file)
+        try append(message("assistant", id: "done", stopReason: "stop", at: now.addingTimeInterval(1)), to: f.file)
+        let later = now.addingTimeInterval(20)
+        let result = scanner.poll(now: later, changedPaths: [])
+        XCTAssertEqual(result.map(\.event.kind), [.completed])
+        XCTAssertEqual(result.map(\.isBootstrap), [false])
+        XCTAssertTrue(scanner.poll(now: later, changedPaths: [f.file]).isEmpty)
+        XCTAssertTrue(suppressed.poll(now: later, suppressedSessionIDs: [sessionID], changedPaths: []).isEmpty)
+    }
+
+    func testIndexedSilenceDeadlineReschedulesAndFiresOnceWithoutFileEvents() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        try append(header(at: now), to: f.file)
+        var scanner = PiSessionScanner(sessionsRoot: f.root)
+        _ = scanner.poll(now: now)
+        XCTAssertNil(scanner.nextSilenceDeadline)
+        try append(message("user", id: "start", at: now), to: f.file)
+        _ = scanner.poll(now: now, changedPaths: [f.file])
+        let first = try XCTUnwrap(scanner.nextSilenceDeadline)
+        let later = now.addingTimeInterval(5)
+        try append(message("toolResult", id: "more", at: later), to: f.file)
+        _ = scanner.poll(now: later, changedPaths: [])
+        XCTAssertEqual(scanner.nextSilenceDeadline, first.addingTimeInterval(5))
+        XCTAssertTrue(scanner.poll(now: first, changedPaths: []).isEmpty)
+        let idle = scanner.poll(now: first.addingTimeInterval(5), changedPaths: [])
+        XCTAssertEqual(idle.map(\.event.kind), [.sessionStarted])
+        XCTAssertNil(scanner.nextSilenceDeadline)
+    }
+
+    func testObserverWakesForAppendsBeforeSafetyCheck() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        try append(header(), to: f.file)
+        let ready = expectation(description: "bootstrap")
+        let done = expectation(description: "completed")
+        var working = 0
+        let observer = PiSessionObserver(sessionsRoot: f.root, pollInterval: 20) { event, bootstrap in
+            XCTAssertTrue(Thread.isMainThread)
+            if bootstrap { ready.fulfill() }
+            else if event.kind == .working { working += 1 }
+            else if event.kind == .completed { done.fulfill() }
+        }
+        observer.start()
+        defer { observer.stop() }
+        wait(for: [ready], timeout: 5)
+        try append(message("user", id: "turn"), to: f.file)
+        try append(message("assistant", id: "answer", stopReason: "stop"), to: f.file)
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(working, 1)
+    }
+
+    func testObserverReattachesAfterRootReplacementAndExpiresSilentWork() throws {
+        let f = try fixture()
+        let moved = f.root.appendingPathExtension("moved")
+        defer {
+            try? FileManager.default.removeItem(at: f.root)
+            try? FileManager.default.removeItem(at: moved)
+        }
+        try append(header(), to: f.file)
+        let ready = expectation(description: "initial root")
+        let replaced = expectation(description: "replacement root")
+        let working = expectation(description: "new stream")
+        let idle = expectation(description: "silence timer without a write")
+        let observer = PiSessionObserver(sessionsRoot: f.root, pollInterval: 0.25) { event, bootstrap in
+            if event.sessionID == "replacement" {
+                if bootstrap { replaced.fulfill() }
+                else if event.kind == .working { working.fulfill() }
+            } else if event.sessionID == "silent" {
+                if event.id?.contains(":silence:") == true { idle.fulfill() }
+            } else if bootstrap { ready.fulfill() }
+        }
+        observer.start()
+        defer { observer.stop() }
+        wait(for: [ready], timeout: 5)
+        try FileManager.default.moveItem(at: f.root, to: moved)
+        try FileManager.default.createDirectory(at: f.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try append(line("session", ["version": 3, "id": "replacement"]), to: f.file)
+        wait(for: [replaced], timeout: 5)
+        try append(message("user", id: "replacement-turn"), to: f.file)
+        wait(for: [working], timeout: 5)
+        let old = Date().addingTimeInterval(-179)
+        let silent = f.file.deletingLastPathComponent().appendingPathComponent("silent.jsonl")
+        let metadata = try line("session", ["version": 3, "id": "silent"], at: old)
+        try append(metadata + message("user", id: "quiet", at: old), to: silent)
+        wait(for: [idle], timeout: 5)
+    }
+
+    func testObserverRecoversWhenSessionsRootAppears() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let missing = f.root.appendingPathComponent("not-yet-created", isDirectory: true)
+        let ready = expectation(description: "late bootstrap")
+        let observer = PiSessionObserver(sessionsRoot: missing, pollInterval: 0.25) { _, bootstrap in
+            if bootstrap { ready.fulfill() }
+        }
+        observer.start()
+        defer { observer.stop() }
+        let folder = missing.appendingPathComponent("--fixture--", isDirectory: true)
+        let data = try header()
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try data.write(to: folder.appendingPathComponent("late.jsonl"))
+            } catch { XCTFail("Cannot create fixture: \(error)") }
+        }
+        wait(for: [ready], timeout: 5)
     }
 
     func testPartialLinesAndSymlinkAreIgnored() throws {

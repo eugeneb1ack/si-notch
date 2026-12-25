@@ -96,13 +96,17 @@ struct CompanionArtwork: NSViewRepresentable {
             let pose = config.previewTime == nil
                 ? config.motion.value(at: time, reduceMotion: config.reduceMotion) : CompanionPose.target(config.status)
             let greetingAge = config.greetingStartedAt.map { max(0, date.timeIntervalSince($0)) }
-            let sprite = config.custom?.sprite(status: config.status, time: time,
-                greeting: (greetingAge ?? 1) < 0.8, reduceMotion: config.reduceMotion)
-                ?? PixelCompanion.frame(style: config.style, status: config.status, time: time,
-                stateAge: config.previewTime ?? max(0, time - config.motion.startedAt),
-                greetingAge: greetingAge,
-                reduceMotion: config.reduceMotion,
-                detailed: min(bounds.width, bounds.height) * config.displayScale >= 40)
+            let sprite: CompanionRaster.Frame
+            if let custom = config.custom {
+                sprite = .pixels(custom.sprite(status: config.status, time: time,
+                    greeting: (greetingAge ?? 1) < 0.8, reduceMotion: config.reduceMotion))
+            } else {
+                let motion = PixelMotion(status: config.status, time: time,
+                    stateAge: config.previewTime ?? max(0, time - config.motion.startedAt),
+                    greetingAge: greetingAge, reduceMotion: config.reduceMotion)
+                sprite = .native(config.style, config.status, motion,
+                    detailed: min(bounds.width, bounds.height) * config.displayScale >= 40)
+            }
             let grid = PixelCompanionLayout(width: bounds.width, height: bounds.height,
                 displayScale: config.displayScale, side: sprite.dimension)
             CATransaction.begin()
@@ -110,7 +114,7 @@ struct CompanionArtwork: NSViewRepresentable {
             spriteLayer.frame = CGRect(x: grid.originX, y: grid.originY,
                 width: Double(sprite.dimension) * grid.cell, height: Double(sprite.dimension) * grid.cell)
             spriteLayer.contentsScale = config.displayScale
-            spriteLayer.contents = CompanionRaster.image(sprite: sprite, pose: pose,
+            spriteLayer.contents = CompanionRaster.image(frame: sprite, pose: pose,
                 pixelsPerCell: Int((grid.cell * config.displayScale).rounded()), customColors: config.custom?.colors)
             spriteLayer.opacity = Float(pose.opacity)
             CATransaction.commit()

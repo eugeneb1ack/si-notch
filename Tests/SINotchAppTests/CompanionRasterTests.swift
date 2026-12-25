@@ -33,6 +33,24 @@ final class CompanionRasterTests: XCTestCase {
     }
 
     @MainActor
+    func testNativePoseCachePreservesEveryStyleBlinkAndResolution() throws {
+        for style in CompanionStyle.allCases {
+            for detailed in [true, false] {
+                for time in [0.01, 0.20, 5.5] {
+                    let motion = PixelMotion(status: .working, time: time, stateAge: 1, greetingAge: nil, reduceMotion: false)
+                    let frame = CompanionRaster.Frame.native(style, .working, motion, detailed: detailed)
+                    let sprite = PixelCompanion.frame(style: style, status: .working, time: time, detailed: detailed)
+                    XCTAssertEqual(frame.dimension, sprite.dimension)
+                    let pose = CompanionPose.target(.working)
+                    let image = try XCTUnwrap(CompanionRaster.image(frame: frame, pose: pose))
+                    XCTAssertTrue(image === CompanionRaster.image(frame: frame, pose: pose))
+                    XCTAssertEqual(image.dataProvider?.data, CompanionRaster.image(sprite: sprite, pose: pose)?.dataProvider?.data)
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testEnlargedFramesUseExactPixelBlocksWithoutInterpolation() throws {
         var sprite = PixelCompanion(dimension: 2)
         sprite.stamp("#E\n.T", x: 0, y: 0)

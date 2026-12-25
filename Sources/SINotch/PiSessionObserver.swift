@@ -66,9 +66,21 @@ struct PiSessionScanner {
         self.includeContent = includeContent
     }
 
-    mutating func poll(now: Date = Date(), suppressedSessionIDs: Set<String> = []) -> [PiSessionObservation] {
+    var nextSilenceDeadline: Date? {
+        files.values.compactMap { state in
+            guard state.visible, state.activity == .working, !state.idleAfterSilence else { return nil }
+            return state.activityAt.addingTimeInterval(silenceInterval)
+        }.min()
+    }
+
+    mutating func invalidateDirectoryCache() { directories = SessionDirectoryCache() }
+
+    /// nil discovers sessions; a set checks just those paths and the bounded
+    /// live index. Even an empty set advances the silence deadlines.
+    mutating func poll(now: Date = Date(), suppressedSessionIDs: Set<String> = [],
+                       changedPaths: Set<URL>? = nil) -> [PiSessionObservation] {
         var observations: [PiSessionObservation] = []
-        let selected = candidates(now: now)
+        let selected = candidates(now: now, changedPaths: changedPaths)
         for candidate in selected {
             let key = candidate.url.path
             if var state = files[key], state.inode == candidate.inode, candidate.size >= state.offset {
@@ -85,7 +97,7 @@ struct PiSessionScanner {
         for key in files.keys.sorted() {
             guard var state = files[key], state.visible, state.activity == .working,
                   !state.idleAfterSilence,
-                  now.timeIntervalSince(state.activityAt) >= silenceInterval else { continue }
+                  now >= state.activityAt.addingTimeInterval(silenceInterval) else { continue }
             state.activity = .idle
             state.activeTools.removeAll()
             state.idleAfterSilence = true
@@ -102,21 +114,41 @@ struct PiSessionScanner {
         return observations
     }
 
-    private mutating func candidates(now: Date) -> [Candidate] {
-        let folders = directories.contents(of: sessionsRoot)
+    private mutating func candidates(now: Date, changedPaths: Set<URL>?) -> [Candidate] {
         var found: [Candidate] = []
-        for directory in folders.prefix(maximumDirectories) where directory.lastPathComponent.hasPrefix("--") {
-            let contents = directories.contents(of: directory)
-            for url in contents where url.pathExtension == "jsonl" {
-                guard let metadata = SessionFileMetadata(url), metadata.isRegularFile,
-                      metadata.owner == getuid(), metadata.size >= 2,
-                      now.timeIntervalSince(metadata.modified) >= -60,
-                      now.timeIntervalSince(metadata.modified) <= recentFileAge else { continue }
-                found.append(Candidate(url: url, inode: metadata.inode,
-                                       size: metadata.size, modified: metadata.modified))
+        if let changedPaths {
+            guard SessionFileMetadata(sessionsRoot)?.isDirectory == true else { return [] }
+            var parents: [URL: Bool] = [:]
+            let paths = changedPaths.union(files.keys.map { URL(fileURLWithPath: $0, isDirectory: false) })
+            for path in paths {
+                // FSEvents and directory listings can use different /private/var aliases.
+                let url = path.standardizedFileURL
+                let parent = url.deletingLastPathComponent()
+                guard parent.deletingLastPathComponent().path == sessionsRoot.path,
+                      parent.lastPathComponent.hasPrefix("--"), !url.lastPathComponent.hasPrefix(".") else { continue }
+                // Never follow a project directory replaced by a symlink.
+                let safe = parents[parent] ?? (SessionFileMetadata(parent)?.isDirectory == true)
+                parents[parent] = safe
+                if safe, let item = candidate(url, now: now) { found.append(item) }
+            }
+        } else {
+            let folders = directories.contents(of: sessionsRoot)
+            for directory in folders.prefix(maximumDirectories) where directory.lastPathComponent.hasPrefix("--") {
+                for url in directories.contents(of: directory) {
+                    if let item = candidate(url, now: now) { found.append(item) }
+                }
             }
         }
         return Array(found.sorted { $0.modified > $1.modified }.prefix(maximumCandidates))
+    }
+
+    private func candidate(_ url: URL, now: Date) -> Candidate? {
+        guard url.pathExtension == "jsonl", let metadata = SessionFileMetadata(url), metadata.isRegularFile,
+              metadata.owner == getuid(), metadata.size >= 2,
+              now.timeIntervalSince(metadata.modified) >= -60,
+              now.timeIntervalSince(metadata.modified) <= recentFileAge else { return nil }
+        return Candidate(url: url.standardizedFileURL, inode: metadata.inode,
+                         size: metadata.size, modified: metadata.modified)
     }
 
     private func bootstrap(_ candidate: Candidate, now: Date, suppressed: Set<String>,
@@ -163,7 +195,17 @@ struct PiSessionScanner {
     private func readIncrement(_ candidate: Candidate, state: inout FileState, now: Date,
                                suppressed: Set<String>, into observations: inout [PiSessionObservation]) {
         if candidate.size - state.offset > UInt64(maximumIncrementBytes) {
-            if let replacement = bootstrap(candidate, now: now, suppressed: suppressed, into: &observations) {
+            // A burst can outgrow the incremental budget between notifications.
+            // Read only the bounded tail, but don't demote a fresh terminal
+            // transition of the current session to a launch-time snapshot.
+            var snapshots: [PiSessionObservation] = []
+            if let replacement = bootstrap(candidate, now: now, suppressed: suppressed, into: &snapshots) {
+                if let snapshot = snapshots.first, replacement.sessionID == state.sessionID,
+                   state.visible, state.activity == .working, replacement.activity == .completed,
+                   replacement.activityAt >= state.lastEventAt,
+                   now.timeIntervalSince(replacement.activityAt) <= freshRecordAge {
+                    observations.append(PiSessionObservation(event: snapshot.event, isBootstrap: false))
+                } else { observations += snapshots }
                 state = replacement
             }
             return
@@ -313,8 +355,8 @@ struct PiSessionScanner {
     }
 }
 
-/// File polling is off the UI thread. Hook sightings suppress later file
-/// observations for the same Pi session before they reach the main queue.
+/// Discovery, stream callbacks and deadlines share one utility queue. Hook
+/// sightings suppress file observations both here and before delivery on main.
 final class PiSessionObserver {
     private let queue = DispatchQueue(label: "si-notch.pi-session-observer", qos: .utility)
     private let lock = NSLock()
@@ -322,16 +364,18 @@ final class PiSessionObserver {
     private var generation: UInt64 = 0
     private var hookSessionIDs = Set<String>()
     private var scanner: PiSessionScanner
-    private let interval: TimeInterval
+    private let retryInterval: TimeInterval
     private let onEvent: (AgentEvent, Bool) -> Void
+    private var watcher: PiSessionWatcher?
     private var timer: DispatchSourceTimer?
+    private var nextDiscovery = Date.distantPast
 
     init(sessionsRoot: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".pi/agent/sessions", isDirectory: true),
-         pollInterval: TimeInterval = 1,
+         pollInterval: TimeInterval = 5,
          onEvent: @escaping (AgentEvent, Bool) -> Void) {
         scanner = PiSessionScanner(sessionsRoot: sessionsRoot, includeContent: true)
-        interval = max(0.25, pollInterval)
+        retryInterval = min(20, max(0.25, pollInterval))
         self.onEvent = onEvent
     }
 
@@ -347,36 +391,62 @@ final class PiSessionObserver {
         started = true
         generation &+= 1
         let current = generation
-        lock.unlock()
         queue.async { [weak self] in
-            guard let self, self.isCurrent(current), self.timer == nil else { return }
+            guard let self, self.isCurrent(current) else { return }
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.schedule(deadline: .now(), repeating: self.interval, leeway: .milliseconds(100))
-            timer.setEventHandler { [weak self] in
-                guard let self, self.isCurrent(current) else { return }
-                let suppressed = self.currentHookSessionIDs()
-                for observation in self.scanner.poll(suppressedSessionIDs: suppressed) {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.isCurrent(current),
-                              !self.isHookObserved(observation.event.sessionID) else { return }
-                        self.onEvent(observation.event, observation.isBootstrap)
-                    }
-                }
-            }
+            timer.setEventHandler { [weak self] in self?.update(current) }
             self.timer = timer
             timer.resume()
+            self.update(current)
         }
+        lock.unlock()
     }
 
     func stop() {
         lock.lock()
         started = false
         generation &+= 1
-        lock.unlock()
         queue.async { [weak self] in
             self?.timer?.cancel()
             self?.timer = nil
+            self?.watcher = nil
         }
+        lock.unlock()
+    }
+
+    private func update(_ current: UInt64, changes: PiSessionChanges = PiSessionChanges()) {
+        guard isCurrent(current) else { return }
+        let root = scanner.sessionsRoot
+        let metadata = SessionFileMetadata(root)
+        let inode = metadata?.isDirectory == true ? metadata?.inode : nil
+        var paths = changes.paths
+        if changes.rootChanged || watcher?.inode != inode { watcher = nil }
+        if watcher == nil, let inode {
+            // Subscribe before bootstrap so writes during discovery are replayed.
+            watcher = PiSessionWatcher(root: root, inode: inode, queue: queue) { [weak self] changes in
+                self?.update(current, changes: changes)
+            }
+            paths = nil
+        }
+        // Rebuild cached membership on an uncertain event, not on every
+        // unsuccessful attempt to attach a stream to the same directory.
+        if changes.paths == nil { scanner.invalidateDirectoryCache() }
+        let now = Date()
+        if now >= nextDiscovery { paths = nil }
+        if paths == nil { nextDiscovery = now.addingTimeInterval(120) }
+        for observation in scanner.poll(now: now, suppressedSessionIDs: currentHookSessionIDs(), changedPaths: paths) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isCurrent(current),
+                      !self.isHookObserved(observation.event.sessionID) else { return }
+                self.onEvent(observation.event, observation.isBootstrap)
+            }
+        }
+
+        // Recheck indexed files inside the 30s freshness window even if writes
+        // were coalesced. A missing root never widens the watch to its parent.
+        let check = now.addingTimeInterval(watcher == nil ? retryInterval : 20)
+        let wake = min(check, nextDiscovery, scanner.nextSilenceDeadline ?? .distantFuture)
+        timer?.schedule(wallDeadline: .now() + max(0, wake.timeIntervalSinceNow), leeway: .milliseconds(100))
     }
 
     private func currentHookSessionIDs() -> Set<String> {

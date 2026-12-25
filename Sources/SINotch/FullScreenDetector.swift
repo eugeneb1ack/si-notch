@@ -25,22 +25,35 @@ enum FullScreenDetector {
     static func coveringWindowLevel(on screen: NSScreen?, space: SpaceEvidence = .unknown) -> Int? {
         guard let screen else { return nil }
         guard let primary = NSScreen.screens.first,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] else { return space == .fullScreenOnDisplay ? 0 : nil }
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID),
+              let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            return space == .fullScreenOnDisplay ? 0 : nil
+        }
         func quartz(_ rect: CGRect) -> CGRect {
             CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        let windows = list.compactMap { info -> Window? in
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
-                  let layer = info[kCGWindowLayer as String] as? Int, layer >= 0,
-                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds), !rect.isEmpty else { return nil }
-            return Window(pid: pid, level: layer, rect: rect, alpha: info[kCGWindowAlpha as String] as? Double ?? 1)
-        }
-        return coveringWindowLevel(windows: windows, frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        let windows = relevantWindows(in: list as NSArray, frontmostPID: frontmostPID,
+                                      ownPID: ProcessInfo.processInfo.processIdentifier)
+        return coveringWindowLevel(windows: windows, frontmostPID: frontmostPID,
                                    display: quartz(screen.frame), workArea: quartz(screen.visibleFrame),
                                    topInset: screen.safeAreaInsets.top, options: NSApp.currentSystemPresentationOptions, space: space)
+    }
+
+    // Avoid bridging the full list (including unrelated metadata) to Swift
+    // dictionaries. Only the foreground owner's windows and the system menu
+    // bar can affect the decision. Preserve front-to-back order across both.
+    static func relevantWindows(in list: NSArray, frontmostPID: pid_t, ownPID: pid_t) -> [Window] {
+        let menuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
+        var result: [Window] = []
+        for case let info as NSDictionary in list {
+            guard let pid = info[kCGWindowOwnerPID] as? pid_t, pid != ownPID,
+                  let layer = info[kCGWindowLayer] as? Int, layer >= 0,
+                  pid == frontmostPID || layer == menuLevel,
+                  let bounds = info[kCGWindowBounds] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), !rect.isEmpty else { continue }
+            result.append(Window(pid: pid, level: layer, rect: rect, alpha: info[kCGWindowAlpha] as? Double ?? 1))
+        }
+        return result
     }
 
     /// Quartz returns windows front to back. A global presentation flag belongs

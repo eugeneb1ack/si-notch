@@ -1618,11 +1618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.onPointerMove = { [weak model] location in model?.hoverMovement(to: location) }
         model.hoverHitTest = { [weak host] location in host?.containsHoverPoint(location) ?? false }
         panel.contentView = host
-        model.onLayout = { [weak self] in
-            self?.reconcileSessionActivity()
-            self?.model.presentationPolicy?.refresh()
-            self?.layout()
-        }
+        model.onLayout = { [weak self] in self?.sessionLayoutChanged() }
         model.refreshSessionPresentation = { [weak self] in self?.reconcileSessionActivity() }
         model.changeSessionPresentation = { [weak self] mode in self?.selectSessionSurface(mode) }
         model.retrySessionActivity = { [weak self] in self?.reconcileSessionActivity(explicit: true) }
@@ -1785,6 +1781,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.reconcileSessionActivity()
             }
         }
+    }
+
+    func sessionLayoutChanged() {
+        reconcileSessionActivity()
+        // The system item still needs fresh counts, but a closed transient
+        // panel cannot change visibility in response to an agent update.
+        guard Self.requiresPeriodicPresentation(mode: model.sessionPresentation.mode, phase: model.livePanelPhase) else { return }
+        model.presentationPolicy?.refresh()
+        layout()
     }
 
     static func requiresPeriodicPresentation(mode: SessionSurfaceMode, phase: AppModel.LivePanelPhase) -> Bool {
