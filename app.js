@@ -1,30 +1,30 @@
-import { styles, mountCompanion } from './assets/companions/companions.js?v=30';
-import { mountNotchDemo } from './notch-demo.js?v=30';
-import { mountUsageDemo } from './usage-demo.js?v=30';
-import { mountMacDesktop } from './mac-desktop.js?v=30';
+import { styles, mountCompanion } from './assets/companions/companions.js?v=211';
+import { mountNotchDemo } from './notch-demo.js?v=211';
+import { mountUsageDemo } from './usage-demo.js?v=211';
+import { mountMacDesktop } from './mac-desktop.js?v=211';
 
 const copy = {
   en: {},
   ru: {
-    skip:'Перейти к содержимому', navFeatures:'Демо', navUsage:'Расходы', navPets:'Компаньоны',
-    downloadShort:'Скачать', eyebrow:'si-notch 2.0 для macOS <span aria-hidden="true">↗</span>', heroTitle:'AI-агенты<br>в чёлке Mac<span class="dot">.</span>',
-    heroCopy:'Следите за задачами, отвечайте агентам и проверяйте расходы, не выходя из редактора.',
-    download:'Скачать для Mac', meetLink:'Попробовать', compatibility:'macOS 14+ · Apple Silicon · Бесплатно',
-    openSource:'GitHub ↗',
-    agentsTitle:'Поддержка',
-    demoSessions:'Задачи',demoReply:'Ответить',demoCrons:'Расписание',demoAgents:'SSH',
-    usageKicker:'Расходы',usageTitle:'Сколько стоит <br>задача<span class="dot">?</span>',usageCopy:'Откройте задачу, чтобы увидеть токены, вызовы инструментов и запуски тестов. В разделе «Сессии» виден вклад каждого агента.',
-    usageFootnote:'Пример оценки по тарифам API. В лимиты входит параллельная работа.',
-    petsKicker:'Компаньоны',petsTitle:'Кто сегодня на смене<span class="dot">?</span>',petsCopy:'Выберите персонажа и посмотрите, как он реагирует, когда агент ждёт ответа.',
+    skip:'Перейти к содержимому', navFeatures:'Демо', navAgents:'Агенты',navUsage:'Расходы', navPets:'Компаньоны',navInstall:'Установка',
+    api:'Свой API',credits:'Авторы иконок',heroCopy:'Сессии агентов в чёлке MacBook.',
+    download:'Скачать для Mac', meetLink:'Открыть чёлку', compatibility:'Бесплатно · macOS 14+ · Apple Silicon',
+    agentsTitle:'Подключение агентов', agentDocs:'Как подключить ↗',
+    demoLabel:'Интерактивное демо на примере тестовых сессий',hover:'Наведите на чёлку',tap:'Нажмите на чёлку',
+    view_sessions:'Сессии', view_working:'В работе', view_done:'Готово', view_history:'История', view_crons:'Кроны', view_agents:'Агенты и SSH', view_reply:'Ответ',
+    usageKicker:'Расходы',usageTitle:'Токены и расходы',usageCopy:'Откройте задачу, чтобы увидеть вызовы инструментов и расход токенов по агентам.',
+    usageFootnote:'Данные для примера. Оценка по тарифам API может отличаться от счёта. Лимиты учитывают и параллельные задачи.',
+    petsKicker:'Компаньоны',petsTitle:'Компаньоны',petsCopy:'Выберите персонажа, проверьте его реакции и послушайте звуки.',
+    listen:'Послушать звук',
     stateIdle:'Отдых',stateWorking:'Работа',stateWait:'Вопрос',stateDone:'Готово',stateFail:'Ошибка',
-    viewPet:'Показать в чёлке ↑',custom:'Создать своего ↗',petsFootnote:'Можно импортировать своего персонажа, которого нарисует ваш агент.',
-    downloadKicker:'Установка', downloadTitle:'Установите<br>si‑notch<span class="dot">.</span>',downloadCopy:'Бесплатно, с открытым кодом. История сессий остаётся на вашем Mac.',
-    downloadMeta:'Версия 2.0.0 · Apple Silicon · macOS 14+', releases:'Последний релиз на GitHub ↗',
+    viewPet:'Показать в чёлке ↑',custom:'Создать своего ↗',petsFootnote:'Можно импортировать своего пиксельного персонажа.',
+    downloadKicker:'Установка', downloadTitle:'Установка si-notch',downloadCopy:'История хранится на вашем Mac. В настройках её можно очистить или отключить.',
+    downloadMeta:'Версия 2.1.0 · Apple Silicon · macOS 14+', releases:'Последний релиз на GitHub ↗',
     stepOne:'Откройте скачанный DMG.',stepTwo:'Перетащите si-notch в папку «Программы».',
     stepThree:'Откройте «Настройки → Подключение» и выберите агентов.',
     installSummary: 'Что важно при первом запуске',
-    installNote: 'Текущая сборка имеет локальную подпись и пока не нотарифицирована Apple. macOS может попросить разрешить запуск в разделе «Конфиденциальность и безопасность». Скачивайте приложение только из официальных GitHub Releases. Для установки нужен Mac с Apple Silicon.',
-    readInstall: 'Подробнее об установке ↗', footerCare: 'С заботой от',
+    installNote: 'У приложения локальная подпись. Оно не проходило проверку Apple (нотаризацию). macOS может попросить разрешить запуск в разделе «Конфиденциальность и безопасность». Скачивайте приложение только из официальных GitHub Releases. Для установки нужен Mac с Apple Silicon.',
+    readInstall: 'Подробнее об установке ↗', footerCare: 'Автор:',
     source: 'GitHub', setup: 'Подключение агентов', license: 'Лицензия'
   }
 };
@@ -43,13 +43,20 @@ const grid = document.querySelector('.pet-grid');
 for(const style of styles){
   const button = document.createElement('button');
   button.className='pet'; button.type='button'; button.dataset.pet=style;
-  button.setAttribute('aria-pressed',String(style==='fox'));
+  button.setAttribute('aria-pressed',String(style==='cat'));
   button.innerHTML='<canvas aria-hidden="true"></canvas><span class="pet-name"></span>';
   grid.append(button);
 }
 const notchDemo = mountNotchDemo(document.querySelector('#notch-demo'), {
   language,
   onOpen: revealDemo,
+  onReply(answer) {
+    const scene = document.getElementById('playground');
+    if (['dark', 'тёмная', 'темная'].includes(answer)) scene.dataset.sky = 'night';
+    else if (['light', 'светлая'].includes(answer)) scene.dataset.sky = 'day';
+    else if (['both','обе'].includes(answer)) scene.dataset.sky = document.documentElement.dataset.theme === 'dark' ? 'day' : 'night';
+    else delete scene.dataset.sky;
+  },
   onSettings() {
     document.getElementById('companions').scrollIntoView({block:'start'});
     document.querySelector('.pet[aria-pressed="true"]').focus({preventScroll:true});
@@ -63,13 +70,13 @@ const notchDemo = mountNotchDemo(document.querySelector('#notch-demo'), {
 const usageDemo = mountUsageDemo(document.querySelector('#usage-demo'), {language});
 const macDesktop = mountMacDesktop(document.querySelector('.desktop-scene'), {language});
 function revealDemo() {
-  const scene = document.getElementById('features');
+  const scene = document.querySelector('.bezel');
   const rect = scene.getBoundingClientRect();
   if (rect.top < 0 || rect.bottom > innerHeight) {
     scene.scrollIntoView({block:rect.height > innerHeight ? 'start' : 'center'});
   }
 }
-document.querySelectorAll('.try, nav a[href="#features"]').forEach(link => {
+document.querySelectorAll('.try, .notch-hint, nav a[href="#features"]').forEach(link => {
   link.addEventListener('click', event => {
     event.preventDefault();
     notchDemo.open('sessions');
@@ -81,8 +88,10 @@ document.querySelectorAll('[data-scenario]').forEach(button => {
     else notchDemo.open(button.dataset.scenario);
   });
 });
-const petPreview = mountCompanion(document.getElementById('chosen-pet'), {style:'fox',status:'working'});
-let petIndex = 0;
+const petPreview = mountCompanion(document.getElementById('chosen-pet'), {style:'cat',status:'working'});
+const jettyPet = mountCompanion(document.querySelector('.jetty canvas'), {style:'cat',status:'working'});
+const quickPet = mountCompanion(document.querySelector('.pick-pet canvas'), {style:'cat',status:'idle'});
+let petIndex = styles.indexOf('cat');
 let mood = 'working';
 function refreshPet() {
   const message = {
@@ -98,6 +107,9 @@ const pets = petButtons.map((button, index) => {
     petButtons.forEach(item=>item.setAttribute('aria-pressed',String(item===button)));
     petIndex = index;
     petPreview.setStyle(button.dataset.pet);
+    quickPet.setStyle(button.dataset.pet);
+    jettyPet.setStyle(button.dataset.pet);
+    document.querySelector('.jetty').dataset.style = button.dataset.pet;
     refreshPet();
     notchDemo.choose(button.dataset.pet);
     document.querySelector('#pet-announcement').textContent = language === 'ru'
@@ -124,9 +136,10 @@ const appearance = matchMedia('(prefers-color-scheme: dark)');
 let manualTheme = ['dark', 'light'].includes(choice);
 function setTheme(dark) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  if (manualTheme) delete document.getElementById('playground').dataset.sky;
   theme.setAttribute('aria-pressed', String(dark));
   theme.setAttribute('aria-label', language === 'ru' ? 'Тёмная тема' : 'Dark theme');
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#0c0d12' : '#f8faff';
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#16162d' : '#b0dff4';
 }
 theme.addEventListener('click', () => {
   manualTheme = true;
@@ -134,6 +147,52 @@ theme.addEventListener('click', () => {
   try { localStorage.setItem('si-notch-theme', document.documentElement.dataset.theme); } catch {}
 });
 appearance.addEventListener('change', event => { if (!manualTheme) setTheme(event.matches); });
+
+const connections = {
+  'pi-roam': ['Turn on Pi Roam in Settings → Connection to follow local sessions, subagents and token usage. Reply in Pi Roam.',
+    'Включите Pi Roam в настройках подключения. В чёлке появятся задачи, подагенты и расход токенов. Отвечайте в Pi Roam.'],
+  codex: ['Follow Codex Desktop sessions automatically. Answer supported questions in the notch. You can connect the CLI separately.',
+    'Сессии Codex Desktop появляются автоматически. На поддерживаемые вопросы можно ответить из чёлки. CLI подключается отдельно.'],
+  pi: ['Connect Pi in Settings, then run /reload in the session. When Pi needs your input, jump back to the terminal.',
+    'Подключите Pi в настройках и выполните /reload в сессии. Чтобы ответить на вопрос, вернитесь в терминал.'],
+  opencode: ['Connect the bundled plugin in Settings and restart OpenCode. Keep track of active tasks from the notch.',
+    'Подключите встроенный плагин в настройках и перезапустите OpenCode. Активные задачи появятся в чёлке.'],
+  hermes: ['Enable the Hermes plugin to follow sessions and review schedules. Answer requests in the original chat.',
+    'Включите плагин Hermes, чтобы видеть сессии и расписание. Отвечайте на запросы в исходном чате.'],
+  claude: ['Connect Claude Code in Settings to follow activity. The optional permission bridge has its own setup.',
+    'Подключите Claude Code в настройках, чтобы видеть активность. Подтверждение разрешений настраивается отдельно.'],
+  hooks: ['Choose {name} in Settings → Connection to follow activity. Permissions stay in the agent.',
+    'Выберите {name} в настройках подключения, чтобы видеть активность. Подтверждайте разрешения в самом агенте.']
+};
+let agent = 'pi-roam';
+const agentButtons = document.querySelectorAll('[data-agent]');
+function showAgent(id) {
+  agent = id;
+  agentButtons.forEach(button => {
+    const active = button.dataset.agent === id;
+    button.setAttribute('aria-pressed', String(active));
+    if (active) document.querySelector('#agent-copy').textContent = (connections[id] || connections.hooks)[language === 'ru' ? 1 : 0].replace('{name}',button.textContent);
+  });
+  const anchors = language === 'ru' ? ['codex-и-pi','pi-roam','opencode-и-hermes','claude-code-gemini-cli-copilot-cli-и-cursor'] :
+    ['codex-and-pi','pi-roam','opencode-and-hermes','claude-code-gemini-cli-copilot-cli-and-cursor'];
+  const section = ['codex','pi'].includes(id) ? 0 : id === 'pi-roam' ? 1 : ['opencode','hermes'].includes(id) ? 2 : 3;
+  document.querySelector('.agents-footnote').href = document.querySelector('[data-i18n="setup"]').href + '#' + anchors[section];
+}
+agentButtons.forEach(button => button.addEventListener('click', () => showAgent(button.dataset.agent)));
+
+const sounds = {idle:'collapse',working:'working',waiting:'attention',completed:'completion',failed:'failure'};
+const player = new Audio();
+const listen = document.getElementById('listen');
+listen.addEventListener('click', async () => {
+  player.pause();
+  player.src = `assets/sounds/event-${sounds[mood]}.wav`;
+  try { await player.play(); }
+  catch (error) {
+    if (error.name !== 'AbortError') {
+      listen.querySelector('span').textContent = language === 'ru' ? 'Звук недоступен' : 'Sound unavailable';
+    }
+  }
+});
 
 function setLanguage(value) {
   language = value;
@@ -149,18 +208,19 @@ function setLanguage(value) {
   notchDemo.setLanguage(value);
   usageDemo.setLanguage(value);
   macDesktop.setLanguage(value);
-  document.querySelector('.agents-footnote').href = document.querySelector('[data-i18n="setup"]').href;
   document.querySelector('nav').setAttribute('aria-label', value === 'ru' ? 'Основная навигация' : 'Main navigation');
   document.querySelector('.scenarios').setAttribute('aria-label', value === 'ru' ? 'Сценарии демо' : 'Interactive demo');
   document.querySelector('.pet-state-picker').setAttribute('aria-label', value === 'ru' ? 'Настроение питомцев' : 'Companion mood');
-  document.querySelector('.site-header .wordmark').setAttribute('aria-label', value === 'ru' ? 'si-notch — главная' : 'si-notch home');
-  document.querySelector('nav a[href="https://disroot.website/"]').setAttribute('aria-label', value === 'ru' ? 'Сайт разработчика dis/root' : 'Developer dis/root website');
+  document.querySelector('.site-header .wordmark').setAttribute('aria-label', value === 'ru' ? 'si-notch, главная' : 'si-notch home');
+  document.querySelector('[data-i18n="api"]').href = repo + '/blob/main/docs/' + (value === 'ru' ? 'ru/' : '') + 'custom-agents.md';
+  showAgent(agent);
   petButtons.forEach((button, index) => {
     button.querySelector('.pet-name').textContent = petNames[value][index];
-    button.setAttribute('aria-label', value === 'ru' ? 'Выбрать спутника · '+petNames.ru[index] : 'Choose '+petNames.en[index]);
+    button.setAttribute('aria-label', value === 'ru' ? 'Выбрать компаньона · '+petNames.ru[index] : 'Choose '+petNames.en[index]);
   });
-  document.title = value === 'ru' ? 'si-notch 2.0 — AI-агенты в чёлке Mac' : 'si-notch 2.0 — AI agents in your Mac’s notch';
+  document.title = value === 'ru' ? 'si-notch 2.1 | AI-агенты в чёлке Mac' : 'si-notch 2.1 | AI agents in your Mac’s notch';
   refreshPet();
+  for (const el of document.querySelectorAll('.pick-pet,.jetty')) el.setAttribute('aria-label', value === 'ru' ? 'Выбрать компаньона' : 'Choose a companion');
   try { localStorage.setItem('si-notch-language', value); } catch { /* Keep working without storage. */ }
 }
 document.querySelector('#language').addEventListener('click', () => {

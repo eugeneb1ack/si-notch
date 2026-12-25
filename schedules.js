@@ -4,7 +4,7 @@ const jobs = [
   ['hermes', 'active', 'Database backup', 'Резервная копия базы', '0 0 * * *', '00:00', '00:00'],
   ['codex', 'attention', 'Build the nightly release', 'Ночная сборка', '0 2 * * *', '02:00', '02:00'],
   ['codex', 'paused', 'Review translations', 'Проверка переводов', '0 9 * * 1', '09:00', null],
-  ['codex', 'completed', 'Prepare release notes', 'Список изменений', '—', '09:30', null],
+  ['codex', 'completed', 'Prepare release notes', 'Список изменений', '', '09:30', null],
 ];
 const labels = {
   en: ['All', 'Active', 'Attention', 'Paused', 'Completed', 'Last run', 'Next run', 'Failed', 'Scheduled', 'Succeeded'],
@@ -25,7 +25,7 @@ export function schedules(lang, filter, open, icon) {
         <p>${words[5]} ${last} · ${state === 'attention' ? words[7] : words[9]}</p></div>`;
     }).join('');
     return `<details class="snd-cron" data-source="${provider}" ${open.has(provider) ? 'open' : ''}>
-      <summary>${icon('right')}${provider === 'hermes' ? 'Hermes <span>Studio Mac · SSH</span>' : 'Codex <span>MacBook Pro</span>'}<b>${rows.length}</b></summary>${list}</details>`;
+      <summary>${icon('right')}<img class="logo ${provider}" src="assets/agents/${provider}.svg" width="18" height="18" alt="">${provider === 'hermes' ? 'Hermes <span>Studio Mac · SSH</span>' : 'Codex <span>MacBook Pro</span>'}<b>${rows.length}</b></summary>${list}</details>`;
   }).join('');
   return `<div role="group" aria-label="${lang === 'ru' ? 'Статус' : 'Status'}" class="snd-nav-crons">${tabs}</div>${groups}`;
 }

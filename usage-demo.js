@@ -15,7 +15,7 @@ const TEXT = {
     main: 'Main', research: 'Research', review: 'Review', own: 'Own contribution',
     contributors: 'Contributions', includes: 'Includes 2 subagents', single: 'One session', groupedTotal: 'Task total',
     sessionLabel: 'Session', taskLabel: 'Task', viewSessions: 'All sessions & subagents',
-    sessionsTotal: 'Across 3 sessions', sessionFamily: 'Release si-notch 2.0',
+    sessionsTotal: 'Across 3 sessions', sessionFamily: 'Release si-notch 2.1',
     once: 'The group total includes these rows. It is not added again.',
     quotaTitle: 'Codex account limits',
     fiveHours: '5-hour window', week: 'Weekly window', remaining: 'remaining', resets: 'Resets in',
@@ -37,7 +37,7 @@ const TEXT = {
     main: 'Основная', research: 'Исследование', review: 'Проверка', own: 'Собственный вклад',
     contributors: 'Вклад участников', includes: 'Включая 2 подагентов', single: 'Одна сессия', groupedTotal: 'Итого по задаче',
     sessionLabel: 'Сессия', taskLabel: 'Задача', viewSessions: 'Все сессии и подагенты',
-    sessionsTotal: 'По 3 сессиям', sessionFamily: 'Выпустить si-notch 2.0',
+    sessionsTotal: 'По 3 сессиям', sessionFamily: 'Выпустить si-notch 2.1',
     once: 'Итог группы включает эти строки. Повторно он не прибавляется.',
     quotaTitle: 'Лимиты аккаунта Codex',
     fiveHours: 'Окно 5 часов', week: 'Недельное окно', remaining: 'осталось', resets: 'Сброс через',
@@ -130,7 +130,7 @@ export function mountUsageDemo(container, options = {}) {
   }
   function limitsContent() {
     const windows = [{ key: 'fiveHours', remaining: refreshed ? 72 : 74, reset: 'hours' }, { key: 'week', remaining: refreshed ? 41 : 42, reset: 'days' }];
-    return `<div class="sud-limits"><div class="sud-limits-heading"><span class="sud-provider-mark">${icon('code')}</span><div><h3>${t('quotaTitle')}</h3></div></div><div class="sud-limit-windows">${windows.map(window => `<section class="sud-limit-window"><h4>${t(window.key)}</h4><p class="sud-remaining"><strong>${window.remaining}<span>%</span></strong><span>${t('remaining')}</span></p><progress max="100" value="${window.remaining}" aria-label="${t(window.key)}: ${window.remaining}% ${t('remaining')}"></progress><p class="sud-reset">${t('resets')} <strong>${t(window.reset)}</strong></p></section>`).join('')}</div><div class="sud-refresh-row"><button type="button" data-action="refresh" data-key="refresh">${icon('refresh')}${t('refresh')}</button>${refreshed ? `<span>${t('refreshed')}</span>` : ''}</div><p class="sud-limits-note">${t(refreshed ? 'refreshHelp' : 'accountNote')}</p></div>`;
+    return `<div class="sud-limits"><div class="sud-limits-heading"><span class="sud-provider-mark"><img class="logo codex" src="assets/agents/codex.svg" alt="" width="18" height="18"></span><div><h3>${t('quotaTitle')}</h3></div></div><div class="sud-limit-windows">${windows.map(window => `<section class="sud-limit-window"><h4>${t(window.key)}</h4><p class="sud-remaining"><strong>${window.remaining}<span>%</span></strong><span>${t('remaining')}</span></p><progress max="100" value="${window.remaining}" aria-label="${t(window.key)}: ${window.remaining}% ${t('remaining')}"></progress><p class="sud-reset">${t('resets')} <strong>${t(window.reset)}</strong></p></section>`).join('')}</div><div class="sud-refresh-row"><button type="button" data-action="refresh" data-key="refresh">${icon('refresh')}${t('refresh')}</button>${refreshed ? `<span>${t('refreshed')}</span>` : ''}</div><p class="sud-limits-note">${t(refreshed ? 'refreshHelp' : 'accountNote')}</p></div>`;
   }
   function render() {
     if (destroyed) return;

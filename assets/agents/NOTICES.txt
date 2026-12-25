@@ -1,0 +1,57 @@
+Agent icons for si-notch
+
+These marks identify compatible products. Their respective owners retain all
+trademark rights. No affiliation, sponsorship or endorsement is implied.
+
+Sources (MIT License)
+
+LobeHub Icons (@lobehub/icons-static-svg 1.107.0)
+Copyright (c) 2023 LobeHub
+SVGs optimized for standalone display. The white app tile was removed from Codex.
+codex.svg: https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/codex-color.svg
+claude.svg: https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/claudecode-color.svg
+gemini.svg: https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/geminicli-color.svg
+hermes.svg: https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/hermesagent.svg
+cursor.svg: https://github.com/lobehub/lobe-icons/blob/c71762f85b4eb965f369de91a1063cd5cebbd623/packages/static-svg/icons/cursor.svg
+
+Pi website
+Copyright (c) 2026 Earendil Inc. and contributors
+Monochrome mark cropped to its four-unit grid for display on a light background.
+pi.svg: https://github.com/earendil-works/pi-website/blob/2f5e410b97474d0a34ec2500aa1aa58d6c3f992c/src/logo.svg
+
+Pi Roam for macOS
+Copyright (c) 2026 Earendil Inc.
+The app icon’s three-color foreground, without the system background.
+pi-roam.svg: https://github.com/earendil-works/pi/blob/f51f27c296b33a17a987acdf1a863d7ac03a013a/apps/roam-mac/App/AppIcon.icon/Assets/pi-logo.svg
+
+GitHub Octicons
+Copyright (c) 2026 GitHub Inc.
+GitHub Copilot, 24px variant.
+copilot.svg: https://github.com/primer/octicons/blob/3373ca66d742139a82ba6cac8e25bde287b79c15/icons/copilot-24.svg
+
+OpenCode
+Copyright (c) 2025 opencode
+The transparent light mark is inverted on dark backgrounds.
+opencode.svg: https://github.com/anomalyco/opencode/blob/0d7e0e79a0785551109b3820c2de9dfc0102df7d/services/site/public/brand/files/opencode-logo-transparent-light.svg
+
+The following terms apply to each source listed above.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

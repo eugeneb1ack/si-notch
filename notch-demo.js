@@ -1,5 +1,5 @@
-import { schedules } from './schedules.js?v=30';
-import { mountCompanion } from './assets/companions/companions.js?v=30';
+import { schedules } from './schedules.js?v=211';
+import { mountCompanion } from './assets/companions/companions.js?v=211';
 
 // A local, deliberately fictional preview of IslandView / SessionCard / HistoryView.
 // Provider colors match ProviderStyle.swift. This module never contacts an agent.
@@ -7,7 +7,7 @@ const COPY = {
   en: {
     crons: 'Schedules', contextCrons: 'Example schedules from Hermes and Codex. Expand a group to see last and next runs.',
     open: 'Open si-notch, 4 sessions', region: 'si-notch panel',
-    sessions: 'Sessions', agents: 'Agents', online: '5 online', count: '4 sessions',
+    sessions: 'Sessions', agents: 'Agents', online: '6 online', count: '4 sessions',
     all: 'All', working: 'Working', attention: 'Attention', done: 'Done', history: 'History',
     search: 'Search sessions', searchHistory: 'Search history', settings: 'Settings',
     collapse: 'Collapse panel', usage: 'Usage',
@@ -15,7 +15,7 @@ const COPY = {
     tokens: 'Task tokens', reply: 'Reply here',
     empty: 'No matching sessions', historyEmpty: 'No matching conversations',
     waiting: 'Waiting for a reply', completed: 'Done', ended: 'Ended', idle: 'Ready',
-    local: 'Local agents', remote: 'Studio Mac', remoteHint: 'SSH · 2 profiles',
+    local: 'Local agents', remote: 'Studio Mac', remoteHint: 'SSH · 2 agents',
     available: 'Online', manage: 'Connection guide ↗', back: 'Back to history',
     user: 'You', assistant: 'Agent', command: 'Command', records: '2 conversations · 4.2 KB',
     today: 'Today, 10:42', yesterday: 'Yesterday, 16:20', usageTitle: 'Usage overview',
@@ -26,17 +26,17 @@ const COPY = {
     remoteDescription: 'Remote availability is separate from task status.',
   },
   ru: {
-    crons: 'Расписание', contextCrons: 'Пример расписания Hermes и Codex. Раскройте группу, чтобы увидеть время запусков.',
+    crons: 'Кроны', contextCrons: 'Пример расписания Hermes и Codex. Раскройте группу, чтобы увидеть время запусков.',
     open: 'Открыть чёлку, 4 сессии', region: 'Панель si-notch',
-    sessions: 'Сессии', agents: 'Агенты', online: '5 на связи', count: '4 сессии',
+    sessions: 'Сессии', agents: 'Агенты', online: '6 на связи', count: '4 сессии',
     all: 'Все', working: 'В работе', attention: 'Внимание', done: 'Готово', history: 'История',
     search: 'Поиск сессий', searchHistory: 'Поиск истории', settings: 'Настройки',
     collapse: 'Свернуть панель', usage: 'Использование',
     latest: 'Последнее обновление', result: 'Последний результат', task: 'Задача', activity: 'Активность',
-    tokens: 'Токены задачи', reply: 'Ответить здесь',
+    tokens: 'Токены задачи', reply: 'Ответить',
     empty: 'Подходящих сессий нет', historyEmpty: 'Подходящих диалогов нет',
     waiting: 'Ждёт ответа', completed: 'Готово', ended: 'Завершена', idle: 'Готов',
-    local: 'Локальные агенты', remote: 'Studio Mac', remoteHint: 'SSH · 2 профиля',
+    local: 'Локальные агенты', remote: 'Studio Mac', remoteHint: 'SSH · 2 агента',
     available: 'На связи', manage: 'Инструкция по подключению ↗', back: 'Назад к истории',
     user: 'Вы', assistant: 'Агент', command: 'Команда', records: '2 диалога · 4,2 КБ',
     today: 'Сегодня, 10:42', yesterday: 'Вчера, 16:20', usageTitle: 'Обзор использования',
@@ -74,10 +74,10 @@ Object.assign(COPY.ru, {
   contextAll: 'Все активные задачи в одном месте. Раскройте карточку: внутри обновления, шаги и активность инструментов.',
   contextWorking: 'Эти агенты ещё работают. Статус и последнее обновление видны одним взглядом.',
   contextAttention: 'Задача ждёт вашего ответа. Оранжевый статус отличает её от фоновой работы.',
-  contextDone: 'Завершённые задачи сохраняют последний результат — его можно открыть и прочитать.',
+  contextDone: 'Откройте завершённую задачу, чтобы прочитать последний ответ.',
   contextHistory: 'История хранит выбранный текст диалогов локально. Откройте запись, чтобы прочитать сообщения.',
   contextAgents: 'Здесь видна доступность агентов. Раскройте SSH-подключение, чтобы увидеть удалённые профили.',
-  contextUsage: 'Токены показывают объём выполненной работы. Лимиты аккаунта — сколько ресурса ещё осталось.',
+  contextUsage: 'Токены показывают объём выполненной работы. Лимиты аккаунта показывают остаток.',
   contextScopedUsage: 'Расход только выбранной задачи или диалога.', backToTask: 'Назад к задаче', backToConversation: 'Назад к диалогу',
   contextSettings: 'Настройте оформление и поведение панели.',
   settingsTitle: 'Настройки', appearance: 'Оформление', showCompanion: 'Показывать спутника',
@@ -97,14 +97,15 @@ const PROVIDERS = {
   codex: { name: 'Codex', color: '#70D8C2', icon: 'code' },
   claude: { name: 'Claude Code', color: '#F29B78', icon: 'spark' },
   hermes: { name: 'Hermes', color: '#BB9AF7', icon: 'plane' },
+  'pi-roam': { name: 'Pi Roam', color: '#74D4BD' },
   pi: { name: 'Pi', color: '#E8B95B', icon: 'pi' },
   opencode: { name: 'OpenCode', color: '#75C7F2', icon: 'terminal' },
 };
 const TASKS = [
-  { id: 'settings', provider: 'codex', status: 'working', project: 'si-notch', age: 'now', tool: 'SwiftUI', tokens: '18.4K',
-    en: { title: 'Polish the settings window', summary: 'Refining the sidebar and native controls.', prompt: 'Make the settings easier to navigate and keep the Mac feeling.', message: 'The sidebar is in place. Checking search, keyboard focus, and compact window sizes.', checklist: ['Organize the sidebar', 'Check keyboard navigation', 'Review smaller windows'], events: ['Checked the settings layout', 'Updated the search results', 'Started the interface review'] },
-    ru: { title: 'Обновить окно настроек', summary: 'Дорабатывает боковую панель и нативные элементы.', prompt: 'Сделай настройки понятнее и сохрани привычный стиль Mac.', message: 'Боковая панель готова. Проверяю поиск, навигацию с клавиатуры и небольшие размеры окна.', checklist: ['Упорядочить боковую панель', 'Проверить клавиатуру', 'Проверить маленькие окна'], events: ['Проверена компоновка настроек', 'Обновлён поиск настроек', 'Начата проверка интерфейса'] } },
-  { id: 'release', provider: 'hermes', status: 'waiting', project: 'si-notch', age: 'minute', tool: '', tokens: '6.2K',
+  { id: 'settings', provider: 'pi-roam', status: 'working', project: 'si-notch', age: 'now', tool: 'edit', tokens: '18.4K',
+    en: { title: 'Add search to Settings', summary: 'The search field is in place. Checking keyboard shortcuts.', prompt: 'Add a search field to the sidebar and test keyboard navigation.', message: 'The sidebar is in place. Checking search, keyboard focus, and compact window sizes.', checklist: ['Organize the sidebar', 'Check keyboard navigation', 'Review smaller windows'], events: ['Checked the settings layout', 'Updated the search results', 'Started the interface review'] },
+    ru: { title: 'Добавить поиск в настройки', summary: 'Добавил поле поиска. Проверяю горячие клавиши.', prompt: 'Добавь поиск в боковую панель и проверь навигацию с клавиатуры.', message: 'Добавил поиск в боковую панель. Проверяю горячие клавиши и вид окна на небольшом экране.', checklist: ['Упорядочить боковую панель', 'Проверить горячие клавиши', 'Проверить узкие окна'], events: ['Проверена компоновка настроек', 'Обновлён поиск настроек', 'Начата проверка интерфейса'] } },
+  { id: 'release', provider: 'codex', status: 'waiting', project: 'si-notch', age: 'minute', tool: '', tokens: '6.2K',
     en: { title: 'Prepare the release', summary: 'Which appearance should the screenshots use?', prompt: 'Prepare a concise preview of the new release.', message: 'The feature list is ready. Which appearance should the screenshots use: light, dark, or both?', checklist: ['Summarize the visible changes', 'Choose the screenshot appearance'], events: ['Waiting for your reply', 'Prepared the feature list'] },
     ru: { title: 'Подготовить релиз', summary: 'Какое оформление выбрать для скриншотов?', prompt: 'Подготовь короткое превью нового релиза.', message: 'Список изменений готов. Какое оформление использовать на скриншотах: светлое, тёмное или оба?', checklist: ['Собрать заметные изменения', 'Выбрать оформление скриншотов'], events: ['Ожидание вашего ответа', 'Подготовлен список изменений'] } },
   { id: 'shortcuts', provider: 'claude', status: 'completed', project: 'si-notch', age: 'minutes', tool: '', tokens: '9.8K',
@@ -183,45 +184,46 @@ export function mountNotchDemo(container, options = {}) {
   const compactStatus = document.createElement('span'); compactStatus.className = 'snd-compact-status';
   compactStatus.setAttribute('aria-hidden', 'true'); compactStatus.innerHTML = icon('question'); compactStatus.hidden = true;
   trigger.querySelector('canvas').after(compactStatus);
-  const companions = [mountCompanion(trigger.querySelector('canvas'), { style: 'fox', status: 'waiting' }),
-    mountCompanion(headerPet.querySelector('canvas'), { button: headerPet, style: 'fox', status: 'waiting' })];
+  const companions = [mountCompanion(trigger.querySelector('canvas'), { style: 'cat', status: 'waiting' }),
+    mountCompanion(headerPet.querySelector('canvas'), { button: headerPet, style: 'cat', status: 'waiting' })];
 
-  const preview = document.createElement('button');
-  preview.type = 'button';
-  preview.className = 'snd-preview';
-  preview.setAttribute('aria-controls', panel.id);
-  container.after(preview);
-  function showSample() {
-    const ru = language === 'ru';
-    const message = answered
-      ? (ru ? 'Готовит снимки для релиза' : 'Preparing the screenshots')
-      : (ru ? 'Какую тему выбрать?' : 'Light or dark theme?');
-    const action = answered ? (ru ? 'Открыть' : 'View') : (ru ? 'Ответить' : 'Reply');
-    preview.innerHTML = '<span class="preview-body"><strong>' + icon(answered ? 'check' : 'question') + 'Hermes · ' +
-      (answered ? t('working') : t('waiting')) + '</strong><span>' + message + '</span></span><b>' + action + icon('right') + '</b>';
-    trigger.querySelector('.snd-count').innerHTML = answered ? '<b>3</b><b>1</b>' : '<b>2</b><b>1</b><b>1</b>';
-    const mood = answered ? 'working' : 'waiting';
-    trigger.dataset.state = mood;
-    companions.forEach(pet => pet.setStatus(mood));
+  function compactCounts() {
+    const counts = trigger.querySelector('.snd-count');
+    counts.innerHTML = answered ? '<b>3</b><b>1</b>' : '<b>2</b><b>1</b><b>1</b>';
+    companions.forEach(pet => pet.setStatus(answered ? 'working' : 'waiting'));
   }
-  preview.addEventListener('click', () => {
-    touchPinned = keyboardFocus = true;
-    if (answered) {
-      answering = false;
-      tab = 'sessions'; filter = 'working'; selected = 'release'; searches.sessions = '';
-      settingsShown = usageShown = false;
-      render();
-    } else startReply();
-    body.scrollTop = 0;
-    setExpanded(true, true);
-  });
+
+  // Reveal once per approach, without scrolling the document or moving focus.
+  let armed = true, openedByScroll = false, frame = 0;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const scene = container.closest('.desktop-scene');
+  function reconcile() {
+    frame = 0;
+    const top = scene.getBoundingClientRect().top;
+    const threshold = Math.min(innerHeight * 0.32, 260);
+    if (scrollY < 8 || top > threshold + 52 || top < -scene.clientHeight) {
+      armed = true;
+      if (openedByScroll && !inside && !container.contains(document.activeElement)) setExpanded(false);
+    } else if (armed && top > -10 && top <= threshold && scrollY > 45 && !reduce.matches && matchMedia('(hover:hover)').matches) {
+      armed = false;
+      if (!expanded) {
+        setExpanded(true);
+        openedByScroll = true;
+      }
+    }
+  }
+  function trackScroll() {
+    if (!frame) frame = requestAnimationFrame(reconcile);
+  }
+  window.addEventListener('scroll', trackScroll, {passive:true});
 
   function setExpanded(value, focus = false) {
     if (destroyed) return;
     clearTimeout(enterTimer); clearTimeout(leaveTimer);
     expanded = value;
     syncScenario();
-    preview.hidden = expanded;
+    openedByScroll = false;
+    armed = false;
 
     shell.classList.toggle('snd-is-open', value);
     trigger.setAttribute('aria-expanded', String(value));
@@ -243,20 +245,23 @@ export function mountNotchDemo(container, options = {}) {
   function announce(message) { container.querySelector('.snd-announcement').textContent = message; }
   function provider(providerID) {
     const value = PROVIDERS[providerID];
-    return `<span class="snd-provider" style="--snd-provider:${value.color}">${icon(value.icon)}${value.name}</span>`;
+    return `<span class="snd-provider" style="--snd-provider:${value.color}"><img class="logo ${providerID}" src="assets/agents/${providerID}.svg" width="16" height="16" alt="">${value.name}</span>`;
   }
   function statusIcon(status) { return icon(status === 'completed' ? 'check' : status === 'waiting' ? 'question' : status === 'ended' ? 'stop' : 'terminal'); }
   function taskCard(task) {
     const data = task[language], active = selected === task.id, style = PROVIDERS[task.provider];
     const detailID = `${prefix}-detail-${task.id}`;
+    const roam = task.provider === 'pi-roam';
+    const activity = roam ? (language === 'ru' ? 'Редактирует файл' : 'Editing a file') : t(task.status);
+    const prompt = roam && active ? `<p class="snd-summary">${escapeHTML(data.prompt)}</p>` : '';
     const completeCount = task.status === 'completed' ? data.checklist.length : 1;
-    return `<article class="snd-card ${active ? 'snd-card-selected' : ''}" style="--snd-provider:${style.color}"><button type="button" class="snd-card-toggle" data-action="task" data-id="${task.id}" data-key="task-${task.id}" aria-expanded="${active}" aria-controls="${detailID}"><span class="snd-status-dot snd-${task.status}" aria-hidden="true"></span><span class="snd-card-heading"><strong>${escapeHTML(data.title)}</strong><span class="snd-card-meta">${provider(task.provider)}<span class="snd-project">· ${icon('folder')}${task.project}</span><time>${t(task.age)}</time></span></span><span class="snd-chevron">${icon(active ? 'up' : 'down')}</span></button><div class="snd-task-status"><span class="snd-${task.status}">${statusIcon(task.status)}${t(task.status)}</span>${task.tool ? `<span class="snd-tool">· ${escapeHTML(task.tool)}</span>` : ''}<span class="snd-check-count">${completeCount}/${data.checklist.length}</span></div>${active ? '' : `<p class="snd-summary">${escapeHTML(data.summary)}</p>`}<div id="${detailID}" ${active ? '' : 'hidden'} class="snd-task-detail"><button type="button" class="snd-token-row" data-action="usage" data-usage-source="task" data-id="${task.id}" data-key="usage-${task.id}">${icon('chart')}<span>${t('tokens')}</span><strong>${task.tokens}</strong>${icon('right')}</button><div class="snd-detail-text"><h4>${t(task.status === 'completed' ? 'result' : 'latest')}</h4><p>${escapeHTML(data.message)}</p></div>${task.status === 'waiting' ? `<button type="button" class="snd-reply" data-action="reply" data-key="reply-${task.id}">${t('reply')} ↗</button>` : ''}<details class="snd-prompt"><summary>${t('task')}</summary><p>${escapeHTML(data.prompt)}</p></details><ul class="snd-checklist">${data.checklist.map((item, index) => `<li class="${index < completeCount ? 'snd-complete' : ''}"><span aria-label="${t(index < completeCount ? 'taskComplete' : 'taskPending')}">${index < completeCount ? '✓' : '○'}</span>${escapeHTML(item)}</li>`).join('')}</ul><div class="snd-activity"><h4>${t('activity')}</h4>${data.events.map((event, index) => `<p><time>10:${String(42 - index).padStart(2, '0')}</time><span>${escapeHTML(event)}</span></p>`).join('')}</div><p class="snd-path">${icon('folder')}~/Projects/${task.project}</p></div></article>`;
+    return `<article class="snd-card ${active ? 'snd-card-selected' : ''}" style="--snd-provider:${style.color}"><button type="button" class="snd-card-toggle" data-action="task" data-id="${task.id}" data-key="task-${task.id}" aria-expanded="${active}" aria-controls="${detailID}"><span class="agent-badge" aria-hidden="true"><img class="logo ${task.provider}" src="assets/agents/${task.provider}.svg" width="22" height="22" alt=""><span class="snd-status-dot snd-${task.status}"></span></span><span class="snd-card-heading"><strong>${escapeHTML(data.title)}</strong><span class="snd-card-meta"><span class="snd-provider">${style.name}</span><span class="snd-project">· ${icon('folder')}${task.project}</span><time>${t(task.age)}</time></span></span><span class="snd-chevron">${icon(active ? 'up' : 'down')}</span></button><div class="snd-task-status"><span class="snd-${task.status}">${statusIcon(task.status)}${activity}</span>${task.tool ? `<span class="snd-tool">· ${escapeHTML(task.tool)}</span>` : ''}${task.status === 'waiting' ? `<button type="button" class="snd-reply" data-action="reply" data-key="reply-${task.id}">${t('reply')} ↗</button>` : ''}${roam || task.status === 'waiting' ? '' : `<span class="snd-check-count">${completeCount}/${data.checklist.length}</span>`}</div>${prompt}${active ? '' : `<p class="snd-summary">${escapeHTML(data.summary)}</p>`}<div id="${detailID}" ${active ? '' : 'hidden'} class="snd-task-detail"><button type="button" class="snd-token-row" data-action="usage" data-usage-source="task" data-id="${task.id}" data-key="usage-${task.id}">${icon('chart')}<span>${t('tokens')}</span><strong>${task.tokens}</strong>${icon('right')}</button><div class="snd-detail-text"><h4>${t(task.status === 'completed' ? 'result' : 'latest')}</h4><p>${escapeHTML(data.message)}</p></div>${roam ? '' : `<details class="snd-prompt"><summary>${t('task')}</summary><p>${escapeHTML(data.prompt)}</p></details><ul class="snd-checklist">${data.checklist.map((item, index) => `<li class="${index < completeCount ? 'snd-complete' : ''}"><span aria-label="${t(index < completeCount ? 'taskComplete' : 'taskPending')}">${index < completeCount ? '✓' : '○'}</span>${escapeHTML(item)}</li>`).join('')}</ul>`}<div class="snd-activity"><h4>${t('activity')}</h4>${data.events.map((event, index) => `<p><time>10:${String(42 - index).padStart(2, '0')}</time><span>${escapeHTML(event)}</span></p>`).join('')}</div><p class="snd-path">${icon('folder')}~/Projects/${task.project}</p></div></article>`;
   }
   function agentRow(id, status) {
     return `<div class="snd-agent-row">${provider(id)}<span class="snd-agent-presence"><i aria-hidden="true"></i>${t('available')}</span><span class="snd-agent-activity snd-${status}">· ${t(status)}</span></div>`;
   }
   function agentsContent() {
-    return `<div class="snd-agents-list"><p class="snd-group-label">${t('local')}</p>${agentRow('codex', 'working')}${agentRow('claude', 'idle')}${agentRow('pi', 'working')}<button type="button" class="snd-remote-toggle" data-action="remote" data-key="remote" aria-expanded="${remoteExpanded}" aria-controls="${prefix}-remote">${icon(remoteExpanded ? 'down' : 'right')}${icon('network')}<strong>${t('remote')}</strong><span>${t('remoteHint')}</span><i aria-hidden="true"></i></button><div class="snd-remote-children" id="${prefix}-remote" ${remoteExpanded ? '' : 'hidden'}>${agentRow('hermes', answered ? 'working' : 'waiting')}${agentRow('opencode', 'idle')}</div><p class="snd-agent-note">${t('remoteDescription')}</p><a class="snd-manage" href="https://github.com/eugeneb1ack/si-notch/blob/main/docs/agent-integrations.md">${t('manage')}</a></div>`;
+    return `<div class="snd-agents-list"><p class="snd-group-label">${t('local')}</p>${agentRow('pi-roam', 'working')}${agentRow('codex', answered ? 'working' : 'waiting')}${agentRow('claude', 'idle')}${agentRow('pi', 'working')}<button type="button" class="snd-remote-toggle" data-action="remote" data-key="remote" aria-expanded="${remoteExpanded}" aria-controls="${prefix}-remote">${icon(remoteExpanded ? 'down' : 'right')}${icon('network')}<strong>${t('remote')}</strong><span>${t('remoteHint')}</span><i aria-hidden="true"></i></button><div class="snd-remote-children" id="${prefix}-remote" ${remoteExpanded ? '' : 'hidden'}>${agentRow('hermes', 'idle')}${agentRow('opencode', 'idle')}</div><p class="snd-agent-note">${t('remoteDescription')}</p><a class="snd-manage" href="https://github.com/eugeneb1ack/si-notch/blob/main/docs/${language === 'ru' ? 'ru/' : ''}remote-connections.md">${t('manage')}</a></div>`;
   }
   function historyContent() {
     const entry = HISTORY.find(item => item.id === historySelected);
@@ -284,7 +289,7 @@ export function mountNotchDemo(container, options = {}) {
     const ru = language === 'ru';
     if (answered) {
       return `<div class="snd-answer snd-answered" role="status">
-        ${icon('check')}<h3>${ru ? 'Hermes продолжает работу' : 'Hermes is back at work'}</h3>
+        ${icon('check')}<h3>${ru ? 'Codex продолжает работу' : 'Codex is back at work'}</h3>
         <p>${ru ? 'В чёлке теперь три задачи в работе.' : 'Three tasks are now running in the notch.'}</p>
         <button type="button" data-action="again">${ru ? 'Попробовать ещё раз' : 'Try again'}</button>
       </div>`;
@@ -292,7 +297,7 @@ export function mountNotchDemo(container, options = {}) {
     const suggestions = ru ? ['Светлая', 'Тёмная', 'Обе'] : ['Light', 'Dark', 'Both'];
     const question = ru ? 'Какую тему выбрать для скриншотов?' : 'Which theme should I use for the screenshots?';
     return `<div class="snd-answer">
-      <div class="snd-answer-source">${provider('hermes')} · ${ru ? 'Подготовить релиз' : 'Prepare the release'}</div>
+      <div class="snd-answer-source">${provider('codex')} · ${ru ? 'Подготовить релиз' : 'Prepare the release'}</div>
       <label for="${prefix}-answer">${question}</label>
       <div class="snd-options">${suggestions.map(text => `<button type="button" data-action="suggest">${text}</button>`).join('')}</div>
       <textarea id="${prefix}-answer" rows="2" maxlength="1000" autocomplete="off" placeholder="${ru ? 'Свой ответ…' : 'Your own reply…'}"></textarea>
@@ -302,6 +307,7 @@ export function mountNotchDemo(container, options = {}) {
   }
 
   function startReply() {
+    options.onReply?.(null);
     answering = true;
     tab = 'sessions'; filter = 'all'; selected = null; noticeKey = '';
     settingsShown = usageShown = false;
@@ -312,6 +318,7 @@ export function mountNotchDemo(container, options = {}) {
   function sendReply() {
     const field = body.querySelector('textarea');
     if (!field?.value.trim()) return;
+    options.onReply?.(field.value.trim().toLowerCase());
     draft = '';
     answered = true;
     render();
@@ -368,17 +375,17 @@ export function mountNotchDemo(container, options = {}) {
     if (!answering && focusedKey) (body.querySelector(`[data-key="${focusedKey}"]`) || body.querySelector('button') || body).focus({ preventScroll: true });
   }
   function syncScenario() {
-    options.onView?.(!expanded || settingsShown || usageShown ? null : answering ? 'reply' : tab);
+    options.onView?.(!expanded || settingsShown || usageShown ? null : answering ? 'reply' : tab === 'sessions' && filter !== 'all' ? filter : tab);
   }
   function render() {
     if (destroyed) return;
     syncScenario();
-    showSample();
+    compactCounts();
     panel.classList.toggle('snd-composing', answering);
     trigger.setAttribute('aria-label', t('open'));
     panel.setAttribute('aria-label', t('region'));
     headerPet.setAttribute('aria-label', t('greeting'));
-    container.querySelector('.snd-header-label').textContent = answering ? 'Hermes' : settingsShown ? t('settings') : usageShown ? t('usage') : tab === 'sessions' ? t('count') : t(tab);
+    container.querySelector('.snd-header-label').textContent = answering ? 'Codex' : settingsShown ? t('settings') : usageShown ? t('usage') : tab === 'sessions' ? t('count') : t(tab);
     const contextKey = settingsShown ? 'contextSettings' : usageShown ? (usageSelection ? 'contextScopedUsage' : 'contextUsage') : tab === 'crons' ? 'contextCrons' : tab === 'agents' ? 'contextAgents' : `context${filter[0].toUpperCase()}${filter.slice(1)}`;
     context.textContent = t(noticeKey || contextKey);
     context.hidden = !noticeKey && !settingsShown && !usageShown;
@@ -408,7 +415,16 @@ export function mountNotchDemo(container, options = {}) {
     container.querySelector('.snd-filters').hidden = tab !== 'sessions' || usageShown || settingsShown;
     container.querySelector('.snd-filters').setAttribute('aria-label', t('sessions'));
     container.querySelectorAll('[data-filter]').forEach(button => {
-      button.textContent = t(button.dataset.filter); button.setAttribute('aria-pressed', String(filter === button.dataset.filter));
+      const key = button.dataset.filter;
+      button.textContent = t(key);
+      const status = {working:'working',attention:'waiting',done:'completed'}[key];
+      if (status) {
+        const badge = document.createElement('b');
+        badge.className = 'snd-' + status;
+        badge.textContent = ' ' + sessionTasks().filter(item => item.status === status).length;
+        button.append(badge);
+      }
+      button.setAttribute('aria-pressed', String(filter === key));
     });
     filterMenu.hidden = usageShown || settingsShown || answering || tab === 'agents';
     if (tab === 'sessions') updateMenu(panel.querySelectorAll('[data-filter]'), 'filter', filter);
@@ -498,9 +514,10 @@ export function mountNotchDemo(container, options = {}) {
   function pointerLeave(event) {
     inside = false; clearTimeout(enterTimer);
     if (event.pointerType !== 'mouse') return;
-    if (!touchPinned && !keyboardFocus && !panel.contains(document.activeElement)) leaveTimer = setTimeout(() => setExpanded(false), 250);
+    if (!openedByScroll && !touchPinned && !keyboardFocus && !panel.contains(document.activeElement)) leaveTimer = setTimeout(() => setExpanded(false), 250);
   }
   function pointerDown(event) {
+    openedByScroll = false;
     pointerType = event.pointerType; keyboardFocus = false;
     clearTimeout(enterTimer); clearTimeout(leaveTimer);
     // A touch can take over an already open hover preview without losing it on release.
@@ -532,7 +549,7 @@ export function mountNotchDemo(container, options = {}) {
     if (expanded && event.key === 'Escape') setExpanded(false, true);
   }
   document.addEventListener('keydown', escapePreview);
-  function outside(event) { if (expanded && !container.contains(event.target) && !event.target.closest('[data-scenario]')) setExpanded(false); }
+  function outside(event) { if (expanded && !container.contains(event.target) && !event.target.closest('[data-scenario], #language, #theme')) setExpanded(false); }
   function visibility() { if (document.hidden) { clearTimeout(enterTimer); clearTimeout(leaveTimer); } }
   function focusIn() { clearTimeout(leaveTimer); }
   container.addEventListener('focusin', focusIn);
@@ -553,10 +570,12 @@ export function mountNotchDemo(container, options = {}) {
     close() { setExpanded(false); },
     open(view = 'sessions') {
       answering = false;
-      tab = view === 'reply' ? 'sessions' : view;
+      tab = ['agents','crons'].includes(view) ? view : 'sessions';
       if (tab === 'agents') remoteExpanded = true;
-      filter = 'all'; settingsShown = usageShown = false; selected = null;
+      filter = ['working','done','history'].includes(view) ? view : 'all';
+      settingsShown = usageShown = false; selected = historySelected = null; searches.history = '';
       searches.sessions = noticeKey = ''; touchPinned = keyboardFocus = true;
+      if (view === 'crons') { openGroups.add('codex'); openGroups.add('hermes'); }
       if (view === 'reply') { answered = false; startReply(); }
       else { cronFilter = 'all'; render(); }
       body.scrollTop = 0;
@@ -567,7 +586,9 @@ export function mountNotchDemo(container, options = {}) {
       if (destroyed) return; destroyed = true;
       document.removeEventListener('keydown', escapePreview);
       clearTimeout(enterTimer); clearTimeout(leaveTimer); companions.forEach(companion => companion.destroy());
-      preview.remove(); container.removeEventListener('focusin', focusIn);
+      window.removeEventListener('scroll', trackScroll);
+      cancelAnimationFrame(frame);
+      container.removeEventListener('focusin', focusIn);
       container.removeEventListener('click', click); container.removeEventListener('pointerenter', pointerEnter);
       container.removeEventListener('pointerleave', pointerLeave); container.removeEventListener('pointerdown', pointerDown);
       container.removeEventListener('focusout', focusOut); container.removeEventListener('keydown', keyDown);
